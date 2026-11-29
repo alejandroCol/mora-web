@@ -27,7 +27,7 @@ export function PromoTag({ className = "" }: { className?: string }) {
   const promo = useLivePromo();
   if (!promo) return null;
   return (
-    <span className={`promo-tag ${className}`}>
+    <span className={`promo-tag ${className}`} data-kind={promo.kind}>
       {promo.label} · −{promo.percent} %
     </span>
   );

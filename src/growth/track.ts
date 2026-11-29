@@ -1,3 +1,4 @@
+import { inPromoPreview } from "@/lib/promoPreview";
 import { captureAttribution, readAttribution } from "./attribution";
 import type { GrowthEventPayload, MetaStandardEvent } from "./types";
 
@@ -31,7 +32,7 @@ export function track(
   user?: { email?: string; phone?: string; firstName?: string },
   id?: string,
 ) {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || inPromoPreview()) return;
   const attribution = captureAttribution();
   const eid = id ?? eventId();
 

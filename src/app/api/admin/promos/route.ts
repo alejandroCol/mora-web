@@ -16,7 +16,7 @@ export async function PUT(request: Request) {
     const staff = await requirePermission(request, "discounts");
     const body = (await request.json()) as Parameters<typeof savePromoSettings>[0];
     const settings = await savePromoSettings(
-      { black: body?.black, horaLoca: body?.horaLoca },
+      { black: body?.black, cyber: body?.cyber, horaLoca: body?.horaLoca },
       staff.uid,
     );
     const reports = await loadPromoReports();

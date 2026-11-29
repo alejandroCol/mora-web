@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BLACK_LABELS,
   BLACK_TEASER_HOURS,
+  CYBER_LABELS,
   HORA_LOCA_MAX_SLOTS,
   HORA_LOCA_MINUTES,
   HORA_LOCA_TEASER_MINUTES,
@@ -11,6 +12,7 @@ import {
   allPromoWindows,
   blackFridayOf,
   bogotaInputValue,
+  cyberMondayOf,
   fromBogotaInput,
   newSlotId,
   pickPromo,
@@ -18,6 +20,7 @@ import {
   promoMoment,
   slotEndsAt,
   type BlackConfig,
+  type CyberConfig,
   type HoraLocaSlot,
   type PromoPercent,
   type PromoReport,
@@ -56,6 +59,7 @@ export function PromosView() {
   const [settings, setSettings] = useState<PromoSettings | null>(null);
   const [reports, setReports] = useState<PromoReport[]>([]);
   const [black, setBlack] = useState<BlackConfig | null>(null);
+  const [cyber, setCyber] = useState<CyberConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -73,6 +77,7 @@ export function PromosView() {
     if (!data.ok || !data.settings) return false;
     setSettings(data.settings);
     setBlack(data.settings.black);
+    setCyber(data.settings.cyber);
     setReports(data.reports ?? []);
     const serverNow = data.now ?? Date.now();
     setClock({ offset: serverNow - Date.now(), now: serverNow });
@@ -124,7 +129,7 @@ export function PromosView() {
     }
   }
 
-  if (!settings || !black || !clock) {
+  if (!settings || !black || !cyber || !clock) {
     return error ? (
       <div className="ventas-app">
         <h1 className="font-display text-4xl tracking-[-0.05em]">Promociones.</h1>
@@ -144,15 +149,29 @@ export function PromosView() {
     .filter((window) => window.startsAt > now)
     .sort((a, b) => a.startsAt - b.startsAt)[0];
 
+  const year = new Date(now).getUTCFullYear();
+  const friday = blackFridayOf(blackFridayOf(year) + DAY > now ? year : year + 1);
+  const monday = cyberMondayOf(cyberMondayOf(year) + DAY > now ? year : year + 1);
+  const savedBlack = settings.black;
+  const crossesBlack =
+    savedBlack.enabled &&
+    savedBlack.startsAt != null &&
+    savedBlack.endsAt != null &&
+    savedBlack.endsAt > now &&
+    cyber.startsAt != null &&
+    cyber.endsAt != null &&
+    savedBlack.startsAt < cyber.endsAt &&
+    cyber.startsAt < savedBlack.endsAt;
+
   return (
     <div className="ventas-app max-w-4xl">
       <header>
         <p className="text-[11px] uppercase tracking-[0.16em] text-white/35">Operación</p>
         <h1 className="mt-2 font-display text-4xl tracking-[-0.05em]">Promociones.</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-white/45">
-          Black Friday y Hora Loca con cuenta regresiva en la tienda. El descuento se aplica solo
-          a todo el pedido: el cliente no escribe ningún código. Si coincide con un código o con
-          otra promoción, se cobra el descuento mayor; no se suman.
+          Black Friday, Cyber Monday y Hora Loca con cuenta regresiva en la tienda. El descuento se
+          aplica solo a todo el pedido: el cliente no escribe ningún código. Si coincide con un
+          código o con otra promoción, se cobra el descuento mayor; no se suman.
         </p>
       </header>
 
@@ -182,13 +201,54 @@ export function PromosView() {
       {error ? <p className="text-[13px] text-[var(--admin-danger)]">{error}</p> : null}
       {toast ? <p className="text-[13px] text-[var(--admin-ok)]">{toast}</p> : null}
 
-      <BlackCard
+      <CampaignCard
         draft={black}
         saved={settings.black}
+        labels={BLACK_LABELS}
         busy={busy}
         now={now}
+        shortcuts={[
+          {
+            label: "Solo el viernes",
+            apply: (draft) => ({ ...draft, label: "Black Friday", startsAt: friday, endsAt: friday + DAY - 60_000 }),
+          },
+          {
+            label: "Toda la semana, hasta el lunes",
+            apply: (draft) => ({
+              ...draft,
+              label: "Black Week",
+              startsAt: friday - 4 * DAY,
+              endsAt: friday + 4 * DAY - 60_000,
+            }),
+          },
+        ]}
         onChange={setBlack}
         onSave={(next, message) => save({ black: next }, message)}
+      />
+
+      <CampaignCard
+        draft={cyber}
+        saved={settings.cyber}
+        labels={CYBER_LABELS}
+        busy={busy}
+        now={now}
+        note={
+          crossesBlack
+            ? `Se cruza con ${savedBlack.label} hasta el ${promoMoment(savedBlack.endsAt!)}. Mientras coincidan, la tienda muestra la de mayor descuento; si empatan, Cyber Monday.`
+            : undefined
+        }
+        shortcuts={[
+          {
+            label: "Solo el lunes",
+            apply: (draft) => ({ ...draft, startsAt: monday, endsAt: monday + DAY - 60_000 }),
+          },
+          {
+            label: "Lunes y martes",
+            apply: (draft) => ({ ...draft, startsAt: monday, endsAt: monday + 2 * DAY - 60_000 }),
+          },
+        ]}
+        onChange={setCyber}
+        onSave={(next, message) => save({ cyber: next }, message)}
       />
 
       <HoraLocaCard
@@ -210,6 +270,14 @@ export function PromosView() {
               Black Friday
             </a>
             {" · "}
+            <a className="underline" href="/?promo=cyber" target="_blank" rel="noreferrer">
+              Cyber Monday
+            </a>
+            {" · "}
+            <a className="underline" href="/?promo=cyber-teaser" target="_blank" rel="noreferrer">
+              anuncio de Cyber Monday
+            </a>
+            {" · "}
             <a className="underline" href="/?promo=hora" target="_blank" rel="noreferrer">
               Hora Loca
             </a>
@@ -229,27 +297,33 @@ export function PromosView() {
   );
 }
 
-/* ── Black Friday / Black Week ── */
+/* ── Black Friday / Black Week y Cyber Monday ── */
 
-function BlackCard({
+function CampaignCard<Config extends BlackConfig | CyberConfig>({
   draft,
   saved,
+  labels,
   busy,
   now,
+  note,
+  shortcuts,
   onChange,
   onSave,
 }: {
-  draft: BlackConfig;
-  saved: BlackConfig;
+  draft: Config;
+  saved: Config;
+  labels: readonly Config["label"][];
   busy: boolean;
   now: number;
-  onChange: (next: BlackConfig) => void;
-  onSave: (next: BlackConfig, message: string) => Promise<boolean>;
+  /** Aviso bajo el título: p. ej. que se cruza con otra campaña. */
+  note?: string;
+  shortcuts: { label: string; apply: (draft: Config) => Config }[];
+  onChange: (next: Config) => void;
+  onSave: (next: Config, message: string) => Promise<boolean>;
 }) {
   const dirty = JSON.stringify({ ...draft, enabled: saved.enabled }) !== JSON.stringify(saved);
   const ready = Boolean(draft.startsAt && draft.endsAt && draft.endsAt > draft.startsAt);
-  const year = new Date(now).getUTCFullYear();
-  const friday = blackFridayOf(blackFridayOf(year) + DAY > now ? year : year + 1);
+  const named = labels.length > 1;
 
   const state = !saved.enabled
     ? "Apagada"
@@ -274,6 +348,7 @@ function BlackCard({
               ? `−${draft.percent} % en toda la tienda. Del ${promoMoment(draft.startsAt!)} al ${promoMoment(draft.endsAt!)}`
               : "Pon el inicio y el final. La tienda cuenta hacia atrás hasta el final."}
           </p>
+          {note ? <p className="mt-1 text-[12px] leading-5 text-[var(--admin-ink)]">{note}</p> : null}
         </div>
         <Switch
           on={saved.enabled}
@@ -289,15 +364,17 @@ function BlackCard({
       </div>
 
       <div className="mt-3 grid sm:grid-cols-2">
-        <div className="admin-field">
-          <span>Nombre en la tienda</span>
-          <Segmented
-            value={draft.label}
-            options={BLACK_LABELS.map((label) => ({ value: label, label }))}
-            onChange={(label) => onChange({ ...draft, label })}
-          />
-        </div>
-        <div className="admin-field sm:border-l sm:border-t-0">
+        {named ? (
+          <div className="admin-field">
+            <span>Nombre en la tienda</span>
+            <Segmented
+              value={draft.label}
+              options={labels.map((label) => ({ value: label, label }))}
+              onChange={(label) => onChange({ ...draft, label })}
+            />
+          </div>
+        ) : null}
+        <div className={`admin-field ${named ? "sm:border-l sm:border-t-0" : "sm:col-span-2"}`}>
           <span>Descuento</span>
           <Segmented
             value={draft.percent}
@@ -338,25 +415,11 @@ function BlackCard({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--admin-line)] px-4 py-3 sm:px-5">
-        <Shortcut
-          onClick={() =>
-            onChange({ ...draft, label: "Black Friday", startsAt: friday, endsAt: friday + DAY - 60_000 })
-          }
-        >
-          Solo el viernes
-        </Shortcut>
-        <Shortcut
-          onClick={() =>
-            onChange({
-              ...draft,
-              label: "Black Week",
-              startsAt: friday - 4 * DAY,
-              endsAt: friday + 4 * DAY - 60_000,
-            })
-          }
-        >
-          Toda la semana, hasta el lunes
-        </Shortcut>
+        {shortcuts.map((shortcut) => (
+          <Shortcut key={shortcut.label} onClick={() => onChange(shortcut.apply(draft))}>
+            {shortcut.label}
+          </Shortcut>
+        ))}
         <button
           type="button"
           disabled={busy || !dirty || !ready}

@@ -3,11 +3,13 @@ import {
   BLACK_LABELS,
   BLACK_MAX_DAYS,
   BLACK_TEASER_HOURS,
+  CYBER_LABELS,
   DEFAULT_PROMO_SETTINGS,
   HORA_LOCA_MAX_SLOTS,
   HORA_LOCA_MINUTES,
   HORA_LOCA_TEASER_MINUTES,
   allPromoWindows,
+  isPromoKind,
   isPromoPercent,
   newSlotId,
   normalizePromoSettings,
@@ -15,7 +17,8 @@ import {
   pickPromo,
   slotEndsAt,
   type ActivePromo,
-  type BlackLabel,
+  type BlackConfig,
+  type CyberConfig,
   type HoraLocaSlot,
   type PromoReport,
   type PromoSettings,
@@ -63,15 +66,18 @@ export async function livePromoNow(graceMs = 0): Promise<ActivePromo | null> {
   return promo?.phase === "live" ? promo : null;
 }
 
+type CampaignPatch = {
+  enabled?: unknown;
+  label?: unknown;
+  percent?: unknown;
+  startsAt?: unknown;
+  endsAt?: unknown;
+  teaserHours?: unknown;
+};
+
 type Patch = {
-  black?: {
-    enabled?: unknown;
-    label?: unknown;
-    percent?: unknown;
-    startsAt?: unknown;
-    endsAt?: unknown;
-    teaserHours?: unknown;
-  };
+  black?: CampaignPatch;
+  cyber?: CampaignPatch;
   horaLoca?: {
     enabled?: unknown;
     teaserMinutes?: unknown;
@@ -85,51 +91,61 @@ function strictMs(value: unknown, what: string) {
   return Math.round(n);
 }
 
+/** Black Friday y Cyber Monday se validan igual: cada una con su lista de nombres. */
+function patchCampaign<Config extends BlackConfig | CyberConfig>(
+  current: Config,
+  input: CampaignPatch,
+  labels: readonly Config["label"][],
+): Config {
+  const next = { ...current };
+  if (input.label !== undefined) {
+    if (!labels.includes(input.label as Config["label"])) throw fail("Ese nombre no está en la lista.");
+    next.label = input.label as Config["label"];
+  }
+  if (input.percent !== undefined) {
+    if (!isPromoPercent(Number(input.percent))) throw fail("El descuento es de 5 % o de 10 %.");
+    next.percent = Number(input.percent) as 5 | 10;
+  }
+  if (input.teaserHours !== undefined) {
+    const hours = Number(input.teaserHours);
+    if (!BLACK_TEASER_HOURS.includes(hours as (typeof BLACK_TEASER_HOURS)[number])) {
+      throw fail("El anuncio previo es de 0, 24, 48 o 72 horas.");
+    }
+    next.teaserHours = hours;
+  }
+  if (input.startsAt !== undefined) {
+    next.startsAt = input.startsAt === null ? null : strictMs(input.startsAt, "cuándo empieza");
+  }
+  if (input.endsAt !== undefined) {
+    next.endsAt = input.endsAt === null ? null : strictMs(input.endsAt, "cuándo termina");
+  }
+  if (typeof input.enabled === "boolean") next.enabled = input.enabled;
+
+  const { startsAt, endsAt, enabled } = next;
+  if (startsAt && endsAt) {
+    if (endsAt <= startsAt) throw fail("El final va después del inicio.");
+    if (endsAt - startsAt > BLACK_MAX_DAYS * 86_400_000) {
+      throw fail(`La promoción dura máximo ${BLACK_MAX_DAYS} días.`);
+    }
+  }
+  if (enabled) {
+    if (!startsAt || !endsAt) throw fail("Pon el inicio y el final antes de encenderla.");
+    if (endsAt <= Date.now()) throw fail("Ese final ya pasó. Mueve la fecha antes de encenderla.");
+  }
+  return next;
+}
+
 export async function savePromoSettings(patch: Patch, by?: string): Promise<PromoSettings> {
   const current = await fetchFreshPromoSettings();
   const next: PromoSettings = {
     black: { ...current.black },
+    cyber: { ...current.cyber },
     horaLoca: { ...current.horaLoca, slots: [...current.horaLoca.slots] },
     updatedAt: Date.now(),
   };
 
-  if (patch.black) {
-    const input = patch.black;
-    if (input.label !== undefined) {
-      if (!BLACK_LABELS.includes(input.label as BlackLabel)) throw fail("Ese nombre no está en la lista.");
-      next.black.label = input.label as BlackLabel;
-    }
-    if (input.percent !== undefined) {
-      if (!isPromoPercent(Number(input.percent))) throw fail("El descuento es de 5 % o de 10 %.");
-      next.black.percent = Number(input.percent) as 5 | 10;
-    }
-    if (input.teaserHours !== undefined) {
-      const hours = Number(input.teaserHours);
-      if (!BLACK_TEASER_HOURS.includes(hours as (typeof BLACK_TEASER_HOURS)[number])) {
-        throw fail("El anuncio previo es de 0, 24, 48 o 72 horas.");
-      }
-      next.black.teaserHours = hours;
-    }
-    if (input.startsAt !== undefined) {
-      next.black.startsAt = input.startsAt === null ? null : strictMs(input.startsAt, "cuándo empieza");
-    }
-    if (input.endsAt !== undefined) {
-      next.black.endsAt = input.endsAt === null ? null : strictMs(input.endsAt, "cuándo termina");
-    }
-    if (typeof input.enabled === "boolean") next.black.enabled = input.enabled;
-
-    const { startsAt, endsAt, enabled } = next.black;
-    if (startsAt && endsAt) {
-      if (endsAt <= startsAt) throw fail("El final va después del inicio.");
-      if (endsAt - startsAt > BLACK_MAX_DAYS * 86_400_000) {
-        throw fail(`La promoción dura máximo ${BLACK_MAX_DAYS} días.`);
-      }
-    }
-    if (enabled) {
-      if (!startsAt || !endsAt) throw fail("Pon el inicio y el final antes de encenderla.");
-      if (endsAt <= Date.now()) throw fail("Ese final ya pasó. Mueve la fecha antes de encenderla.");
-    }
-  }
+  if (patch.black) next.black = patchCampaign(next.black, patch.black, BLACK_LABELS);
+  if (patch.cyber) next.cyber = patchCampaign(next.cyber, patch.cyber, CYBER_LABELS);
 
   if (patch.horaLoca) {
     const input = patch.horaLoca;
@@ -197,6 +213,12 @@ type PromoDoc = {
 };
 
 const BASELINE_DAYS = 14;
+
+const FALLBACK_LABEL: Record<PromoReport["kind"], string> = {
+  black: "Black Friday",
+  cyber: "Cyber Monday",
+  hora_loca: "Hora Loca",
+};
 
 function isoDay(ms: number) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -281,10 +303,11 @@ export async function loadPromoReports(limit = 12): Promise<PromoReport[]> {
       const visitors = Number(doc.visitors ?? 0);
       const orders = Number(doc.orders ?? 0);
       const revenue = Number(doc.revenue ?? 0);
+      const kind = isPromoKind(doc.kind) ? doc.kind : "black";
       const draft: Omit<PromoReport, "verdict"> = {
         key,
-        kind: doc.kind === "hora_loca" ? "hora_loca" : "black",
-        label: window?.label ?? String(doc.label ?? (doc.kind === "hora_loca" ? "Hora Loca" : "Black Friday")),
+        kind,
+        label: window?.label ?? String(doc.label ?? FALLBACK_LABEL[kind]),
         percent: Number(window?.percent ?? doc.percent ?? 0),
         startsAt: window?.startsAt ?? startsAt,
         endsAt: end,

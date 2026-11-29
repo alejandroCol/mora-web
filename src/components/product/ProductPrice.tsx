@@ -24,7 +24,9 @@ export function ProductPrice({ value }: { value: number }) {
       <s className="price-was">{formatMoney(value)}</s>
       <span className="sr-only">, ahora </span>
       <span className="price-now">{formatMoney(promoPriceOf(value, promo))}</span>
-      <span className="promo-tag save-tag">Ahorras {promo.percent} %</span>
+      <span className="promo-tag save-tag" data-kind={promo.kind}>
+        Ahorras {promo.percent} %
+      </span>
     </p>
   );
 }

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { captureAttribution } from "@/growth/attribution";
 import { eventId, flushPixelQueue } from "@/growth/track";
 import type { PublicGrowthConfig } from "@/growth/types";
+import { inPromoPreview } from "@/lib/promoPreview";
 
 declare global {
   interface Window {
@@ -77,7 +78,7 @@ export function GrowthStack() {
       pathname.startsWith("/encuesta")
     )
       return;
-    if (!config?.pixelId) return;
+    if (!config?.pixelId || inPromoPreview()) return;
     installPixel(config.pixelId);
     if (lastPath.current === pathname) return;
     lastPath.current = pathname;

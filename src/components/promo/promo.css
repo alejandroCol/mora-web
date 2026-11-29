@@ -3,6 +3,7 @@
  * Un solo lenguaje: negro de la franja de ofertas (#09090b), blanco, líneas de un píxel y cifras
  * delgadas. Sin brillos ni degradados de relleno. El único color es el lila de la casa, en la
  * línea bajo la franja (la misma de la franja de descuento del checkout).
+ * Cyber Monday tiene su propia materia al final del archivo.
  */
 
 /* ── Precio con promoción (fichas, colección, carrito) ── */
@@ -561,4 +562,366 @@ html:has([data-promo-stage="top"]) body {
   font-size: clamp(1.3rem, 2.7vw, 2.1rem);
   letter-spacing: -0.035em;
   line-height: 1;
+}
+
+/*
+ * ── Cyber Monday ──
+ * El mismo escenario, la misma franja y el mismo reloj, en otra materia: medianoche azul (#050b1f)
+ * en vez de negro y cian eléctrico de protagonista. La etiqueta es un chip con la esquina cortada
+ * y un LED en el ojal; el hilo es fibra y por él baja la señal hasta el LED; el descuento se
+ * compila en píxeles (CyberFigure) y las cifras del reloj son de pantalla.
+ * El lila de la casa va en notas: la aurora del fondo, la señal, las unidades del reloj y el
+ * arranque de cada cifra. La cifra en píxeles y la barra que se vacía van enteras en lila.
+ */
+
+.promo-logo-pixels {
+  height: auto;
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+  fill: currentColor;
+}
+
+/* El logotipo arranca como una pantalla: cada píxel se enciende con un parpadeo, en desorden. */
+.promo-logo-pixels rect {
+  animation: cyber-pixel-on 0.5s linear both;
+  animation-delay: var(--d, 0s);
+}
+
+@keyframes cyber-pixel-on {
+  0% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+html:has([data-promo-stage="top"][data-kind="cyber"]),
+html:has([data-promo-stage="top"][data-kind="cyber"]) body {
+  background-color: #050b1f;
+}
+
+.promo-stage[data-kind="cyber"],
+.promo-stage[data-kind="cyber"][data-promo-stage="top"]::before {
+  background-color: #050b1f;
+}
+
+/* La fibra y la señal no salen del escenario: en el anuncio, encima está el inicio claro. */
+.promo-stage[data-kind="cyber"] {
+  overflow: hidden;
+}
+
+/*
+ * Rejilla de puntos, un halo azul detrás de la cifra y una aurora lila que la cruza en diagonal.
+ * Uno de cada cuatro puntos es lila. Los bordes quedan en el fondo liso.
+ */
+.promo-stage[data-kind="cyber"]::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 46% 34% at 50% 54%, rgba(42, 107, 255, 0.22), transparent 72%),
+    radial-gradient(ellipse 40% 30% at 32% 70%, rgba(176, 160, 238, 0.28), transparent 70%),
+    radial-gradient(ellipse 34% 26% at 70% 30%, rgba(176, 160, 238, 0.18), transparent 70%),
+    radial-gradient(circle, rgba(198, 186, 244, 0.42) 1px, transparent 1.4px) 50% 50% / 48px 48px,
+    radial-gradient(circle, rgba(94, 241, 255, 0.2) 0.9px, transparent 1.3px) 50% 50% / 24px 24px;
+  -webkit-mask: radial-gradient(ellipse 72% 62% at 50% 50%, #000 25%, transparent 100%);
+  mask: radial-gradient(ellipse 72% 62% at 50% 50%, #000 25%, transparent 100%);
+  pointer-events: none;
+}
+
+[data-kind="cyber"] .promo-hang-tag {
+  background: #5ef1ff;
+  color: #050b1f;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--tag-w) * 0.13),
+    calc(100% - var(--tag-w) * 0.13) 100%,
+    0 100%
+  );
+}
+
+[data-kind="cyber"] .promo-hang-eye {
+  background: #050b1f;
+  box-shadow: 0 0 0 max(1.5px, calc(var(--tag-w) * 0.012)) rgba(5, 11, 31, 0.25);
+}
+
+/* El LED destella cuando le llega la señal (mismo compás que `cyber-signal`). */
+[data-kind="cyber"] .promo-hang-eye::after {
+  content: "";
+  position: absolute;
+  inset: 22%;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 6px 1px #b0a0ee;
+  animation: cyber-led 2.8s ease-out infinite;
+}
+
+@keyframes cyber-led {
+  0%,
+  74% {
+    opacity: 0.25;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.25;
+  }
+}
+
+.promo-stage[data-kind="cyber"] .promo-hang-swing::before {
+  background: linear-gradient(
+    to bottom,
+    rgba(176, 160, 238, 0),
+    rgba(176, 160, 238, 0.4) 55%,
+    rgba(94, 241, 255, 0.55)
+  );
+}
+
+.promo-stage[data-kind="cyber"] .promo-hang-swing::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: calc(100% - var(--tag-w) * 0.09);
+  left: 50%;
+  width: 3px;
+  height: 16svh;
+  margin-left: -1.5px;
+  border-radius: 3px;
+  background: linear-gradient(to bottom, rgba(176, 160, 238, 0), #b0a0ee 45%, #5ef1ff 80%, #fff);
+  box-shadow:
+    0 0 12px 1px rgba(94, 241, 255, 0.45),
+    0 0 22px 2px rgba(176, 160, 238, 0.35);
+  opacity: 0;
+  animation: cyber-signal 2.8s cubic-bezier(0.5, 0, 0.75, 0.5) infinite;
+}
+
+@keyframes cyber-signal {
+  0% {
+    opacity: 0;
+    transform: translateY(-100svh);
+  }
+  12% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  86%,
+  100% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+}
+
+/* El chip no se mece en la franja: lo que vive es su LED. */
+.promo-bar[data-kind="cyber"] .promo-hang {
+  animation: none;
+}
+
+.promo-stage[data-kind="cyber"] .promo-num {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Roboto Mono", monospace;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-shadow:
+    0 0 0.4em rgba(94, 241, 255, 0.35),
+    0 0 0.9em rgba(176, 160, 238, 0.28);
+}
+
+/* Cada cifra que cambia entra como en una pantalla: nace lila, parpadea y se asienta en blanco. */
+.promo-stage[data-kind="cyber"] .promo-digit {
+  animation: cyber-digit-in 0.42s linear both;
+}
+
+@keyframes cyber-digit-in {
+  0% {
+    opacity: 0;
+    color: #c6baf4;
+  }
+  25% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.35;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    color: #fff;
+  }
+}
+
+.promo-stage[data-kind="cyber"] .promo-group + .promo-group::before {
+  background: rgba(198, 186, 244, 0.3);
+}
+
+.promo-stage[data-kind="cyber"] .promo-unit {
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  text-transform: uppercase;
+  color: rgba(198, 186, 244, 0.8);
+}
+
+.promo-stage[data-kind="cyber"] .promo-drain {
+  background: rgba(176, 160, 238, 0.18);
+}
+
+.promo-stage[data-kind="cyber"] .promo-drain span {
+  background: linear-gradient(90deg, #8a78e4, #b0a0ee 50%, #c6baf4);
+  box-shadow: 0 0 10px rgba(176, 160, 238, 0.65);
+}
+
+.promo-stage[data-kind="cyber"] .promo-until {
+  color: rgba(214, 206, 250, 0.62);
+}
+
+.promo-stage[data-kind="cyber"] .promo-fine {
+  color: rgba(214, 206, 250, 0.44);
+}
+
+.promo-stage[data-kind="cyber"] .promo-cta {
+  position: relative;
+  overflow: hidden;
+  background: #5ef1ff;
+  color: #050b1f;
+  box-shadow:
+    0 10px 34px -10px rgba(94, 241, 255, 0.6),
+    0 16px 44px -14px rgba(176, 160, 238, 0.55);
+}
+
+.promo-stage[data-kind="cyber"] .promo-cta:hover {
+  background: #9af6ff;
+}
+
+.promo-stage[data-kind="cyber"] .promo-cta::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+  transform: translateX(-160%) skewX(-14deg);
+  animation: cyber-cta-sheen 4.6s ease-in-out 2s infinite;
+  pointer-events: none;
+}
+
+@keyframes cyber-cta-sheen {
+  0%,
+  70% {
+    transform: translateX(-160%) skewX(-14deg);
+  }
+  100% {
+    transform: translateX(360%) skewX(-14deg);
+  }
+}
+
+.promo-figure-pixels {
+  position: absolute;
+  top: -45%;
+  left: 0;
+  width: 100%;
+  height: 145%;
+  pointer-events: none;
+}
+
+/*
+ * La cifra de texto queda debajo de los píxeles como puro brillo. Hasta que el lienzo la toma
+ * se ve solo ese brillo; si el script no llega, a los 2,4 s aparece en lila.
+ */
+.promo-figure-cyber .promo-figure-number {
+  color: transparent;
+  text-shadow:
+    0 0 0.28em rgba(176, 160, 238, 0.4),
+    0 0.06em 0.5em rgba(138, 120, 228, 0.3);
+  animation: cyber-number-fallback 0.6s ease 2.4s forwards;
+}
+
+.promo-figure-cyber[data-pixels] .promo-figure-number {
+  animation: none;
+}
+
+@keyframes cyber-number-fallback {
+  to {
+    color: #c6baf4;
+  }
+}
+
+.promo-bar[data-kind="cyber"] {
+  background: #050b1f;
+}
+
+.promo-bar[data-kind="cyber"] .promo-bar-verb {
+  color: rgba(214, 206, 250, 0.66);
+}
+
+.promo-bar[data-kind="cyber"] .promo-bar-time {
+  color: #5ef1ff;
+}
+
+/* Bajo la franja, la línea va de lila a cian y por ella corre un paquete de luz. */
+.promo-bar[data-kind="cyber"] .promo-bar-line {
+  background:
+    linear-gradient(90deg, transparent, #fff, transparent) -45% 0 / 30% 100% no-repeat,
+    linear-gradient(
+      90deg,
+      transparent,
+      rgba(176, 160, 238, 0.95) 30%,
+      rgba(94, 241, 255, 0.95) 70%,
+      transparent
+    );
+  animation: cyber-stream 3.4s linear infinite;
+}
+
+@keyframes cyber-stream {
+  to {
+    background-position:
+      145% 0,
+      0 0;
+  }
+}
+
+/* Precio de la ficha y carrito. La base de `.cart-promo-tag` vive en globals.css. */
+.promo-tag[data-kind="cyber"] {
+  background: #050b1f;
+  color: #5ef1ff;
+}
+
+.cart-promo-tag[data-kind="cyber"] {
+  background: #050b1f;
+}
+
+.cart-promo-tag[data-kind="cyber"] .cart-promo-off {
+  background: #5ef1ff;
+  color: #050b1f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-logo-pixels rect,
+  [data-kind="cyber"] .promo-hang-eye::after,
+  .promo-stage[data-kind="cyber"] .promo-digit,
+  .promo-bar[data-kind="cyber"] .promo-bar-line {
+    animation: none;
+  }
+
+  [data-kind="cyber"] .promo-hang-eye::after {
+    opacity: 0.6;
+  }
+
+  .promo-stage[data-kind="cyber"] .promo-hang-swing::after,
+  .promo-stage[data-kind="cyber"] .promo-cta::after {
+    display: none;
+  }
 }

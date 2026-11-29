@@ -24,7 +24,8 @@ function isStorePath(pathname: string) {
 }
 
 /**
- * Franja negra de Black Friday / Hora Loca sobre el encabezado, con la cuenta regresiva.
+ * Franja negra de Black Friday / Hora Loca (medianoche azul en Cyber Monday) sobre el encabezado,
+ * con la cuenta regresiva.
  * En el inicio, mientras el escenario grande está arriba, se guarda (ya lo dice el escenario)
  * y el encabezado pasa a blanco para leerse sobre el negro.
  */
@@ -91,15 +92,16 @@ export function PromoChrome() {
     return () => root.removeAttribute("data-promo-dark");
   }, [headerOnBlack]);
 
-  // La barra del navegador copia este color. Mientras el escenario está arriba, es el mismo negro.
+  // La barra del navegador copia este color. Mientras el escenario está arriba, es el mismo fondo.
+  const stageColor = promo?.kind === "cyber" ? "#050b1f" : "#09090b";
   useEffect(() => {
     if (!headerOnBlack) return;
     const meta = document.createElement("meta");
     meta.name = "theme-color";
-    meta.content = "#09090b";
+    meta.content = stageColor;
     document.head.appendChild(meta);
     return () => meta.remove();
-  }, [headerOnBlack]);
+  }, [headerOnBlack, stageColor]);
 
   useEffect(() => {
     if (!visible) return;

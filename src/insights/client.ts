@@ -3,6 +3,7 @@
 import { getAnalytics, isSupported, logEvent } from "firebase/analytics";
 import { useEffect } from "react";
 import { getFirebaseApp } from "@/lib/firebase";
+import { inPromoPreview } from "@/lib/promoPreview";
 import type { CaseOfferAction, InsightEvent, InsightImageKind, PromoAction } from "./types";
 import { CASE_OFFER_ACTIONS, FUNNEL_STEPS, PROMO_ACTIONS, type FunnelStep } from "./types";
 
@@ -60,6 +61,7 @@ function shouldSkip() {
   if (typeof window === "undefined") return true;
   if (skipPath(window.location.pathname)) return true;
   if (navigator.webdriver) return true;
+  if (inPromoPreview()) return true;
   return false;
 }
 

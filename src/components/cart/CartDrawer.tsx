@@ -165,7 +165,7 @@ export function CartDrawer() {
           {promo && promoCop > 0 ? (
             <>
               <div className="mt-2.5 flex items-center justify-between gap-3">
-                <span className="cart-promo-tag">
+                <span className="cart-promo-tag" data-kind={promo.kind}>
                   <span>{promo.label}</span>
                   <span className="cart-promo-off">−{promo.percent}%</span>
                 </span>

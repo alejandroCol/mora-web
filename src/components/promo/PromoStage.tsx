@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { promoClockTime, promoMoment, type ActivePromo } from "@/commerce/promos";
 import { usePromoState } from "@/components/sales/SalesProvider";
 import { insightPromo } from "@/insights/client";
+import { CyberFigure } from "./CyberFigure";
 import { PromoFigure } from "./PromoFigure";
 import { PromoHangTag } from "./PromoLogo";
 import { RollNumber, splitTime, spokenTime, two, useRemaining, type TimeParts } from "./PromoClock";
@@ -36,7 +37,8 @@ function lasts(promo: ActivePromo) {
 
 /**
  * El momento de la promoción en el inicio: negro, la etiqueta colgante con el logotipo,
- * el descuento ardiendo en polvo lila y el reloj.
+ * el descuento ardiendo en polvo lila y el reloj. Cyber Monday es el mismo escenario en
+ * medianoche azul: chip cian, la señal bajando por el hilo y el descuento compilado en píxeles.
  * `top` es la primera pantalla cuando ya está en vivo; `teaser` va tras el anillo mientras se anuncia.
  * `initial` es lo que pintó el servidor: evita que la página salte al cargar.
  */
@@ -92,7 +94,11 @@ function Stage({ promo }: { promo: ActivePromo }) {
           <PromoHangTag label={promo.label} swing />
         </div>
         <div className="promo-figure-wrap promo-rise" style={{ "--i": 1 } as CSSProperties}>
-          <PromoFigure percent={promo.percent} />
+          {promo.kind === "cyber" ? (
+            <CyberFigure percent={promo.percent} />
+          ) : (
+            <PromoFigure percent={promo.percent} />
+          )}
         </div>
 
         <div className="promo-clock promo-rise" style={{ "--i": 2 } as CSSProperties}>

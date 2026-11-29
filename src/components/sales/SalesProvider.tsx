@@ -16,6 +16,7 @@ import {
 } from "@/commerce/pricing";
 import {
   HORA_LOCA_LABEL,
+  cyberMondayOf,
   nextPromoBoundary,
   pickPromo,
   type ActivePromo,
@@ -27,6 +28,7 @@ import {
   type SalesPresentation,
 } from "@/commerce/sales";
 import { CASE_COLOR_LIST, type CaseColorId } from "@/lib/cases";
+import { PROMO_PREVIEW_KEY } from "@/lib/promoPreview";
 
 type PromoFeed = { now: number; windows: PromoWindow[] };
 
@@ -46,10 +48,10 @@ const PromoCtx = createContext<PromoState>({ promo: null, offset: 0, loaded: fal
 const PROMO_POLL_MS = 60_000;
 /** setTimeout no aguanta esperas de semanas: se vuelve a mirar a lo sumo cada hora. */
 const MAX_WAIT_MS = 3_600_000;
-const PREVIEW_KEY = "mora-promo-preview";
 
 /**
- * Vista previa, solo en `next dev`: `/?promo=black`, `black-teaser`, `hora`, `hora-teaser`, `off`.
+ * Vista previa, solo en `next dev`: `/?promo=black`, `black-teaser`, `cyber`, `cyber-teaser`,
+ * `hora`, `hora-teaser`, `off`.
  * Pinta la promoción sin tocar `settings/promos`. El servidor no descuenta ni cuenta eventos.
  */
 let previewMemo: PromoWindow[] | null | undefined;
@@ -64,8 +66,8 @@ function buildPreview(now: number): PromoWindow[] | null {
   let mode = "";
   try {
     const fromUrl = new URLSearchParams(window.location.search).get("promo");
-    if (fromUrl) window.sessionStorage.setItem(PREVIEW_KEY, fromUrl);
-    mode = window.sessionStorage.getItem(PREVIEW_KEY) ?? "";
+    if (fromUrl) window.sessionStorage.setItem(PROMO_PREVIEW_KEY, fromUrl);
+    mode = window.sessionStorage.getItem(PROMO_PREVIEW_KEY) ?? "";
   } catch {
     return null;
   }
@@ -81,6 +83,16 @@ function buildPreview(now: number): PromoWindow[] | null {
   }
   if (mode === "black-teaser") {
     return [{ ...base, kind: "black", key: "preview-black", label: "Black Friday", teaserAt: now - hour, startsAt: now + 27.36 * hour, endsAt: now + 51.36 * hour }];
+  }
+  if (mode === "cyber" || mode === "cyber-teaser") {
+    // El Cyber Monday de este año (lunes 00:00 a 23:59 en Colombia); si ya pasó, uno que empieza en unas horas.
+    const monday = cyberMondayOf(new Date(now).getUTCFullYear());
+    const startsAt = monday > now ? monday : now + 10.3 * hour;
+    const endsAt = startsAt + 24 * hour - 60_000;
+    if (mode === "cyber") {
+      return [{ ...base, kind: "cyber", key: "preview-cyber", label: "Cyber Monday", teaserAt: now - hour, startsAt: now - hour, endsAt }];
+    }
+    return [{ ...base, kind: "cyber", key: "preview-cyber", label: "Cyber Monday", teaserAt: now - hour, startsAt, endsAt }];
   }
   if (mode === "hora") {
     return [{ ...base, kind: "hora_loca", key: "preview-hora", label: HORA_LOCA_LABEL, teaserAt: now - 0.21 * hour, startsAt: now - 0.21 * hour, endsAt: now + 0.79 * hour }];
@@ -123,6 +135,9 @@ export function SalesProvider({
         promo: pickPromo(windows, Date.now() + offset),
       });
     };
+
+    // La vista previa no espera al servidor: así no asoma antes la promoción real.
+    if (previewWindows()) takePromos({ now: Date.now(), windows: [] });
 
     void fetch("/api/sales", { cache: "no-store" })
       .then((res) => res.json())

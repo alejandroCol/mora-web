@@ -1,7 +1,7 @@
 import { discountOf } from "./cartMath";
 
 /**
- * Promociones con reloj: Black Friday / Black Week y Hora Loca.
+ * Promociones con reloj: Black Friday / Black Week, Cyber Monday y Hora Loca.
  * El super admin las programa en Operación › Promociones (`settings/promos`).
  * El descuento es un porcentaje sobre el subtotal y se aplica solo: no hay código que escribir.
  * Todas las horas son instantes (ms). El panel las escribe y las lee en hora de Colombia.
@@ -9,11 +9,14 @@ import { discountOf } from "./cartMath";
 export const PROMO_PERCENTS = [5, 10] as const;
 export type PromoPercent = (typeof PROMO_PERCENTS)[number];
 
-export const PROMO_KINDS = ["black", "hora_loca"] as const;
+export const PROMO_KINDS = ["black", "cyber", "hora_loca"] as const;
 export type PromoKind = (typeof PROMO_KINDS)[number];
 
 export const BLACK_LABELS = ["Black Friday", "Black Week"] as const;
 export type BlackLabel = (typeof BLACK_LABELS)[number];
+
+export const CYBER_LABELS = ["Cyber Monday"] as const;
+export type CyberLabel = (typeof CYBER_LABELS)[number];
 
 export const HORA_LOCA_LABEL = "Hora Loca";
 
@@ -27,15 +30,19 @@ export const HORA_LOCA_MAX_SLOTS = 12;
 /** El servidor respeta el precio este rato después del cierre: cubre al que ya estaba pagando. */
 export const PROMO_PAY_GRACE_MS = 3 * 60 * 1000;
 
-export type BlackConfig = {
+/** Una campaña de días (Black Friday, Cyber Monday): cada una con su interruptor y sus horas. */
+type CampaignConfig<Label extends string> = {
   enabled: boolean;
-  label: BlackLabel;
+  label: Label;
   percent: PromoPercent;
   startsAt: number | null;
   endsAt: number | null;
   /** Horas antes del inicio en que la tienda anuncia «empieza en…». 0 = sin anuncio. */
   teaserHours: number;
 };
+
+export type BlackConfig = CampaignConfig<BlackLabel>;
+export type CyberConfig = CampaignConfig<CyberLabel>;
 
 export type HoraLocaSlot = {
   id: string;
@@ -53,6 +60,7 @@ export type HoraLocaConfig = {
 
 export type PromoSettings = {
   black: BlackConfig;
+  cyber: CyberConfig;
   horaLoca: HoraLocaConfig;
   updatedAt: number;
 };
@@ -66,6 +74,14 @@ export const DEFAULT_PROMO_SETTINGS: PromoSettings = {
     endsAt: null,
     teaserHours: 0,
   },
+  cyber: {
+    enabled: false,
+    label: "Cyber Monday",
+    percent: 10,
+    startsAt: null,
+    endsAt: null,
+    teaserHours: 0,
+  },
   horaLoca: { enabled: false, teaserMinutes: 0, slots: [] },
   updatedAt: 0,
 };
@@ -73,7 +89,7 @@ export const DEFAULT_PROMO_SETTINGS: PromoSettings = {
 /** Una promoción con sus horas, tal como la recibe la tienda. */
 export type PromoWindow = {
   kind: PromoKind;
-  /** Identifica la edición en la analítica: `bw-20261127` o `hl-<id>`. */
+  /** Identifica la edición en la analítica: `bw-20261127`, `cm-20261130` o `hl-<id>`. */
   key: string;
   label: string;
   percent: PromoPercent;
@@ -123,13 +139,27 @@ function asChoice<T extends number>(value: unknown, options: readonly T[], fallb
 
 const SLOT_ID_RE = /^[a-z0-9]{4,16}$/;
 
+function normalizeCampaign<Label extends string>(
+  raw: unknown,
+  labels: readonly Label[],
+): CampaignConfig<Label> {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const startsAt = asMs(data.startsAt);
+  const endsAt = asMs(data.endsAt);
+  const validRange = startsAt != null && endsAt != null && endsAt > startsAt;
+  return {
+    enabled: data.enabled === true && validRange,
+    label: labels.includes(data.label as Label) ? (data.label as Label) : labels[0]!,
+    percent: asChoice(data.percent, PROMO_PERCENTS, 10),
+    startsAt: validRange ? startsAt : null,
+    endsAt: validRange ? endsAt : null,
+    teaserHours: asChoice(data.teaserHours, BLACK_TEASER_HOURS, 0),
+  };
+}
+
 export function normalizePromoSettings(raw: unknown): PromoSettings {
   const data = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const black = (data.black && typeof data.black === "object" ? data.black : {}) as Record<string, unknown>;
   const hora = (data.horaLoca && typeof data.horaLoca === "object" ? data.horaLoca : {}) as Record<string, unknown>;
-  const startsAt = asMs(black.startsAt);
-  const endsAt = asMs(black.endsAt);
-  const validRange = startsAt != null && endsAt != null && endsAt > startsAt;
   const slots = (Array.isArray(hora.slots) ? hora.slots : [])
     .map((item): HoraLocaSlot | null => {
       const slot = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
@@ -146,14 +176,8 @@ export function normalizePromoSettings(raw: unknown): PromoSettings {
     .filter((slot): slot is HoraLocaSlot => Boolean(slot))
     .sort((a, b) => a.startsAt - b.startsAt);
   return {
-    black: {
-      enabled: black.enabled === true && validRange,
-      label: BLACK_LABELS.includes(black.label as BlackLabel) ? (black.label as BlackLabel) : "Black Friday",
-      percent: asChoice(black.percent, PROMO_PERCENTS, 10),
-      startsAt: validRange ? startsAt : null,
-      endsAt: validRange ? endsAt : null,
-      teaserHours: asChoice(black.teaserHours, BLACK_TEASER_HOURS, 0),
-    },
+    black: normalizeCampaign(data.black, BLACK_LABELS),
+    cyber: normalizeCampaign(data.cyber, CYBER_LABELS),
     horaLoca: {
       enabled: hora.enabled === true,
       teaserMinutes: asChoice(hora.teaserMinutes, HORA_LOCA_TEASER_MINUTES, 0),
@@ -179,20 +203,33 @@ export function slotEndsAt(slot: Pick<HoraLocaSlot, "startsAt" | "minutes">) {
   return slot.startsAt + slot.minutes * 60_000;
 }
 
+function campaignWindow(
+  kind: PromoKind,
+  prefix: string,
+  campaign: CampaignConfig<string>,
+): PromoWindow | null {
+  const { enabled, startsAt, endsAt } = campaign;
+  if (!enabled || !startsAt || !endsAt || endsAt <= startsAt) return null;
+  return {
+    kind,
+    key: `${prefix}-${bogotaDayKey(startsAt)}`,
+    label: campaign.label,
+    percent: campaign.percent,
+    teaserAt: startsAt - campaign.teaserHours * 3_600_000,
+    startsAt,
+    endsAt,
+  };
+}
+
 /** Todas las promociones encendidas, con sus horas. Incluye las que ya pasaron. */
 export function allPromoWindows(settings: PromoSettings): PromoWindow[] {
   const out: PromoWindow[] = [];
-  const { black, horaLoca } = settings;
-  if (black.enabled && black.startsAt && black.endsAt && black.endsAt > black.startsAt) {
-    out.push({
-      kind: "black",
-      key: `bw-${bogotaDayKey(black.startsAt)}`,
-      label: black.label,
-      percent: black.percent,
-      teaserAt: black.startsAt - black.teaserHours * 3_600_000,
-      startsAt: black.startsAt,
-      endsAt: black.endsAt,
-    });
+  const { horaLoca } = settings;
+  for (const window of [
+    campaignWindow("black", "bw", settings.black),
+    campaignWindow("cyber", "cm", settings.cyber),
+  ]) {
+    if (window) out.push(window);
   }
   if (horaLoca.enabled) {
     for (const slot of horaLoca.slots) {
@@ -215,9 +252,12 @@ export function openPromoWindows(settings: PromoSettings, now: number, graceMs =
   return allPromoWindows(settings).filter((window) => window.endsAt + graceMs > now);
 }
 
+const KIND_RANK: Record<PromoKind, number> = { hora_loca: 2, cyber: 1, black: 0 };
+
 /**
  * La promoción que manda en este instante.
- * En vivo gana el mayor descuento; si empatan, la Hora Loca (es la que se acaba primero).
+ * En vivo gana el mayor descuento; si empatan, la Hora Loca (es la que se acaba primero) y luego
+ * Cyber Monday sobre Black Week (es la del día).
  * Si nada está en vivo, la anunciada que empieza antes.
  */
 export function pickPromo(windows: PromoWindow[], now: number, graceMs = 0): ActivePromo | null {
@@ -226,7 +266,7 @@ export function pickPromo(windows: PromoWindow[], now: number, graceMs = 0): Act
     .sort(
       (a, b) =>
         b.percent - a.percent ||
-        Number(b.kind === "hora_loca") - Number(a.kind === "hora_loca") ||
+        KIND_RANK[b.kind] - KIND_RANK[a.kind] ||
         a.endsAt - b.endsAt,
     );
   if (live[0]) return { ...live[0], phase: "live" };
@@ -329,6 +369,11 @@ export function blackFridayOf(year: number) {
   const firstThursday = 1 + ((4 - first + 7) % 7);
   const friday = firstThursday + 21 + 1;
   return Date.UTC(year, 10, friday) + BOGOTA_OFFSET_MS;
+}
+
+/** El lunes después de Black Friday, a las 00:00 de Colombia. */
+export function cyberMondayOf(year: number) {
+  return blackFridayOf(year) + 3 * 86_400_000;
 }
 
 export type PromoReport = {

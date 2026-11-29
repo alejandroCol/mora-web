@@ -353,7 +353,16 @@ export function CrmThread({
             {loadingOlder ? "Cargando mensajes anteriores…" : ""}
           </p>
         ) : null}
-        {messages.map((message) => {
+        {messages.map((message, index) => {
+          const album = message.type === "unsupported" ? albumSize(messages, index) : null;
+          if (album) {
+            return (
+              <p key={message.id} className={`crm-reaction-line ${message.direction === "out" ? "ml-auto text-right" : ""}`}>
+                Envió un álbum · {album.count} {album.label}
+                <span className="crm-reaction-time">{formatClock(message.at)}</span>
+              </p>
+            );
+          }
           if (message.type === "reaction") {
             // Reacción a un mensaje: línea corta, no burbuja. El emoji también
             // va pegado a la burbuja original (message.reaction).
@@ -454,6 +463,7 @@ export function CrmThread({
                 <p className="crm-media-note">
                   WhatsApp no deja ver este tipo de mensaje aquí (ver una vez, encuesta, evento…). Pídele que lo
                   reenvíe como foto, video o archivo.
+                  {message.unsupportedReason ? <span className="block opacity-70">Meta: {message.unsupportedReason}</span> : null}
                 </p>
               ) : null}
               {link ? (
@@ -532,6 +542,29 @@ function reactionQuote(message: WhatsAppMessage) {
   const text = message.text.replace(/\s+/g, " ").trim();
   if (!text || PLACEHOLDER_RE.test(text)) return "";
   return text.length > 40 ? `${text.slice(0, 40).trimEnd()}…` : text;
+}
+
+const ALBUM_WINDOW_MS = 15_000;
+
+/**
+ * WhatsApp agrupa varias fotos en un álbum: la Cloud API manda el contenedor
+ * como `unsupported` y cada foto aparte, segundos después.
+ */
+function albumSize(messages: WhatsAppMessage[], index: number) {
+  const head = messages[index];
+  let photos = 0;
+  let videos = 0;
+  for (const next of messages.slice(index + 1)) {
+    if (next.direction !== head.direction || next.at - head.at > ALBUM_WINDOW_MS) break;
+    const kind = mediaKind(next);
+    if (kind === "image") photos += 1;
+    else if (kind === "video") videos += 1;
+    else break;
+  }
+  const count = photos + videos;
+  if (count < 2) return null;
+  const label = videos === 0 ? "fotos" : photos === 0 ? "videos" : "fotos y videos";
+  return { count, label };
 }
 
 /** Archivo del mensaje: WhatsApp lo sirve Meta por id; Instagram se copia a nuestro Storage. */

@@ -559,7 +559,17 @@ type WebhookMessage = {
   referral?: WebhookReferral;
   /** Viene cuando el cliente responde citando un mensaje. */
   context?: { from?: string; id?: string };
+  /** En `unsupported`: por qué Meta no entrega el contenido. */
+  errors?: { code?: number; title?: string; message?: string; error_data?: { details?: string } }[];
 };
+
+function unsupportedReason(raw: WebhookMessage) {
+  if (raw.type !== "unsupported") return undefined;
+  const error = raw.errors?.[0];
+  if (!error) return undefined;
+  const detail = error.error_data?.details || error.message || error.title;
+  return [error.code, detail].filter(Boolean).join(" · ") || undefined;
+}
 
 /** Objeto `referral` de Meta (Click-to-WhatsApp). Todos los campos son opcionales. */
 type WebhookReferral = {
@@ -689,6 +699,7 @@ export async function ingestWhatsAppWebhook(payload: unknown) {
           // Va en el mensaje además de en la conversación: así el hilo muestra
           // de qué anuncio entró cada vez, aunque luego llegue por otro.
           referral: referral ? compact(referral) : undefined,
+          unsupportedReason: unsupportedReason(raw),
         };
         await messages(phone).doc(raw.id).set(compact(message), { merge: true });
         // La reacción también se cuelga del mensaje original para verla en su burbuja.

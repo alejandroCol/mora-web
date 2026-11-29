@@ -193,6 +193,8 @@ export type WhatsAppMessage = {
   quote?: WhatsAppQuote;
   /** Solo en el mensaje que entró desde un anuncio o publicación. */
   referral?: WhatsAppReferral;
+  /** En `type: "unsupported"`: lo que dijo Meta (p. ej. 131051 · Message type unknown). */
+  unsupportedReason?: string;
 };
 
 export type WhatsAppQuote = {

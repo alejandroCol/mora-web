@@ -1,14 +1,21 @@
 "use client";
 
+import { useEffect } from "react";
 import { BRAND } from "@/brand";
+import { gaException } from "@/insights/ga";
 import "./globals.css";
 
 export default function GlobalError({
+  error,
   retry,
 }: {
   error: Error & { digest?: string };
   retry: () => void;
 }) {
+  useEffect(() => {
+    gaException("root", error, true);
+  }, [error]);
+
   return (
     <html lang="es-CO">
       <body className="flex min-h-full flex-col bg-paper text-ink">

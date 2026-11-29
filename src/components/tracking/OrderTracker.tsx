@@ -12,6 +12,7 @@ import type { CatalogId, OrderStatus, PaymentStatus } from "@/commerce/types";
 import { payWithBold } from "@/components/payments/useBoldCheckout";
 import type { BoldCheckoutSession } from "@/payments/types";
 import { track } from "@/growth/track";
+import { gaEvent } from "@/insights/ga";
 import { orderNeedsSize, tallaPath } from "@/commerce/sizing";
 import { formatMoney } from "@/lib/catalog";
 import { useSales } from "@/components/sales/SalesProvider";
@@ -211,6 +212,20 @@ export function OrderTracker({
       undefined,
       order.purchaseEventId ?? undefined,
     );
+    gaEvent("purchase", {
+      transaction_id: order.orderNumber,
+      value: order.totals.total,
+      currency: "COP",
+      shipping: order.totals.shipping,
+      items: order.items.map((item) => ({
+        item_id: item.modelId,
+        item_name: item.name,
+        item_variant: item.finishTitle,
+        item_category: item.kind ?? "ring",
+        price: item.unitPrice,
+        quantity: item.qty,
+      })),
+    });
   }, [order]);
 
   const orderNumber = order?.orderNumber;

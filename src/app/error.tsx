@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 import { WhatsAppLink } from "@/components/growth/WhatsAppLink";
 import { StatusPage } from "@/components/site/StatusPage";
+import { gaException } from "@/insights/ga";
 
 export default function Error({
   error,
@@ -14,16 +15,7 @@ export default function Error({
 }) {
   useEffect(() => {
     console.error(error);
-    void import("firebase/analytics")
-      .then(async ({ getAnalytics, isSupported, logEvent }) => {
-        if (!(await isSupported())) return;
-        const { getFirebaseApp } = await import("@/lib/firebase");
-        logEvent(getAnalytics(getFirebaseApp()), "exception", {
-          description: error.digest ?? "client",
-          fatal: false,
-        });
-      })
-      .catch(() => undefined);
+    gaException("page", error);
   }, [error]);
 
   return (

@@ -14,11 +14,21 @@ const firebaseConfig = {
   measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID,
 };
 
+/** `next dev` y la red de la casa no cuentan como visitas de la tienda. */
+export function isLocalHost() {
+  if (typeof window === "undefined") return false;
+  return /^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|\[::1\])/.test(window.location.hostname);
+}
+
 export function getFirebaseApp(): FirebaseApp {
   if (getApps().length > 0) {
     return getApp();
   }
 
+  if (isLocalHost() && firebaseConfig.measurementId) {
+    // gtag lo respeta antes del primer page_view.
+    (window as unknown as Record<string, boolean>)[`ga-disable-${firebaseConfig.measurementId}`] = true;
+  }
   return initializeApp(firebaseConfig);
 }
 

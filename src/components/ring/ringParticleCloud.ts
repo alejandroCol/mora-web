@@ -23,9 +23,17 @@ export function preloadRingParticles() {
           targets: data.subarray(3),
         };
         return cloud;
+      })
+      .catch((error) => {
+        // Una red que falló una vez no deja el anillo sin partículas para siempre.
+        pending = null;
+        throw error;
       });
   }
   return pending;
 }
 
-preloadRingParticles();
+// En el servidor `fetch` no acepta rutas relativas: solo se adelanta en el navegador.
+if (typeof window !== "undefined") {
+  preloadRingParticles().catch(() => undefined);
+}

@@ -135,7 +135,7 @@ export function RingIntro({ scale, onProgress }: RingIntroProps) {
   const reveal = assembled && meshReady && envReady;
 
   useEffect(() => {
-    void preloadRingParticles().then(setCloud);
+    preloadRingParticles().then(setCloud, () => undefined);
   }, []);
 
   useEffect(() => {

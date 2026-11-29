@@ -1,10 +1,64 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import {
+  Component,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import dynamic from "next/dynamic";
 import { Canvas } from "@react-three/fiber";
+import { gaException } from "@/insights/ga";
 import type { FinishId, ModelId } from "@/lib/catalog";
 import { RingIntro } from "./RingIntro";
+
+let webgl: boolean | null = null;
+
+/**
+ * R3F crea el contexto dentro de un `async` sin `catch`: sin WebGL el error no llega a ninguna guarda y
+ * el lienzo queda en blanco. Por eso se pregunta antes de montar.
+ */
+function hasWebGL() {
+  if (webgl == null) {
+    try {
+      const probe = document.createElement("canvas");
+      webgl = Boolean(probe.getContext("webgl2") ?? probe.getContext("webgl"));
+    } catch {
+      webgl = false;
+    }
+  }
+  return webgl;
+}
+
+const noSubscribe = () => () => {};
+
+/**
+ * Sin el modelo o el HDR, la escena lanza dentro del lienzo. Sin esta guarda el error sube a
+ * `app/error.tsx` y tumba la portada o la ficha entera; con ella solo falta el anillo.
+ */
+class RingGuard extends Component<
+  { children: ReactNode; onFail?: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.warn("[ring 3d]", error);
+    gaException("ring3d", error);
+    this.props.onFail?.();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 const ConfigureScene = dynamic(
   () => import("./ConfigureScene").then((mod) => mod.ConfigureScene),
@@ -25,6 +79,8 @@ type RingCanvasProps = {
   configure?: boolean;
   floatOnly?: boolean;
   modelId?: ModelId;
+  /** El 3D no pudo dibujarse; quien lo muestra decide qué poner en su lugar. */
+  onFail?: () => void;
 };
 
 export function RingCanvas({
@@ -37,9 +93,17 @@ export function RingCanvas({
   configure = false,
   floatOnly = false,
   modelId,
+  onFail,
 }: RingCanvasProps) {
   const frame = useRef<HTMLDivElement>(null);
   const [onScreen, setOnScreen] = useState(true);
+  const canDraw = useSyncExternalStore(noSubscribe, hasWebGL, () => true);
+
+  useEffect(() => {
+    if (canDraw) return;
+    gaException("ring3d", new Error("sin WebGL"));
+    onFail?.();
+  }, [canDraw, onFail]);
 
   // Fuera de pantalla el anillo no se dibuja: deja la GPU libre para el scroll.
   useEffect(() => {
@@ -53,35 +117,39 @@ export function RingCanvas({
     return () => seen.disconnect();
   }, []);
 
+  if (!canDraw) return <div ref={frame} className={`relative ${className}`} />;
+
   return (
     <div ref={frame} className={`relative ${className}`}>
-      <Canvas
-        frameloop={onScreen ? "always" : "never"}
-        camera={{ position: [0, floatOnly ? -0.06 : 0.12, 3.55], fov: 28 }}
-        dpr={[1, 1.8]}
-        gl={{ antialias: true, alpha: true }}
-        style={{ background: "transparent" }}
-      >
-        <Suspense fallback={null}>
-          {intro ? (
-            <RingIntro scale={scale ?? 0.756} />
-          ) : configure && finishId ? (
-            <ConfigureScene
-              finishId={finishId}
-              modelId={modelId}
-              scale={scale ?? 0.9}
-              floatOnly={floatOnly}
-            />
-          ) : (
-            <RingScene
-              finishId={finishId}
-              original={original}
-              paused={paused}
-              scale={scale}
-            />
-          )}
-        </Suspense>
-      </Canvas>
+      <RingGuard onFail={onFail}>
+        <Canvas
+          frameloop={onScreen ? "always" : "never"}
+          camera={{ position: [0, floatOnly ? -0.06 : 0.12, 3.55], fov: 28 }}
+          dpr={[1, 1.8]}
+          gl={{ antialias: true, alpha: true }}
+          style={{ background: "transparent" }}
+        >
+          <Suspense fallback={null}>
+            {intro ? (
+              <RingIntro scale={scale ?? 0.756} />
+            ) : configure && finishId ? (
+              <ConfigureScene
+                finishId={finishId}
+                modelId={modelId}
+                scale={scale ?? 0.9}
+                floatOnly={floatOnly}
+              />
+            ) : (
+              <RingScene
+                finishId={finishId}
+                original={original}
+                paused={paused}
+                scale={scale}
+              />
+            )}
+          </Suspense>
+        </Canvas>
+      </RingGuard>
     </div>
   );
 }

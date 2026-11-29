@@ -79,12 +79,19 @@ export function LookStage({
   const stageRef = useRef<HTMLDivElement>(null);
   const railOutRef = useRef(false);
   const fillRef = useRef(false);
+  const [ringFailed, setRingFailed] = useState(false);
   const images = asLooks(modelId, finishId, remote, galleryReady);
 
+  // Sin 3D (sin WebGL o sin modelo) la galería arranca en la primera foto: nadie se queda sin anillo.
   const items: StageItem[] = [
-    { id: "ring", kind: "ring" },
+    ...(ringFailed && images.length ? [] : [{ id: "ring", kind: "ring" } as const]),
     ...images.map((image) => ({ ...image, kind: "photo" as const })),
   ];
+  const onRingFail = useCallback(() => {
+    setPrev(null);
+    setIndex(0);
+    setRingFailed(true);
+  }, []);
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1024px)");
@@ -265,6 +272,7 @@ export function LookStage({
               finishId={finishId}
               scale={desktop ? 0.62 : 0.66}
               className="h-full w-full max-w-[34rem]"
+              onFail={onRingFail}
             />
           </div>
         ) : (
@@ -289,7 +297,7 @@ export function LookStage({
                 aria-label={
                   item.kind === "ring"
                     ? `Mora ${model.name} en 3D`
-                    : `${item.alt}, foto ${itemIndex}`
+                    : `${item.alt}, foto ${itemIndex + (items[0]?.kind === "ring" ? 0 : 1)}`
                 }
                 aria-current={on || undefined}
                 className={`look-thumb ${on ? "on" : ""}`}

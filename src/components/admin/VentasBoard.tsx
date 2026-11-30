@@ -20,6 +20,7 @@ import { isPrivilegedRole } from "@/commerce/roles";
 import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import {
   awaitsDispatch,
+  dispatchCarrierLabel,
   enCaminoHasGuide,
   enCaminoTarget,
   guideKindFor,
@@ -125,6 +126,16 @@ function CheckGlyph() {
   return (
     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M5 12.5l4.5 4.5L19 7" />
+    </svg>
+  );
+}
+
+function TruckGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M2 6.5h11v10H2zM13 10h4.5l3.5 3.5v3H13z" />
+      <circle cx="6.5" cy="17.5" r="1.8" />
+      <circle cx="17" cy="17.5" r="1.8" />
     </svg>
   );
 }
@@ -1415,6 +1426,8 @@ function OrderCard({
 }) {
   const pendingSize = orderNeedsSize(order.items);
   const guideTag = hasGuide(order);
+  // Solo por despachar: con quién sale el paquete.
+  const carrier = dispatchCarrierLabel(order);
   const guide = guideKindFor(order);
   // Sin guía del tramo, primero se crea; la guía a mano se escribe en el detalle.
   const camino = enCaminoHasGuide(order) ? enCaminoTarget(order) : null;
@@ -1452,8 +1465,9 @@ function OrderCard({
                 </>
               ) : null}
             </p>
-            {order.followUp || order.alistar || guideTag ? (
+            {order.followUp || order.alistar || guideTag || carrier ? (
               <p className="mt-2 flex flex-wrap gap-1.5">
+                {carrier ? <CarrierTag label={carrier} /> : null}
                 {order.alistar ? <LogisticsTag kind="alistar" /> : null}
                 {guideTag ? <LogisticsTag kind="guide" /> : null}
                 {order.followUp ? <FollowUpTag /> : null}
@@ -1601,7 +1615,17 @@ function LogisticsTag({ kind }: { kind: "alistar" | "guide" }) {
   );
 }
 
-/** Etiquetas internas para logística. «Guía creada» sale sola; «Alistado» la pone el equipo. */
+/** Transportadora con la que sale el paquete que está por despachar. */
+function CarrierTag({ label }: { label: string }) {
+  return (
+    <span className="order-logistics-tag is-carrier">
+      <TruckGlyph />
+      {label}
+    </span>
+  );
+}
+
+/** Etiquetas internas para logística. «Guía creada» y la transportadora salen solas; «Alistado» la pone el equipo. */
 function LogisticsCard({
   order,
   busy,
@@ -1613,14 +1637,16 @@ function LogisticsCard({
 }) {
   const mark = order.alistar;
   const guideTag = hasGuide(order);
+  const carrier = dispatchCarrierLabel(order);
   return (
     <section className="order-logistics">
       <div className="flex items-center justify-between gap-3">
         <p className="order-follow-title">Etiquetas internas</p>
         <div className="flex flex-wrap justify-end gap-1.5">
+          {carrier ? <CarrierTag label={carrier} /> : null}
           {mark ? <LogisticsTag kind="alistar" /> : null}
           {guideTag ? <LogisticsTag kind="guide" /> : null}
-          {!mark && !guideTag ? <span className="order-follow-pending">Sin etiquetas</span> : null}
+          {!mark && !guideTag && !carrier ? <span className="order-follow-pending">Sin etiquetas</span> : null}
         </div>
       </div>
       {mark ? (

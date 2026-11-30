@@ -21,6 +21,17 @@ export function awaitsDispatch(order: MoraOrder) {
 }
 
 /**
+ * Transportadora del tramo que toca despachar (medidor o anillos). Manda la de su guía;
+ * sin guía todavía, la que quedó en el pedido: la que eligió el cliente o la última usada.
+ * Vacío si el pedido no está por despachar o nadie ha elegido transportadora.
+ */
+export function dispatchCarrierLabel(order: MoraOrder) {
+  if (!awaitsDispatch(order)) return "";
+  const kind: ShipmentKind = sizerPending(order) ? "sizer" : "rings";
+  return order.shipments?.[kind]?.carrierLabel?.trim() || order.shipping.carrierLabel?.trim() || "";
+}
+
+/**
  * Con medidor, `order.shipping` arrastra la guía del medidor: la de los anillos
  * solo vale si está en su propio tramo.
  */

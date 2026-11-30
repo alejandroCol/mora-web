@@ -2647,6 +2647,13 @@ a.crm-ad-card.is-compact:hover {
   color: #1f4f9a;
 }
 
+/* Transportadora del paquete por despachar. */
+.order-logistics-tag.is-carrier {
+  gap: 0.3rem;
+  background: #ece8fb;
+  color: #4a3a9c;
+}
+
 .order-follow-tag {
   display: inline-flex;
   align-items: center;

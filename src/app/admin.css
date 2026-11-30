@@ -2344,6 +2344,31 @@ a.crm-ad-card.is-compact:hover {
   box-shadow: -12px 0 40px rgba(0, 0, 0, 0.12);
 }
 
+/* La X viaja con el scroll: siempre a mano aunque la venta sea larga.
+   `top` se mide desde el borde del contenido (ya descontado el padding), por eso es negativo. */
+.admin-drawer-close {
+  position: sticky;
+  top: -0.25rem;
+  z-index: 3;
+  float: right;
+  display: grid;
+  width: 2.4rem;
+  height: 2.4rem;
+  margin: -0.25rem -0.2rem 0.5rem 0.75rem;
+  place-items: center;
+  border-radius: 999px;
+  background: #fff;
+  color: #1d1d1f;
+  /* Aro y sombra: se distingue sobre el blanco de la hoja y sobre las tarjetas grises al bajar. */
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 4px 14px rgba(0, 0, 0, 0.1);
+}
+
+.admin-drawer-close:hover {
+  background: #f5f5f7;
+}
+
 /* Ruedita dentro del botón cuya acción está corriendo. Los demás quedan atenuados. */
 .btn-spin {
   display: inline-block;

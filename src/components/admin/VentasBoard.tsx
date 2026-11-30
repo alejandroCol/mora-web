@@ -113,6 +113,14 @@ function CheckGlyph() {
   );
 }
 
+function CloseGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
 function formatWhen(at: number) {
   return new Intl.DateTimeFormat("es-CO", {
     day: "numeric",
@@ -1855,6 +1863,10 @@ function OrderDrawer({
   return (
     <div className="admin-drawer-backdrop" onClick={onClose}>
       <aside className="admin-drawer" onClick={(event) => event.stopPropagation()}>
+        {/* En el celular la hoja tapa casi todo el fondo: sin la X no hay dónde tocar para salir. */}
+        <button type="button" className="admin-drawer-close" onClick={onClose} aria-label="Cerrar venta">
+          <CloseGlyph />
+        </button>
         <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
           {order.meta?.gift ? "Regalo · " : ""}
           {ORDER_STATUS_LABEL[order.status]}

@@ -20,15 +20,26 @@ export function awaitsDispatch(order: MoraOrder) {
   return order.status === "sizer_transit" && !orderNeedsSize(order.items);
 }
 
+/** El medidor ya tuvo guía o viaje: `order.shipping` puede traer su transportadora. */
+function sizerLegUsed(order: MoraOrder) {
+  const sizer = order.shipments?.sizer;
+  return Boolean(
+    sizerSent(order) || sizer?.hekaGuideId?.trim() || sizer?.trackingNumber?.trim() || sizer?.carrierLabel?.trim(),
+  );
+}
+
 /**
  * Transportadora del tramo que toca despachar (medidor o anillos). Manda la de su guía;
- * sin guía todavía, la que quedó en el pedido: la que eligió el cliente o la última usada.
+ * sin guía todavía, la que eligió el cliente al comprar.
+ * Con la talla ya puesta tocan los anillos: la transportadora del medidor no se arrastra,
+ * así que no hay etiqueta hasta que los anillos tengan su guía.
  * Vacío si el pedido no está por despachar o nadie ha elegido transportadora.
  */
 export function dispatchCarrierLabel(order: MoraOrder) {
   if (!awaitsDispatch(order)) return "";
-  const kind: ShipmentKind = sizerPending(order) ? "sizer" : "rings";
-  return order.shipments?.[kind]?.carrierLabel?.trim() || order.shipping.carrierLabel?.trim() || "";
+  const fromOrder = order.shipping.carrierLabel?.trim() || "";
+  if (sizerPending(order)) return order.shipments?.sizer?.carrierLabel?.trim() || fromOrder;
+  return order.shipments?.rings?.carrierLabel?.trim() || (sizerLegUsed(order) ? "" : fromOrder);
 }
 
 /**

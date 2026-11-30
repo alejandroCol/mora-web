@@ -19,6 +19,7 @@ import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { isPrivilegedRole } from "@/commerce/roles";
 import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import {
+  awaitsDispatch,
   enCaminoHasGuide,
   enCaminoTarget,
   guideKindFor,
@@ -66,10 +67,25 @@ type GuideQuote = {
   provider?: "heka" | "dropi";
 };
 
-const PIPELINE: { id: "ready" | "transit"; hint: string; statuses: OrderStatus[] }[] = [
-  { id: "ready", hint: "Pagados, listos para salir", statuses: ["paid"] },
-  { id: "transit", hint: "Medidor o anillos en transporte", statuses: ["sizer_transit", "in_transit"] },
+type PipelineColumn = "ready" | "transit";
+
+const PIPELINE: { id: PipelineColumn; hint: string }[] = [
+  { id: "ready", hint: "Pagados o con la talla ya elegida, listos para salir" },
+  { id: "transit", hint: "Medidor o anillos en transporte" },
 ];
+
+/** Con medidor: en cuanto llega la talla, el pedido vuelve a «Por despachar» (faltan los anillos). */
+function pipelineColumn(order: MoraOrder): PipelineColumn | null {
+  if (awaitsDispatch(order)) return "ready";
+  if (order.status === "sizer_transit" || order.status === "in_transit") return "transit";
+  return null;
+}
+
+/** El medidor ya viajó y la talla llegó: «Medidor en camino» ya no describe el pedido. */
+function statusLabel(order: MoraOrder) {
+  if (order.status === "sizer_transit" && !orderNeedsSize(order.items)) return "Talla elegida";
+  return ORDER_STATUS_LABEL[order.status];
+}
 
 function ago(at: number) {
   const diff = Math.max(0, Date.now() - at);
@@ -242,8 +258,8 @@ export function VentasBoard() {
   }
 
   const stats = useMemo(() => {
-    const paid = orders.filter((o) => o.status === "paid").length;
-    const transit = orders.filter((o) => o.status === "in_transit" || o.status === "sizer_transit").length;
+    const paid = orders.filter((o) => pipelineColumn(o) === "ready").length;
+    const transit = orders.filter((o) => pipelineColumn(o) === "transit").length;
     const awaiting = orders.filter((o) => o.status === "awaiting_payment").length;
     const revenue = orders
       .filter((o) => o.status !== "cancelled" && o.status !== "awaiting_payment")
@@ -571,7 +587,7 @@ export function VentasBoard() {
       ) : tab === "pipeline" ? (
         <div className="grid gap-4 xl:grid-cols-2">
           {PIPELINE.map((column) => {
-            const list = filtered.filter((order) => column.statuses.includes(order.status));
+            const list = filtered.filter((order) => pipelineColumn(order) === column.id);
             return (
               <section key={column.id} className="ventas-column">
                 <div className="flex items-baseline justify-between px-1">
@@ -1446,7 +1462,7 @@ function OrderCard({
         </button>
           <div className="flex flex-col items-end gap-2">
             <p className="text-[15px] font-medium">{formatMoney(order.totals.total)}</p>
-            <p className="text-[11px] text-[var(--admin-muted)]">{ORDER_STATUS_LABEL[order.status]}</p>
+            <p className="text-[11px] text-[var(--admin-muted)]">{statusLabel(order)}</p>
             {canAlistar(order) && !order.alistar ? (
               <button
                 type="button"
@@ -1869,7 +1885,7 @@ function OrderDrawer({
         </button>
         <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
           {order.meta?.gift ? "Regalo · " : ""}
-          {ORDER_STATUS_LABEL[order.status]}
+          {statusLabel(order)}
         </p>
         <h2 className="mt-2 font-display text-3xl tracking-[-0.04em]">{order.orderNumber}</h2>
         <p className="mt-1 text-[13px] text-[var(--admin-muted)]">

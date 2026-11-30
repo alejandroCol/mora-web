@@ -12,6 +12,15 @@ function sizerPending(order: MoraOrder) {
 }
 
 /**
+ * Le toca a Mora despachar: pagado sin salir, o el medidor ya viajó y la talla ya llegó
+ * (faltan los anillos). El estado sigue siendo `sizer_transit`; esto solo decide la columna.
+ */
+export function awaitsDispatch(order: MoraOrder) {
+  if (order.status === "paid") return true;
+  return order.status === "sizer_transit" && !orderNeedsSize(order.items);
+}
+
+/**
  * Con medidor, `order.shipping` arrastra la guía del medidor: la de los anillos
  * solo vale si está en su propio tramo.
  */

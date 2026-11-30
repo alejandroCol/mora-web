@@ -1,4 +1,5 @@
 import { COLLECTIONS } from "@/commerce/paths";
+import { awaitsDispatch } from "@/commerce/shipments";
 import type { DailyStats, MoraOrder, PaymentMethod } from "@/commerce/types";
 import { PAYMENT_METHODS } from "@/commerce/types";
 import { adminDb } from "@/lib/firebaseAdmin";
@@ -103,8 +104,10 @@ export async function loadStats(days = 30) {
       order.status === "cancelled" && order.createdAt >= since,
   ).length;
   const awaiting = live.filter((order) => order.status === "awaiting_payment").length;
+  // Con medidor y talla ya elegida el pedido está por despachar, no en camino (igual que en Ventas).
   const inTransit = live.filter(
-    (order) => order.status === "in_transit" || order.status === "sizer_transit",
+    (order) =>
+      order.status === "in_transit" || (order.status === "sizer_transit" && !awaitsDispatch(order)),
   ).length;
 
   return {

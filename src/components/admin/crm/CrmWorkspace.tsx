@@ -99,7 +99,7 @@ const SUPPORT_FILTERS: { id: Filter; label: string }[] = [
 ];
 
 export function CrmWorkspace() {
-  const { authorizedFetch, me } = useAdminAuth();
+  const { authorizedFetch, me, can } = useAdminAuth();
   const router = useRouter();
   const search = useSearchParams();
   const [desk, setDesk] = useState<CrmDesk>(() => {
@@ -386,6 +386,11 @@ export function CrmWorkspace() {
 
   const active = conversations.find((item) => item.id === activeId) ?? contact?.conversation ?? null;
   const chatData = useMemo(() => orderDataFromChat(messages), [messages]);
+  const canSales = can("sales");
+  // La venta viva del chat; si todas se cancelaron, la última.
+  const chatOrder = canSales
+    ? (contact?.orders.find((order) => order.status !== "cancelled") ?? contact?.orders[0] ?? null)
+    : null;
 
   function openSale() {
     setSale(true);
@@ -733,6 +738,7 @@ export function CrmWorkspace() {
                   onFicha={() => setPane(pane === "ficha" ? "thread" : "ficha")}
                   onPatch={(body) => void patch(active.id, body)}
                   onSale={openSale}
+                  order={chatOrder}
                   onUseInSale={sale ? fillSale : undefined}
                   authorizedFetch={authorizedFetch}
                 />
@@ -774,6 +780,7 @@ export function CrmWorkspace() {
             conversation={active}
             contact={contact}
             sellers={sellers}
+            canSales={canSales}
             hidden={!active}
             onClose={() => setPane("thread")}
             onPatch={(body) => (active ? void patch(active.id, body) : undefined)}

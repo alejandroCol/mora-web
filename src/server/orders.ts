@@ -575,15 +575,24 @@ export async function listOrders(limit = 80) {
   return snap.docs.map((doc) => serializeOrder(doc.id, doc.data()));
 }
 
+function samePhone(order: MoraOrder, digits: string) {
+  const other = (order.customer.phone ?? "").replace(/\D/g, "");
+  if (!other || !digits) return false;
+  return other === digits || other.endsWith(digits.slice(-10)) || digits.endsWith(other.slice(-10));
+}
+
 export async function listOrdersByPhone(phone: string, limit = 200) {
   const digits = phone.replace(/\D/g, "");
   if (!digits) return [];
   const orders = await listOrders(limit);
-  return orders.filter((order) => {
-    const other = (order.customer.phone ?? "").replace(/\D/g, "");
-    if (!other) return false;
-    return other === digits || other.endsWith(digits.slice(-10)) || digits.endsWith(other.slice(-10));
-  });
+  return orders.filter((order) => samePhone(order, digits));
+}
+
+/** Pedidos de un chat: los que se registraron desde él y los del mismo celular. */
+export async function listOrdersForChat(conversationId: string, phone: string, limit = 200) {
+  const digits = phone.replace(/\D/g, "");
+  const orders = await listOrders(limit);
+  return orders.filter((order) => order.conversationId === conversationId || samePhone(order, digits));
 }
 
 export async function fulfillBoldPayment(input: {

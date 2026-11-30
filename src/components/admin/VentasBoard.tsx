@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ORDER_CHANNEL_LABEL,
@@ -105,6 +106,9 @@ function formatWhen(at: number) {
 
 export function VentasBoard() {
   const { authorizedFetch } = useAdminAuth();
+  const router = useRouter();
+  // `?pedido=<id>` (p. ej. desde el chat del CRM) abre ese pedido aunque no esté en la vista.
+  const wanted = useSearchParams().get("pedido");
   const [orders, setOrders] = useState<MoraOrder[]>([]);
   const [selected, setSelected] = useState<MoraOrder | null>(null);
   const [manual, setManual] = useState(false);
@@ -158,6 +162,23 @@ export function VentasBoard() {
       })
       .catch(() => undefined);
   }, [authorizedFetch, load, loadGifts]);
+
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    void authorizedFetch(`/api/admin/orders/${encodeURIComponent(wanted)}`)
+      .then((res) => res.json())
+      .then((data: { ok?: boolean; order?: MoraOrder }) => {
+        if (!live || !data.ok || !data.order) return;
+        setSelected(data.order);
+        setTracking(pendingGuideFor(data.order));
+        setHekaError("");
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [authorizedFetch, wanted]);
 
   async function setProduction(on: boolean) {
     if (!settings) return;
@@ -566,6 +587,7 @@ export function VentasBoard() {
           onClose={() => {
             setSelected(null);
             setFollowError("");
+            if (wanted) router.replace("/superadmin/ventas", { scroll: false });
           }}
           onStatus={(status) => void changeStatus(selectedFresh, status)}
           onHeka={(action) =>

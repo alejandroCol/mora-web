@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ORDER_STATUS_LABEL } from "@/commerce/labels";
+import { adminOrderPath } from "@/commerce/manualSale";
 import { orderGuides } from "@/commerce/tracking";
 import { commerceLineLabel } from "@/commerce/sizing";
 import type { CrmLostReason } from "@/growth/types";
@@ -40,6 +41,7 @@ export function CrmContactPanel({
   conversation,
   contact,
   sellers,
+  canSales,
   hidden,
   onClose,
   onPatch,
@@ -52,6 +54,8 @@ export function CrmContactPanel({
   conversation: WhatsAppConversation | null;
   contact: CrmContactState | null;
   sellers: CrmSeller[];
+  /** Puede abrir Ventas para gestionar el pedido. */
+  canSales: boolean;
   hidden?: boolean;
   onClose: () => void;
   onPatch: (body: Record<string, unknown>) => void;
@@ -319,17 +323,26 @@ export function CrmContactPanel({
         <div>
           <div className="flex items-center justify-between">
             <p className="text-[11px] text-white/35">Pedidos</p>
-            <Link href="/superadmin/ventas" className="text-[11px] text-white/40">
-              Ventas
-            </Link>
+            {canSales ? (
+              <Link href="/superadmin/ventas" className="text-[11px] text-white/40">
+                Ventas
+              </Link>
+            ) : null}
           </div>
           {contact?.orders.length ? (
             <ul className="mt-2 space-y-2">
               {contact.orders.map((order) => (
                 <li key={order.id} className="rounded-2xl bg-white/6 px-3 py-2 text-[12px]">
-                  <p>
-                    {order.orderNumber} · {ORDER_STATUS_LABEL[order.status]}
-                  </p>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p>
+                      {order.orderNumber} · {ORDER_STATUS_LABEL[order.status]}
+                    </p>
+                    {canSales ? (
+                      <Link href={adminOrderPath(order.id)} className="crm-order-open">
+                        Gestionar →
+                      </Link>
+                    ) : null}
+                  </div>
                   <p className="text-white/40">
                     {formatMoney(order.totals.total)} · {formatDay(order.createdAt)}
                   </p>

@@ -1128,6 +1128,13 @@ a.crm-ad-card.is-compact:hover {
   color: #fff;
 }
 
+.crm-chat-order {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
 .crm-chat-pipe {
   display: flex;
   flex-wrap: wrap;
@@ -3242,6 +3249,12 @@ a.crm-ad-card.is-compact:hover {
   font-weight: 560;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.crm-order-open {
+  flex-shrink: 0;
+  color: #5b21b6;
+  font-size: 11px;
 }
 
 .crm-other-chat {

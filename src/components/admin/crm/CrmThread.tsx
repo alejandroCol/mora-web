@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { ORDER_STATUS_LABEL } from "@/commerce/labels";
+import { adminOrderPath } from "@/commerce/manualSale";
+import type { MoraOrder } from "@/commerce/types";
 import type { CrmDesk, CrmSeller, WhatsAppConversation, WhatsAppMessage } from "@/growth/types";
 import { channelOf, conversationHandle, conversationTitle, instagramProfileUrl } from "@/crm/channel";
 import {
@@ -59,6 +63,7 @@ export function CrmThread({
   onFicha,
   onPatch,
   onSale,
+  order,
   onUseInSale,
   authorizedFetch,
 }: {
@@ -74,6 +79,8 @@ export function CrmThread({
   onFicha: () => void;
   onPatch: (body: Record<string, unknown>) => void;
   onSale: () => void;
+  /** Venta ya registrada de este chat: se gestiona en Ventas. */
+  order?: MoraOrder | null;
   /** Con la venta abierta: pasa los datos de un mensaje del cliente a la venta. */
   onUseInSale?: (data: OrderData) => void;
   authorizedFetch: (input: RequestInfo, init?: RequestInit) => Promise<Response>;
@@ -289,6 +296,15 @@ export function CrmThread({
           <button type="button" onClick={onFicha} className="crm-chat-chip xl:hidden">
             Ficha
           </button>
+          {order ? (
+            <Link
+              href={adminOrderPath(order.id)}
+              className="crm-chat-chip crm-chat-order"
+              title={`${order.orderNumber} · ${ORDER_STATUS_LABEL[order.status]}`}
+            >
+              Ver venta
+            </Link>
+          ) : null}
           <button type="button" onClick={onSale} className="crm-chat-sale">
             Venta
           </button>

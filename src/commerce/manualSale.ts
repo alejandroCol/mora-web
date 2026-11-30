@@ -46,6 +46,11 @@ export function payLinkPath(orderNumber: string) {
   return `/pedido/${encodeURIComponent(orderNumber.trim().toUpperCase())}`;
 }
 
+/** Ventas del super admin con este pedido abierto. */
+export function adminOrderPath(orderId: string) {
+  return `/superadmin/ventas?pedido=${encodeURIComponent(orderId)}`;
+}
+
 export type ManualDelivery =
   | { mode: "pickup" }
   | {

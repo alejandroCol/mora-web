@@ -41,7 +41,7 @@ import { loadGrowthSettings } from "./growthSettings";
 import { findLeadByInstagram, findLeadByPhone, upsertLead } from "./leads";
 import { normalizePhone } from "./metaCapi";
 import { recordChatQualified } from "./adsConversions";
-import { listOrdersByPhone } from "./orders";
+import { listOrdersForChat } from "./orders";
 import {
   conversationIdFromPhone,
   getConversation,
@@ -446,7 +446,8 @@ export async function patchConversation(
 
 /**
  * Ficha del contacto. `id` es el id de la conversación. En Instagram la persona
- * no tiene teléfono hasta que lo da: mientras tanto no hay pedidos ni carritos que cruzar.
+ * no tiene teléfono hasta que lo da: mientras tanto no hay carritos que cruzar y de
+ * pedidos solo los que se registraron desde el chat.
  */
 export async function getCrmContact(id: string) {
   const conversation = await getConversation(id);
@@ -456,7 +457,7 @@ export async function getCrmContact(id: string) {
     instagram
       ? findLeadByInstagram(conversation?.igUserId ?? "").then((found) => found ?? (phone ? findLeadByPhone(phone) : null))
       : findLeadByPhone(phone),
-    phone ? listOrdersByPhone(phone) : Promise.resolve([]),
+    listOrdersForChat(id, phone),
     phone ? listAbandonedCartsByPhone(phone) : Promise.resolve([]),
     conversation ? listCrmNotes(id) : Promise.resolve([]),
     phone ? findOtherChat(id, phone).catch(() => null) : Promise.resolve(null),

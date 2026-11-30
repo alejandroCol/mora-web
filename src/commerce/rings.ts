@@ -90,6 +90,8 @@ export type RingsEconomicsSnapshot = {
   month: string;
   config: RingsEconomicsConfig;
   marketingSpend: number;
+  /** Lo que costaron las devoluciones del periodo (gastos «Devoluciones»). */
+  refundLoss: number;
   sold: number;
   ordersSold: number;
   cac: number | null;
@@ -246,6 +248,14 @@ export function percentOf(price: number, rate: number) {
 export function marketingSpendOf(expenses: FinanceExpense[], month?: string) {
   return expenses
     .filter((row) => row.category === "marketing" && expenseCountsTowardTotal(row))
+    .filter((row) => !month || month === "all" || row.date.startsWith(month))
+    .reduce((sum, row) => sum + row.amountCop, 0);
+}
+
+/** Comisión y envío de devoluciones: los pone Mora y restan de lo que dejan las ventas. */
+export function refundLossOf(expenses: FinanceExpense[], month?: string) {
+  return expenses
+    .filter((row) => row.category === "refunds" && expenseCountsTowardTotal(row))
     .filter((row) => !month || month === "all" || row.date.startsWith(month))
     .reduce((sum, row) => sum + row.amountCop, 0);
 }
@@ -468,6 +478,7 @@ export function buildRingsSnapshot(input: {
   const month = input.month && input.month !== "all" ? input.month : "all";
   const soldOrders = filterSoldOrders(input.orders, month === "all" ? undefined : month);
   const marketingSpend = marketingSpendOf(input.expenses, month);
+  const refundLoss = refundLossOf(input.expenses, month);
   const sold = soldOrders.reduce((sum, order) => sum + soldUnitsOf(order), 0);
   const ordersSold = soldOrders.length;
   const cac = sold > 0 ? asCop(marketingSpend / sold) : null;
@@ -492,6 +503,7 @@ export function buildRingsSnapshot(input: {
     month,
     config: input.config,
     marketingSpend,
+    refundLoss,
     sold,
     ordersSold,
     cac,

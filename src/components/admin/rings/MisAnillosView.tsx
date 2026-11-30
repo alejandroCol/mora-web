@@ -179,7 +179,8 @@ export function MisAnillosView() {
     return <p className="mt-6 text-sm text-red-300">{error || "No se pudo abrir."}</p>;
   }
 
-  const houseProfit = RING_MODEL_IDS.reduce((sum, id) => sum + snapshot.models[id].profitOnSold, 0);
+  const houseProfit =
+    RING_MODEL_IDS.reduce((sum, id) => sum + snapshot.models[id].profitOnSold, 0) - snapshot.refundLoss;
 
   return (
     <div>
@@ -241,8 +242,14 @@ export function MisAnillosView() {
         />
         <Stat
           label="Deja en lo vendido"
-          value={snapshot.sold ? formatFinanceMoney(houseProfit) : "—"}
-          hint={snapshot.sold ? "Después de todos los costos." : "Cuando vendas, se multiplica."}
+          value={snapshot.sold || snapshot.refundLoss ? formatFinanceMoney(houseProfit) : "—"}
+          hint={
+            snapshot.refundLoss
+              ? `Después de todos los costos y −${formatFinanceMoney(snapshot.refundLoss)} de devoluciones.`
+              : snapshot.sold
+                ? "Después de todos los costos."
+                : "Cuando vendas, se multiplica."
+          }
         />
       </div>
 

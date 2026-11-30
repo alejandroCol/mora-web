@@ -58,3 +58,30 @@ export function matiasConfig(): MatiasConfig | null {
 export function matiasIsConfigured() {
   return matiasConfig() != null;
 }
+
+/**
+ * Notas crédito: numeración propia (no la autoriza la DIAN), pero MATIAS exige una
+ * resolución tipo 5 con ese prefijo creada en su portal.
+ */
+export type MatiasCreditConfig = {
+  base: MatiasConfig;
+  resolutionNumber: string;
+  prefix: string;
+  numberMin: number;
+  numberMax: number;
+};
+
+export function matiasCreditConfig(): MatiasCreditConfig | null {
+  const base = matiasConfig();
+  if (!base) return null;
+  const numberMin = envInt("MATIAS_CREDIT_NUMBER_MIN", 1);
+  const numberMax = envInt("MATIAS_CREDIT_NUMBER_MAX", 99_999_999);
+  if (numberMin <= 0 || numberMax < numberMin) return null;
+  return {
+    base,
+    resolutionNumber: env("MATIAS_CREDIT_RESOLUTION_NUMBER") || base.resolutionNumber,
+    prefix: (env("MATIAS_CREDIT_PREFIX") || "NC").replace(/\.+$/, ""),
+    numberMin,
+    numberMax,
+  };
+}

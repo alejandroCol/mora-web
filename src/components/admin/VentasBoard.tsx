@@ -2,13 +2,21 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ORDER_CHANNEL_LABEL,
   ORDER_STATUS_LABEL,
   PAYMENT_METHOD_LABEL,
 } from "@/commerce/labels";
-import type { CommerceSettings, MoraOrder, OrderStatus, ShippingQuoteOption } from "@/commerce/types";
+import type {
+  CommerceSettings,
+  MoraOrder,
+  OrderStatus,
+  RefundPreview,
+  ShippingQuoteOption,
+} from "@/commerce/types";
+import { cancelNeedsRefund } from "@/commerce/orderMachine";
+import { isPrivilegedRole } from "@/commerce/roles";
 import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import {
   enCaminoHasGuide,
@@ -33,6 +41,16 @@ import { ManualSaleForm } from "./ManualSaleForm";
 type Tab = "pipeline" | "awaiting_payment" | "delivered" | "followup" | "cancelled" | "all" | "gifts";
 
 type FollowUpAction = "whatsapp" | "resend" | "manual" | "clear";
+
+/** Acciones que piden confirmación antes de tocar el pedido. */
+type AskKind = "deliver" | "cancel" | "refund";
+
+type AuthorizedFetch = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
+
+/** Cancelado y la plata todavía no vuelve al cliente. */
+function refundDue(order: MoraOrder) {
+  return order.status === "cancelled" && Boolean(order.refund && order.refund.amountCop > 0 && !order.refund.settledAt);
+}
 
 /** Va en camino o entregado y nadie le ha hecho seguimiento. */
 function needsFollowUp(order: MoraOrder) {
@@ -105,7 +123,8 @@ function formatWhen(at: number) {
 }
 
 export function VentasBoard() {
-  const { authorizedFetch } = useAdminAuth();
+  const { authorizedFetch, me } = useAdminAuth();
+  const canRefund = me ? isPrivilegedRole(me.role) : false;
   const router = useRouter();
   // `?pedido=<id>` (p. ej. desde el chat del CRM) abre ese pedido aunque no esté en la vista.
   const wanted = useSearchParams().get("pedido");
@@ -123,6 +142,7 @@ export function VentasBoard() {
   const [picker, setPicker] = useState<{ order: MoraOrder; quote: GuideQuote } | null>(null);
   const [settings, setSettings] = useState<CommerceSettings | null>(null);
   const [followError, setFollowError] = useState("");
+  const [ask, setAsk] = useState<{ kind: AskKind; order: MoraOrder } | null>(null);
 
   /** La respuesta del servidor entra a la lista ya, sin esperar la recarga. */
   const putOrder = useCallback((order: MoraOrder) => {
@@ -222,7 +242,8 @@ export function VentasBoard() {
       .reduce((sum, o) => sum + o.totals.total, 0);
     const needsSize = orders.filter((o) => o.status === "paid" && orderNeedsSize(o.items)).length;
     const followUp = orders.filter(needsFollowUp).length;
-    return { paid, transit, awaiting, revenue, needsSize, followUp };
+    const refunds = orders.filter(refundDue).length;
+    return { paid, transit, awaiting, revenue, needsSize, followUp, refunds };
   }, [orders]);
 
   const filtered = useMemo(() => {
@@ -367,6 +388,37 @@ export function VentasBoard() {
     }
   }
 
+  /** Para los diálogos: el error se queda en el diálogo, no en el detalle. */
+  async function confirmStatus(order: MoraOrder, status: OrderStatus) {
+    const res = await authorizedFetch(`/api/admin/orders/${order.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+    const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+    if (!data.ok || !data.order) throw new Error(data.error || "No se pudo cambiar el estado.");
+    putOrder(data.order);
+    void load();
+  }
+
+  async function refundAction(order: MoraOrder, action: "credit_note" | "settled") {
+    setBusy(`${order.id}:refund:${action}`);
+    setHekaError("");
+    try {
+      const res = await authorizedFetch(`/api/admin/orders/${order.id}/refund`, {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      if (!data.ok || !data.order) throw new Error(data.error);
+      putOrder(data.order);
+      void load();
+    } catch (error) {
+      setHekaError(error instanceof Error && error.message ? error.message : "No se pudo guardar la devolución.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function saveSizes(order: MoraOrder, sizes: { index: number; size: number }[]) {
     setBusy(`${order.id}:size`);
     setHekaError("");
@@ -392,7 +444,7 @@ export function VentasBoard() {
     { id: "awaiting_payment", label: "Esperando pago", count: stats.awaiting },
     { id: "delivered", label: "Entregados" },
     { id: "followup", label: "Sin seguimiento", count: stats.followUp },
-    { id: "cancelled", label: "Cancelados" },
+    { id: "cancelled", label: "Cancelados", count: stats.refunds },
     { id: "all", label: "Todos" },
     { id: "gifts", label: "Regalos", count: gifts?.filter((gift) => gift.status === "given").length },
   ];
@@ -464,6 +516,18 @@ export function VentasBoard() {
         />
         <Kpi label="Ingresos (activos)" value={formatMoney(stats.revenue)} hint="Sin cancelados" />
       </div>
+
+      {stats.refunds > 0 ? (
+        <button
+          type="button"
+          onClick={() => setTab("cancelled")}
+          className="rounded-2xl border border-amber-200/40 bg-amber-50 px-4 py-3 text-left text-[13px] text-amber-950"
+        >
+          {stats.refunds === 1
+            ? "1 pedido cancelado espera que le devuelvas la plata al cliente."
+            : `${stats.refunds} pedidos cancelados esperan que les devuelvas la plata.`}
+        </button>
+      ) : null}
 
       {stats.needsSize > 0 ? (
         <p className="rounded-2xl border border-amber-200/40 bg-amber-50 px-4 py-3 text-[13px] text-amber-950">
@@ -590,6 +654,9 @@ export function VentasBoard() {
             if (wanted) router.replace("/superadmin/ventas", { scroll: false });
           }}
           onStatus={(status) => void changeStatus(selectedFresh, status)}
+          canRefund={canRefund}
+          onAsk={(kind) => setAsk({ kind, order: selectedFresh })}
+          onRefund={(action) => void refundAction(selectedFresh, action)}
           onHeka={(action) =>
             void (action === "create" ? pickCarrier(selectedFresh) : runHeka(selectedFresh, action))
           }
@@ -616,6 +683,56 @@ export function VentasBoard() {
             setHekaError("");
           }}
           onConfirm={(choice) => void runHeka(picker.order, "create", choice)}
+        />
+      ) : null}
+
+      {ask?.kind === "deliver" ? (
+        <ConfirmDialog
+          kicker={`${ask.order.orderNumber} · Entrega`}
+          title="¿Marcar el pedido como entregado?"
+          body={[
+            ask.order.status === "in_transit"
+              ? "Úsalo cuando la transportadora confirme la entrega."
+              : "No pasó por «en camino». Úsalo si lo entregaste en mano o la transportadora no avisó.",
+            ask.order.customer.email.trim()
+              ? "Le llega el correo de pedido entregado y queda listo para el seguimiento."
+              : "Queda listo para el seguimiento.",
+          ].join(" ")}
+          confirmLabel="Sí, marcar entregado"
+          onClose={() => setAsk(null)}
+          onConfirm={() => confirmStatus(ask.order, "delivered")}
+        />
+      ) : null}
+
+      {ask?.kind === "cancel" ? (
+        <ConfirmDialog
+          kicker={`${ask.order.orderNumber} · Cancelar`}
+          title="¿Cancelar el pedido?"
+          body={[
+            "No se ha pagado.",
+            ask.order.meta?.stockHeld !== false ? "La pieza apartada vuelve a la venta." : "",
+            ask.order.meta?.discountCode ? `El código ${ask.order.meta.discountCode} recupera su uso.` : "",
+            ask.order.customer.email.trim() ? "Le llega un correo de pedido cancelado." : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          confirmLabel="Sí, cancelar"
+          danger
+          onClose={() => setAsk(null)}
+          onConfirm={() => confirmStatus(ask.order, "cancelled")}
+        />
+      ) : null}
+
+      {ask?.kind === "refund" ? (
+        <RefundDialog
+          key={ask.order.id}
+          order={ask.order}
+          authorizedFetch={authorizedFetch}
+          onClose={() => setAsk(null)}
+          onDone={(order) => {
+            putOrder(order);
+            void load();
+          }}
         />
       ) : null}
 
@@ -768,6 +885,470 @@ function CarrierPicker({
         </button>
       </div>
     </div>
+  );
+}
+
+/** Hoja inferior en el celular, tarjeta centrada en el escritorio. */
+function Sheet({ busy, onClose, children }: { busy: boolean; onClose: () => void; children: ReactNode }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-end bg-black/40 sm:place-items-center sm:p-6"
+      onClick={busy ? undefined : onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[#1d1d1f] sm:rounded-3xl sm:pb-5"
+        onClick={(event) => event.stopPropagation()}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmDialog({
+  kicker,
+  title,
+  body,
+  confirmLabel,
+  danger,
+  onClose,
+  onConfirm,
+}: {
+  kicker: string;
+  title: string;
+  body: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  async function run() {
+    setRunning(true);
+    setError("");
+    try {
+      await onConfirm();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "No se pudo.");
+      setRunning(false);
+    }
+  }
+  return (
+    <Sheet busy={running} onClose={onClose}>
+      <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">{kicker}</p>
+      <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">{title}</h2>
+      <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">{body}</p>
+      {error ? <p className="order-error">{error}</p> : null}
+      <button
+        type="button"
+        disabled={running}
+        onClick={() => void run()}
+        className={
+          danger
+            ? "mt-5 h-11 w-full rounded-full bg-[var(--admin-danger)] text-[14px] text-white disabled:opacity-40"
+            : "admin-cta mt-5 h-11 w-full disabled:opacity-40"
+        }
+      >
+        <Spin on={running} />
+        {confirmLabel}
+      </button>
+      <button
+        type="button"
+        disabled={running}
+        onClick={onClose}
+        className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)] disabled:opacity-40"
+      >
+        Volver
+      </button>
+    </Sheet>
+  );
+}
+
+function CopField({
+  label,
+  hint,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  value: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="mt-4 block">
+      <span className="text-[13px] font-medium">{label}</span>
+      <span className="mt-1.5 flex h-11 items-center rounded-2xl bg-[var(--admin-field)] px-4">
+        <span className="text-[14px] text-[var(--admin-muted)]">$</span>
+        <input
+          inputMode="numeric"
+          value={value ? value.toLocaleString("es-CO") : ""}
+          placeholder="0"
+          disabled={disabled}
+          onChange={(event) => onChange(Number(event.target.value.replace(/\D/g, "")) || 0)}
+          className="ml-2 w-full bg-transparent text-[15px] outline-none"
+        />
+      </span>
+      {hint ? <span className="mt-1 block text-[12px] leading-5 text-[var(--admin-muted)]">{hint}</span> : null}
+    </label>
+  );
+}
+
+const FEE_LABEL: Partial<Record<MoraOrder["payment"]["method"], string>> = {
+  bold: "Comisión de Bold que no vuelve",
+  wompi: "Comisión de Bold que no vuelve",
+  addi: "Comisión de Addi que no vuelve",
+  datafono: "Comisión del datáfono que no vuelve",
+};
+
+/**
+ * Cancelar un pedido pagado: la plata vuelve al cliente, la pieza al inventario y la
+ * factura se anula con nota crédito. La comisión y el envío los pones tú.
+ */
+function RefundDialog({
+  order,
+  authorizedFetch,
+  onClose,
+  onDone,
+}: {
+  order: MoraOrder;
+  authorizedFetch: AuthorizedFetch;
+  onClose: () => void;
+  onDone: (order: MoraOrder) => void;
+}) {
+  const [preview, setPreview] = useState<RefundPreview | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [restock, setRestock] = useState(true);
+  const [fee, setFee] = useState(0);
+  const [shipping, setShipping] = useState(0);
+  const [reason, setReason] = useState("");
+  const hasEmail = Boolean(order.customer.email.trim());
+  const [notify, setNotify] = useState(hasEmail);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    void authorizedFetch(`/api/admin/orders/${order.id}/refund`)
+      .then((res) => res.json())
+      .then((data: { ok?: boolean; error?: string; preview?: RefundPreview }) => {
+        if (!live) return;
+        if (!data.ok || !data.preview) {
+          setLoadError(data.error || "No se pudo preparar la devolución.");
+          return;
+        }
+        setPreview(data.preview);
+        setFee(data.preview.feeCop);
+        setRestock(!data.preview.oversold);
+      })
+      .catch(() => {
+        if (live) setLoadError("No se pudo preparar la devolución.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [authorizedFetch, order.id]);
+
+  const returned = order.items.filter((item) => item.sku);
+  const amount = preview?.amountCop ?? 0;
+  const loss = (amount > 0 ? fee : 0) + shipping;
+  const delivered = order.status === "delivered";
+  const who = order.customer.firstName.trim() || "el cliente";
+  const method = PAYMENT_METHOD_LABEL[order.payment.method].toLowerCase();
+  const guide = hasGuide(order) && !delivered && order.status !== "in_transit";
+
+  async function run() {
+    setRunning(true);
+    setError("");
+    try {
+      const res = await authorizedFetch(`/api/admin/orders/${order.id}/refund`, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "cancel",
+          restock: returned.length > 0 && restock,
+          feeCop: amount > 0 ? fee : 0,
+          shippingCop: shipping,
+          reason: reason.trim() || undefined,
+          notify: hasEmail && notify,
+        }),
+      });
+      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      if (!data.ok || !data.order) throw new Error(data.error);
+      onDone(data.order);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "No se pudo cancelar.");
+      setRunning(false);
+    }
+  }
+
+  return (
+    <Sheet busy={running} onClose={onClose}>
+      <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
+        {order.orderNumber} · {delivered ? "Devolución" : "Cancelar"}
+      </p>
+      <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">
+        {delivered ? "¿Registrar la devolución?" : "¿Cancelar y devolver la plata?"}
+      </h2>
+
+      {loadError ? <p className="order-error">{loadError}</p> : null}
+      {!preview && !loadError ? (
+        <p className="mt-3 text-[13px] text-[var(--admin-muted)]">
+          <Spin on /> Revisando el pago y la factura…
+        </p>
+      ) : null}
+
+      {preview ? (
+        <>
+          <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+            {amount > 0
+              ? `Le devuelves ${formatMoney(amount)} a ${who} por ${method}. La venta deja de sumar en ventas, estadísticas y Mis anillos.`
+              : "Es un regalo: no hay plata que devolver."}
+          </p>
+
+          <section className="mt-4 rounded-2xl bg-[var(--admin-field)] p-4">
+            <p className="text-[13px] font-medium">Inventario</p>
+            {returned.length ? (
+              <label className="mt-2 flex items-start gap-3 text-[13px]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={restock}
+                  disabled={running}
+                  onChange={(event) => setRestock(event.target.checked)}
+                />
+                <span>
+                  {returned.map((item) => commerceLineLabel(item)).join(" · ")} vuelve a la venta
+                  <span className="mt-0.5 block text-[12px] leading-5 text-[var(--admin-muted)]">
+                    {preview.oversold
+                      ? "Se pagó sin stock libre: la pieza nunca salió del inventario. Déjalo sin marcar."
+                      : "Desmárcalo si llegó dañada o todavía no ha vuelto. La subes en Inventario cuando llegue."}
+                  </span>
+                </span>
+              </label>
+            ) : (
+              <p className="mt-1 text-[12px] leading-5 text-[var(--admin-muted)]">
+                Todavía no tenía talla: no salió ninguna pieza del inventario.
+              </p>
+            )}
+          </section>
+
+          <section className="mt-3 rounded-2xl bg-[var(--admin-field)] p-4">
+            <p className="text-[13px] font-medium">Factura electrónica</p>
+            <p className="mt-1 text-[12px] leading-5 text-[var(--admin-muted)]">
+              {preview.invoice === "credit_note"
+                ? `La factura ${preview.invoiceLabel} ya está en la DIAN y no se puede borrar. Se emite con MATIAS la nota crédito que la anula, y al cliente le llega por correo.`
+                : preview.invoice === "in_flight"
+                  ? "La factura se está emitiendo ahora mismo. Espera dos minutos y vuelve a abrir esto."
+                  : preview.invoice === "unknown"
+                    ? `La factura ${preview.invoiceLabel ?? ""} quedó sin respuesta de MATIAS. Igual puedes cancelar: después revisa en MATIAS si salió y, si salió, anúlala con nota crédito desde allá.`
+                    : "No se emitió factura: no hay nada que anular."}
+            </p>
+          </section>
+
+          {amount > 0 ? (
+            <CopField
+              label={FEE_LABEL[order.payment.method] ?? "Comisión que no vuelve"}
+              value={fee}
+              disabled={running}
+              onChange={setFee}
+              hint={
+                preview.feeRate > 0
+                  ? `Estimada con tu tarifa de ${preview.feeRate.toLocaleString("es-CO")} % en Mis anillos. Ajústala con lo que diga el extracto.`
+                  : "Sin comisión configurada para este medio. Escríbela si te cobraron algo."
+              }
+            />
+          ) : null}
+          <CopField
+            label="Envío que no vuelve"
+            value={shipping}
+            disabled={running}
+            onChange={setShipping}
+            hint={
+              guide
+                ? "Si la guía no se usó, anúlala en Heka o Dropi y no la cuentes aquí."
+                : "La guía ya pagada o el envío de vuelta. Opcional."
+            }
+          />
+
+          <label className="mt-4 block">
+            <span className="text-[13px] font-medium">Motivo</span>
+            <textarea
+              value={reason}
+              disabled={running}
+              onChange={(event) => setReason(event.target.value)}
+              rows={2}
+              maxLength={300}
+              placeholder="Opcional. Queda en el historial."
+              className="mt-1.5 w-full rounded-2xl bg-[var(--admin-field)] px-4 py-3 text-[14px] outline-none"
+            />
+          </label>
+
+          {hasEmail ? (
+            <label className="mt-3 flex items-start gap-3 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={notify}
+                disabled={running}
+                onChange={(event) => setNotify(event.target.checked)}
+              />
+              <span>Avisarle por correo que cancelamos y le devolvemos la plata</span>
+            </label>
+          ) : null}
+
+          {loss > 0 ? (
+            <p className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-900">
+              Lo pones tú: −{formatMoney(loss)}. Queda como gasto en Presupuesto, en Devoluciones, y
+              resta en Mis anillos.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+
+      {error ? <p className="order-error">{error}</p> : null}
+      <button
+        type="button"
+        disabled={running || !preview || preview.invoice === "in_flight"}
+        onClick={() => void run()}
+        className="mt-5 h-11 w-full rounded-full bg-[var(--admin-danger)] text-[14px] text-white disabled:opacity-40"
+      >
+        <Spin on={running} />
+        {running
+          ? "Cancelando…"
+          : amount > 0
+            ? `${delivered ? "Registrar devolución" : "Cancelar y devolver"} ${formatMoney(amount)}`
+            : "Cancelar pedido"}
+      </button>
+      <button
+        type="button"
+        disabled={running}
+        onClick={onClose}
+        className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)] disabled:opacity-40"
+      >
+        Volver
+      </button>
+    </Sheet>
+  );
+}
+
+/** Qué pasó con la plata, la pieza y la factura de un pedido cancelado ya pagado. */
+function RefundCard({
+  order,
+  busy,
+  canRefund,
+  onRefund,
+}: {
+  order: MoraOrder;
+  busy: string;
+  canRefund: boolean;
+  onRefund: (action: "credit_note" | "settled") => void;
+}) {
+  const refund = order.refund!;
+  const note = refund.creditNote;
+  const invoice = order.invoice;
+  const invoiceNumber = invoice ? `${invoice.prefix ?? ""}${invoice.documentNumber ?? ""}` : "";
+  const running = (action: "credit_note" | "settled") => busy === `${order.id}:refund:${action}`;
+  const needsNote = invoice?.status === "success" && note?.status !== "success" && note?.status !== "pending";
+  return (
+    <section className="order-logistics">
+      <div className="flex items-center justify-between gap-3">
+        <p className="order-follow-title">{refund.fromStatus === "delivered" ? "Devolución" : "Cancelado con devolución"}</p>
+        {refund.amountCop > 0 ? (
+          refund.settledAt ? (
+            <span className="order-follow-tag">
+              <CheckGlyph />
+              Plata devuelta
+            </span>
+          ) : (
+            <span className="order-follow-pending">Falta devolver</span>
+          )
+        ) : null}
+      </div>
+      <ul className="mt-3 space-y-1 text-[13px]">
+        {refund.amountCop > 0 ? (
+          <li className="flex justify-between gap-3">
+            <span>Al cliente</span>
+            <span>{formatMoney(refund.amountCop)}</span>
+          </li>
+        ) : null}
+        {refund.feeCop > 0 ? (
+          <li className="flex justify-between gap-3">
+            <span>Comisión que pones tú</span>
+            <span>−{formatMoney(refund.feeCop)}</span>
+          </li>
+        ) : null}
+        {refund.shippingCop > 0 ? (
+          <li className="flex justify-between gap-3">
+            <span>Envío que no vuelve</span>
+            <span>−{formatMoney(refund.shippingCop)}</span>
+          </li>
+        ) : null}
+        <li className="text-[var(--admin-muted)]">
+          {refund.restocked ? "La pieza volvió al inventario." : "La pieza no volvió al inventario."}
+        </li>
+      </ul>
+      <p className="order-follow-body">
+        {[formatWhen(refund.at), refund.byName, refund.reason].filter(Boolean).join(" · ")}
+      </p>
+
+      {note?.status === "success" ? (
+        <p className="order-follow-body">
+          Factura {invoiceNumber} anulada con la nota crédito {note.prefix}
+          {note.documentNumber}.
+          {note.pdfUrl ? (
+            <>
+              {" "}
+              <a href={note.pdfUrl} target="_blank" rel="noreferrer" className="underline">
+                Ver PDF
+              </a>
+            </>
+          ) : null}
+        </p>
+      ) : note?.status === "pending" ? (
+        <p className="order-follow-body">La nota crédito que anula la factura {invoiceNumber} se está emitiendo.</p>
+      ) : note?.status === "failed" ? (
+        <p className="order-error">La nota crédito no salió: {note.error ?? "error"}</p>
+      ) : invoice?.status === "pending" ? (
+        <p className="order-error">
+          La factura {invoiceNumber} quedó sin respuesta de MATIAS. Revisa allá si salió y, si salió,
+          anúlala con nota crédito desde MATIAS.
+        </p>
+      ) : null}
+
+      {canRefund && needsNote ? (
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => onRefund("credit_note")}
+          className="order-manual-btn is-soft mt-3"
+        >
+          <Spin on={running("credit_note")} />
+          {note ? "Reintentar nota crédito" : "Emitir nota crédito"}
+        </button>
+      ) : null}
+
+      {refund.amountCop > 0 && refund.settledAt ? (
+        <p className="order-follow-body">Devuelta {formatWhen(refund.settledAt)}.</p>
+      ) : null}
+      {canRefund && refund.amountCop > 0 && !refund.settledAt ? (
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => onRefund("settled")}
+          className="admin-cta mt-3 h-11 w-full disabled:opacity-40"
+        >
+          <Spin on={running("settled")} />
+          Ya le devolví {formatMoney(refund.amountCop)}
+        </button>
+      ) : null}
+    </section>
   );
 }
 
@@ -1203,6 +1784,9 @@ function OrderDrawer({
   onFollowUp,
   onClose,
   onStatus,
+  canRefund,
+  onAsk,
+  onRefund,
   onHeka,
   onView,
   onAlistar,
@@ -1218,6 +1802,9 @@ function OrderDrawer({
   onFollowUp: (action: FollowUpAction) => void;
   onClose: () => void;
   onStatus: (status: OrderStatus) => void;
+  canRefund: boolean;
+  onAsk: (kind: AskKind) => void;
+  onRefund: (action: "credit_note" | "settled") => void;
   onHeka: (action: "create" | "refresh") => void;
   onView: (leg?: "sizer" | "rings") => void;
   onAlistar: () => void;
@@ -1233,6 +1820,9 @@ function OrderDrawer({
   const camino = enCaminoTarget(order);
   const pendingSize =
     orderNeedsSize(order.items) && (order.status === "paid" || order.status === "sizer_transit");
+  // Sin pasar por «en camino»: entregado en mano o la transportadora no avisó.
+  const deliverByHand =
+    (order.status === "paid" || order.status === "sizer_transit") && !orderNeedsSize(order.items);
   const [copied, setCopied] = useState(false);
   // Venta manual por enlace que aún no se paga.
   const payUrl =
@@ -1241,7 +1831,9 @@ function OrderDrawer({
       : "";
   const invoiceLine =
     order.invoice?.status === "success"
-      ? `Factura ${order.invoice.prefix ?? ""}${order.invoice.documentNumber ?? ""}`
+      ? `Factura ${order.invoice.prefix ?? ""}${order.invoice.documentNumber ?? ""}${
+          order.refund?.creditNote?.status === "success" ? " · anulada" : ""
+        }`
       : order.invoice?.status === "failed"
         ? `Factura sin emitir: ${order.invoice.error ?? "error"}`
         : order.meta?.invoiceRequested && order.status === "awaiting_payment"
@@ -1409,10 +2001,9 @@ function OrderDrawer({
             <button
               type="button"
               disabled={Boolean(busy)}
-              onClick={() => onStatus("delivered")}
+              onClick={() => onAsk("deliver")}
               className="admin-cta mt-4 h-11 w-full disabled:opacity-40"
             >
-              <Spin on={busy === `${order.id}:status:delivered`} />
               {next.actionLabel}
             </button>
           ) : null}
@@ -1425,6 +2016,10 @@ function OrderDrawer({
 
           {hekaError ? <p className="order-error">{hekaError}</p> : null}
         </section>
+
+        {order.refund ? (
+          <RefundCard order={order} busy={busy} canRefund={canRefund} onRefund={onRefund} />
+        ) : null}
 
         {order.alistar || canAlistar(order) || hasGuide(order) ? (
           <LogisticsCard order={order} busy={busy} onAlistar={onAlistar} />
@@ -1511,16 +2106,41 @@ function OrderDrawer({
           </details>
         ) : null}
 
-        {order.status !== "cancelled" && order.status !== "delivered" ? (
+        {deliverByHand ? (
           <button
             type="button"
             disabled={Boolean(busy)}
-            onClick={() => onStatus("cancelled")}
+            onClick={() => onAsk("deliver")}
+            className="order-soft-btn mt-3"
+          >
+            Marcar entregado
+          </button>
+        ) : null}
+
+        {order.status === "awaiting_payment" ? (
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => onAsk("cancel")}
             className="mt-3 h-11 w-full rounded-full text-[13px] text-[var(--admin-danger)] hover:bg-red-50"
           >
-            <Spin on={busy === `${order.id}:status:cancelled`} />
             Cancelar pedido
           </button>
+        ) : cancelNeedsRefund(order) ? (
+          canRefund ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => onAsk("refund")}
+              className="mt-3 h-11 w-full rounded-full text-[13px] text-[var(--admin-danger)] hover:bg-red-50"
+            >
+              {order.status === "delivered" ? "Registrar devolución" : "Cancelar y devolver la plata"}
+            </button>
+          ) : (
+            <p className="mt-3 text-center text-[12px] text-[var(--admin-muted)]">
+              Cancelar un pedido pagado lo hace un super admin.
+            </p>
+          )
         ) : null}
       </aside>
     </div>

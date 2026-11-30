@@ -86,13 +86,23 @@ export async function matiasAccessToken(config: MatiasConfig) {
   return entry.token;
 }
 
-export async function matiasSendInvoice(
+export function matiasSendInvoice(payload: MatiasInvoicePayload, config: MatiasConfig) {
+  return matiasSendDocument("/invoice", payload, config);
+}
+
+/** Nota crédito que referencia una factura (`type_document_id: 5`). */
+export function matiasSendCreditNote(payload: MatiasInvoicePayload, config: MatiasConfig) {
+  return matiasSendDocument("/notes/credit", payload, config);
+}
+
+async function matiasSendDocument(
+  path: "/invoice" | "/notes/credit",
   payload: MatiasInvoicePayload,
   config: MatiasConfig,
 ): Promise<MatiasInvoiceResponse> {
   const token = await matiasAccessToken(config);
   const res = await fetchWithTimeout(
-    `${config.apiBaseUrl}/invoice`,
+    `${config.apiBaseUrl}${path}`,
     {
       method: "POST",
       headers: {

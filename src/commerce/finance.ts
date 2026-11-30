@@ -16,6 +16,7 @@ export const EXPENSE_CATEGORIES = [
   "accessory",
   "operations",
   "marketing",
+  "refunds",
   "other",
 ] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
@@ -27,6 +28,7 @@ export const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
   accessory: "Forros y cargadores",
   operations: "Operación",
   marketing: "Marketing",
+  refunds: "Devoluciones",
   other: "Otro",
 };
 
@@ -37,6 +39,7 @@ export const EXPENSE_CATEGORY_HINT: Record<ExpenseCategory, string> = {
   accessory: "Forros, cargadores y extra del pedido.",
   operations: "Software, papelería, traslados, fees.",
   marketing: "Ads, Meta, influencers, contenido.",
+  refunds: "Comisión y envío que no vuelven al devolver una venta.",
   other: "Lo que no cabe arriba.",
 };
 

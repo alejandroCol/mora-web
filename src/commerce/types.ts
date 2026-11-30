@@ -145,6 +145,47 @@ export type OrderTagMark = {
   byName?: string;
 };
 
+/**
+ * Pedido pagado que se canceló: la plata vuelve al cliente. La comisión del medio de pago
+ * y el envío no vuelven; los pone Mora y quedan como gasto en Presupuesto.
+ */
+export type OrderRefund = {
+  at: number;
+  by: string;
+  byName?: string;
+  /** Estado en que iba al cancelar. `delivered` = devolución. */
+  fromStatus: OrderStatus;
+  reason?: string;
+  /** Lo que se le devuelve al cliente: el total pagado. */
+  amountCop: number;
+  feeCop: number;
+  /** Guía usada o envío de vuelta que no se recupera. */
+  shippingCop: number;
+  /** La pieza volvió a la venta. */
+  restocked: boolean;
+  expenseIds: string[];
+  /** Nota crédito ante la DIAN que anula la factura. Solo si hubo factura. */
+  creditNote?: InvoiceSnapshot;
+  /** Cuándo el equipo confirmó que ya le devolvió la plata. */
+  settledAt?: number;
+  settledBy?: string;
+};
+
+/** Lo que va a pasar al devolver, antes de confirmar. */
+export type RefundPreview = {
+  amountCop: number;
+  method: PaymentMethod;
+  /** Tarifa del medio de pago en Mis anillos, en %. */
+  feeRate: number;
+  /** Comisión estimada con esa tarifa; el equipo la corrige con lo que diga el extracto. */
+  feeCop: number;
+  /** Qué pasa con la factura: nota crédito, esperar, revisar en MATIAS o nada. */
+  invoice: "credit_note" | "in_flight" | "unknown" | "none";
+  invoiceLabel?: string;
+  /** Pagó sin stock libre: la pieza nunca salió del inventario. */
+  oversold: boolean;
+};
+
 export type OrderTotals = {
   subtotal: number;
   shipping: number;
@@ -238,6 +279,7 @@ export type MoraOrder = {
     cancelledSentAt?: number;
   };
   invoice?: InvoiceSnapshot;
+  refund?: OrderRefund;
   attribution?: AttributionSnapshot;
   meta?: {
     purchaseEventId?: string;

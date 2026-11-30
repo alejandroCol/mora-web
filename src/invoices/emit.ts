@@ -17,7 +17,7 @@ function log(phase: string, detail: Record<string, unknown> = {}) {
   console.log("[matias]", phase, detail);
 }
 
-function bogotaNowParts() {
+export function bogotaNowParts(at = Date.now()) {
   const fmt = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Bogota",
     year: "numeric",
@@ -28,7 +28,7 @@ function bogotaNowParts() {
     second: "2-digit",
     hour12: false,
   });
-  const parts = fmt.formatToParts(new Date());
+  const parts = fmt.formatToParts(new Date(at));
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? "";
   return {
@@ -86,7 +86,7 @@ function customerAddress(order: MoraOrder) {
   return parts.join(", ").slice(0, 200) || "Dirección no informada";
 }
 
-function invoiceAccepted(response: {
+export function invoiceAccepted(response: {
   success?: boolean;
   response?: { IsValid?: string };
 }) {
@@ -165,6 +165,24 @@ function buildPayload(
   config: MatiasConfig,
   documentNumber: string,
 ) {
+  const { date, time } = bogotaNowParts();
+  return {
+    resolution_number: config.resolutionNumber,
+    prefix: config.prefix,
+    notes: `Pedido ${order.orderNumber} — Mora`.slice(0, 500),
+    document_number: documentNumber,
+    date,
+    time,
+    graphic_representation: 1,
+    send_email: 1,
+    operation_type_id: 1,
+    type_document_id: 7,
+    ...saleDocumentBody(order, config),
+  };
+}
+
+/** Cliente, líneas y totales de la venta. La nota crédito repite los de la factura. */
+export function saleDocumentBody(order: MoraOrder, config: MatiasConfig) {
   const breakdown = buildInvoiceLines(saleLines(order), config.withVat);
   const identityDocumentId = matiasIdentityDocumentId(order.customer.documentType);
   if (!identityDocumentId) {
@@ -181,20 +199,9 @@ function buildPayload(
   const displayName = `${order.customer.firstName} ${order.customer.lastName}`
     .trim()
     .slice(0, 200);
-  const { date, time } = bogotaNowParts();
   const { payable } = breakdown;
 
   return {
-    resolution_number: config.resolutionNumber,
-    prefix: config.prefix,
-    notes: `Pedido ${order.orderNumber} — Mora`.slice(0, 500),
-    document_number: documentNumber,
-    date,
-    time,
-    graphic_representation: 1,
-    send_email: 1,
-    operation_type_id: 1,
-    type_document_id: 7,
     payments: [
       {
         payment_method_id: 1,
@@ -317,6 +324,7 @@ export async function tryEmitPaidOrderInvoice(
         documentNumber: reserved.documentNumber,
         resolutionNumber: config.resolutionNumber,
         cufe: response.XmlDocumentKey,
+        issuedOn: payload.date,
         pdfUrl: response.pdf?.url,
         error: ok
           ? undefined

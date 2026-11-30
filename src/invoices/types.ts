@@ -6,6 +6,8 @@ export type InvoiceSnapshot = {
   documentNumber?: string;
   resolutionNumber?: string;
   cufe?: string;
+  /** Fecha del documento ante la DIAN (Bogotá, AAAA-MM-DD). La pide la nota crédito. */
+  issuedOn?: string;
   pdfUrl?: string;
   error?: string;
   skippedReason?: string;

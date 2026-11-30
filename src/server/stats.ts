@@ -45,6 +45,30 @@ export async function bumpDailyStats(order: MoraOrder) {
   });
 }
 
+/** Devolución: la venta sale del día en que se pagó, como si no hubiera sumado. */
+export async function revertDailyStats(order: MoraOrder) {
+  const date = dayKey(order.paidAt ?? order.createdAt);
+  const ref = adminDb().collection(COLLECTIONS.statsDaily).doc(date);
+  const method: PaymentMethod = order.payment.method;
+  await adminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return;
+    const current = snap.data() as DailyStats;
+    const byMethod = { ...emptyMethods(), ...current.byMethod };
+    const row = byMethod[method] ?? { count: 0, revenue: 0 };
+    byMethod[method] = {
+      count: Math.max(0, row.count - 1),
+      revenue: Math.max(0, row.revenue - order.totals.total),
+    };
+    tx.set(ref, {
+      ...current,
+      byMethod,
+      ordersCount: Math.max(0, current.ordersCount - 1),
+      revenue: Math.max(0, current.revenue - order.totals.total),
+    });
+  });
+}
+
 export async function loadStats(days = 30) {
   const since = Date.now() - days * 24 * 60 * 60 * 1000;
   const snap = await adminDb()

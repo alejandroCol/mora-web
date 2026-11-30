@@ -2,15 +2,24 @@ import type { OrderStatus } from "./types";
 
 const FLOW: Record<OrderStatus, OrderStatus[]> = {
   awaiting_payment: ["paid", "cancelled"],
-  paid: ["sizer_transit", "in_transit", "cancelled"],
-  sizer_transit: ["in_transit", "cancelled"],
+  // Entregado sin pasar por «en camino»: se entregó en mano o la transportadora no avisó.
+  paid: ["sizer_transit", "in_transit", "delivered", "cancelled"],
+  sizer_transit: ["in_transit", "delivered", "cancelled"],
   in_transit: ["delivered", "cancelled"],
-  delivered: [],
+  // Devolución después de entregar.
+  delivered: ["cancelled"],
   cancelled: [],
 };
 
 export function canTransition(from: OrderStatus, to: OrderStatus) {
   return FLOW[from].includes(to);
+}
+
+/** Ya entró la plata: cancelar es devolverla (inventario, factura, comisión). */
+export const REFUND_STATUSES: OrderStatus[] = ["paid", "sizer_transit", "in_transit", "delivered"];
+
+export function cancelNeedsRefund(order: { status: OrderStatus }) {
+  return REFUND_STATUSES.includes(order.status);
 }
 
 export type TrackingStepKey =

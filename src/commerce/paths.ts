@@ -57,6 +57,7 @@ export const DOCS = {
   promos: `${COLLECTIONS.settings}/promos`,
   orderCounter: `${COLLECTIONS.counters}/orders`,
   matiasInvoice: `${COLLECTIONS.counters}/matiasInvoice`,
+  matiasCreditNote: `${COLLECTIONS.counters}/matiasCreditNote`,
 } as const;
 
 export const PENDING_TTL_MS = 45 * 60 * 1000;

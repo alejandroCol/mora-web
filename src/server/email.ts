@@ -502,19 +502,40 @@ export async function sendDeliveredCustomerEmail(order: MoraOrder) {
   );
 }
 
+/** Cómo le vuelve la plata, según cómo pagó. Sin plazos: dependen del banco o de Addi. */
+function refundHow(order: MoraOrder) {
+  switch (order.payment.method) {
+    case "bold":
+    case "wompi":
+    case "datafono":
+      return "Lo devolvemos al mismo medio con el que pagaste. Según tu banco, puede tardar unos días hábiles en verse.";
+    case "addi":
+      return "Addi anula tu crédito y te avisa. Si ya pagaste alguna cuota, Addi te la devuelve.";
+    default:
+      return "Te escribimos para coordinar la devolución.";
+  }
+}
+
 export async function sendCancelledCustomerEmail(order: MoraOrder) {
   const photos = await linePhotos(order.items);
   const name = firstNameOf(order);
-  const paid = Boolean(order.paidAt) || order.payment.status === "approved";
+  const paid = !order.meta?.gift && (Boolean(order.paidAt) || order.payment.status === "approved");
+  const hello = name ? `Hola, ${name}. ` : "";
+  const refund = order.refund && order.refund.amountCop > 0 ? order.refund : null;
+  const creditNote = refund?.creditNote?.status === "success";
   const html = shell({
-    preheader: paid
-      ? "Cancelamos tu pedido. Si pagaste, te ayudamos."
-      : "Cancelamos tu pedido. No te cobramos nada.",
+    preheader: refund
+      ? `Cancelamos tu pedido y te devolvemos ${formatMoney(refund.amountCop)}.`
+      : paid
+        ? "Cancelamos tu pedido. Si pagaste, te ayudamos."
+        : "Cancelamos tu pedido. No te cobramos nada.",
     kicker: "Pedido cancelado",
     title: "Cancelamos tu pedido.",
-    intro: paid
-      ? `${name ? `Hola, ${name}. ` : ""}Cancelamos el pedido ${escapeHtml(order.orderNumber)}. Si el pago ya se hizo, escríbenos y te ayudamos con la devolución.`
-      : `${name ? `Hola, ${name}. ` : ""}Cancelamos el pedido ${escapeHtml(order.orderNumber)}. No se cobró nada. Cuando quieras, puedes volver a pedir tu anillo.`,
+    intro: refund
+      ? `${hello}Cancelamos el pedido ${escapeHtml(order.orderNumber)} y te devolvemos ${formatMoney(refund.amountCop)}. ${refundHow(order)}${creditNote ? " Te llega aparte la nota crédito que anula tu factura." : ""}`
+      : paid
+        ? `${hello}Cancelamos el pedido ${escapeHtml(order.orderNumber)}. Si el pago ya se hizo, escríbenos y te ayudamos con la devolución.`
+        : `${hello}Cancelamos el pedido ${escapeHtml(order.orderNumber)}. No se cobró nada. Cuando quieras, puedes volver a pedir tu anillo.`,
     body: `${sectionTitle("Este era tu pedido")}
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>
       <p style="margin:22px 0 0;font-family:${FONT};font-size:15px;line-height:1.6;color:${SOFT}">Si esto fue un error o tienes una duda, respóndenos este correo o escríbenos por WhatsApp. Con gusto te ayudamos.</p>`,

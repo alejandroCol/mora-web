@@ -1,6 +1,17 @@
-import type { MoraOrder, ShipmentLeg } from "./types";
+import { formatMoney } from "@/lib/catalog";
+import type { MoraOrder, PaymentMethod, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
 import { legFromShipping, ringsGuideId, sizerSent } from "./shipments";
+
+/** Dónde se hace la devolución: Mora no la ejecuta, solo la registra. */
+const REFUND_HOW: Partial<Record<PaymentMethod, string>> = {
+  bold: "Hazla en el panel de Bold, sobre la misma transacción, y márcala abajo.",
+  wompi: "Hazla en el panel de Bold, sobre la misma transacción, y márcala abajo.",
+  addi: "Pide la anulación en el portal de aliados de Addi y márcala abajo.",
+  datafono: "Anúlala en el datáfono o en su portal y márcala abajo.",
+  transferencia: "Transfiérele la plata a su cuenta y márcala abajo.",
+  efectivo: "Entrégale la plata y márcala abajo.",
+};
 
 /**
  * Ruta del pedido para el vendedor: dónde va y qué sigue.
@@ -145,10 +156,18 @@ export function orderJourney(order: MoraOrder): OrderJourney {
 
   // Qué sigue.
   let next: JourneyNext;
-  if (cancelled) {
+  const refund = order.refund;
+  if (cancelled && refund && refund.amountCop > 0 && !refund.settledAt) {
     next = {
-      title: "Pedido cancelado",
-      body: "No hay nada por hacer.",
+      title: `Devolver ${formatMoney(refund.amountCop)}`,
+      body: REFUND_HOW[order.payment.method] ?? "Devuélvele la plata y márcalo abajo.",
+      action: "none",
+      tone: "waiting",
+    };
+  } else if (cancelled) {
+    next = {
+      title: refund ? (refund.fromStatus === "delivered" ? "Devolución cerrada" : "Pedido cancelado") : "Pedido cancelado",
+      body: refund?.settledAt ? "La plata ya volvió al cliente. No hay nada por hacer." : "No hay nada por hacer.",
       action: "none",
       tone: "cancelled",
     };

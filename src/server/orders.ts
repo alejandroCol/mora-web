@@ -2,7 +2,7 @@ import { FieldValue, type DocumentData, type Firestore } from "firebase-admin/fi
 import { COLLECTIONS, DOCS, ORDER_SEQ_START, PENDING_TTL_MS } from "@/commerce/paths";
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
-import { canTransition } from "@/commerce/orderMachine";
+import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
 import { inventorySku, lineToOrderItem } from "@/commerce/sku";
 import { orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import { legFromShipping, sizerSent } from "@/commerce/shipments";
@@ -887,8 +887,20 @@ export async function transitionOrder(input: {
   if (!canTransition(order.status, input.to)) {
     throw new Error("Ese cambio de estado no está permitido.");
   }
+  // Pagado: la plata, la pieza y la factura vuelven por `cancelPaidOrder`, no por aquí.
+  if (input.to === "cancelled" && cancelNeedsRefund(order)) {
+    throw Object.assign(new Error("Este pedido ya está pagado. Cancélalo con la devolución."), {
+      status: 409,
+    });
+  }
+  if (input.to === "delivered" && orderNeedsSize(order.items)) {
+    throw new Error("Falta la talla. Ponla antes de marcarlo entregado.");
+  }
 
   const now = Date.now();
+  const note =
+    input.note ??
+    (input.to === "delivered" && order.status !== "in_transit" ? "Marcado entregado a mano" : undefined);
   const patch: Partial<MoraOrder> = {
     status: input.to,
     updatedAt: now,
@@ -898,7 +910,7 @@ export async function transitionOrder(input: {
         status: input.to,
         at: now,
         by: input.by,
-        note: input.note,
+        note,
       },
     ],
   };

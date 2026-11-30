@@ -1,0 +1,243 @@
+import { FieldValue } from "firebase-admin/firestore";
+import { todayISO } from "@/commerce/finance";
+import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
+import { cancelNeedsRefund } from "@/commerce/orderMachine";
+import { COLLECTIONS } from "@/commerce/paths";
+import { percentOf } from "@/commerce/rings";
+import type { MoraOrder, OrderRefund, PaymentMethod, RefundPreview } from "@/commerce/types";
+import { formatMoney } from "@/lib/catalog";
+import { adminDb } from "@/lib/firebaseAdmin";
+import {
+  invoiceInFlight,
+  invoiceLabel,
+  invoiceNeedsCreditNote,
+  invoiceUnknown,
+  tryEmitCreditNote,
+} from "@/invoices";
+import { sendCancelledCustomerEmail } from "./email";
+import { createExpense } from "./finance";
+import { demandFromItems, inventoryRef } from "./inventory";
+import { getOrder, serializeOrder } from "./orders";
+import { loadRingsConfig } from "./rings";
+import { revertDailyStats } from "./stats";
+
+type Actor = { uid: string; name?: string };
+
+const FEE_VENDOR: Partial<Record<PaymentMethod, string>> = {
+  bold: "Bold",
+  wompi: "Bold",
+  addi: "Addi",
+  datafono: "Datáfono",
+};
+
+function fail(message: string, status = 409) {
+  return Object.assign(new Error(message), { status });
+}
+
+function orderRef(id: string) {
+  return adminDb().collection(COLLECTIONS.orders).doc(id);
+}
+
+export async function refundPreview(orderId: string): Promise<RefundPreview> {
+  const order = await getOrder(orderId);
+  if (!order) throw fail("Pedido no encontrado.", 404);
+  if (!cancelNeedsRefund(order)) throw fail("Este pedido no está pagado.");
+  const config = await loadRingsConfig();
+  const gift = order.meta?.gift === true;
+  const feeRate = gift ? 0 : (config.paymentFees[order.payment.method] ?? 0);
+  return {
+    amountCop: gift ? 0 : order.totals.total,
+    method: order.payment.method,
+    feeRate,
+    feeCop: percentOf(order.totals.total, feeRate),
+    invoice: invoiceNeedsCreditNote(order)
+      ? "credit_note"
+      : invoiceInFlight(order)
+        ? "in_flight"
+        : invoiceUnknown(order)
+          ? "unknown"
+          : "none",
+    ...(order.invoice?.documentNumber ? { invoiceLabel: invoiceLabel(order.invoice) } : {}),
+    oversold: order.meta?.oversold === true,
+  };
+}
+
+/**
+ * Cancela un pedido ya pagado y devuelve la plata. En una sola transacción: estado,
+ * historial y la pieza de vuelta al inventario. Después: la venta sale de las
+ * estadísticas, la comisión y el envío quedan como gasto «Devoluciones», la factura
+ * se anula con nota crédito, nota en el chat y correo al cliente.
+ */
+export async function cancelPaidOrder(input: {
+  orderId: string;
+  actor: Actor;
+  reason?: string;
+  restock: boolean;
+  feeCop: number;
+  shippingCop: number;
+  notify: boolean;
+}): Promise<MoraOrder> {
+  const db = adminDb();
+  const ref = orderRef(input.orderId);
+  const reason = input.reason?.trim().slice(0, 300) || undefined;
+  const feeCop = Math.max(0, Math.round(input.feeCop || 0));
+  const shippingCop = Math.max(0, Math.round(input.shippingCop || 0));
+
+  const order = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw fail("Pedido no encontrado.", 404);
+    const current = serializeOrder(snap.id, snap.data()!);
+    if (current.status === "cancelled") throw fail("Ese pedido ya estaba cancelado.");
+    if (!cancelNeedsRefund(current)) throw fail("Este pedido no está pagado.");
+    if (invoiceInFlight(current)) {
+      throw fail("La factura se está emitiendo. Espera dos minutos y vuelve a intentarlo.");
+    }
+    const now = Date.now();
+    const gift = current.meta?.gift === true;
+    const refund: OrderRefund = {
+      at: now,
+      by: input.actor.uid,
+      ...(input.actor.name ? { byName: input.actor.name } : {}),
+      fromStatus: current.status,
+      ...(reason ? { reason } : {}),
+      amountCop: gift ? 0 : current.totals.total,
+      feeCop: gift ? 0 : feeCop,
+      shippingCop,
+      restocked: input.restock,
+      expenseIds: [],
+    };
+    const note = [
+      current.status === "delivered" ? "Devolución" : "Cancelado con devolución",
+      refund.amountCop ? `se devuelven ${formatMoney(refund.amountCop)}` : "",
+      input.restock ? "la pieza vuelve al inventario" : "la pieza no vuelve al inventario",
+      reason ?? "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const timeline = [
+      ...current.timeline,
+      { status: "cancelled" as const, at: now, by: input.actor.uid, note },
+    ];
+    tx.set(
+      ref,
+      { status: "cancelled", cancelledAt: now, updatedAt: now, refund, timeline },
+      { merge: true },
+    );
+    if (input.restock) {
+      for (const [sku, qty] of demandFromItems(current.items)) {
+        if (qty <= 0) continue;
+        tx.set(
+          inventoryRef(db, sku),
+          { units: FieldValue.increment(qty), updatedAt: now },
+          { merge: true },
+        );
+      }
+    }
+    return { ...current, status: "cancelled", cancelledAt: now, updatedAt: now, refund, timeline } as MoraOrder;
+  });
+
+  const refund = order.refund!;
+  if (!order.meta?.gift) {
+    await revertDailyStats(order).catch((error) => console.error("[stats devolución]", error));
+  }
+
+  const method = PAYMENT_METHOD_LABEL[order.payment.method].toLowerCase();
+  const costs = [
+    { amountCop: refund.feeCop, title: `Comisión de ${method} · devolución ${order.orderNumber}`, vendor: FEE_VENDOR[order.payment.method] ?? "" },
+    { amountCop: refund.shippingCop, title: `Envío · devolución ${order.orderNumber}`, vendor: order.shipping.carrierLabel ?? "" },
+  ].filter((row) => row.amountCop > 0);
+  const expenseIds: string[] = [];
+  for (const cost of costs) {
+    try {
+      const expense = await createExpense(
+        {
+          date: todayISO(),
+          category: "refunds",
+          title: cost.title,
+          vendor: cost.vendor,
+          amountCop: cost.amountCop,
+          notes: reason ?? "",
+          relatedOrderId: order.id,
+        },
+        input.actor.uid,
+      );
+      expenseIds.push(expense.id);
+    } catch (error) {
+      console.error("[devolución gasto]", error);
+    }
+  }
+  if (expenseIds.length) {
+    await ref.update({ "refund.expenseIds": expenseIds }).catch(() => undefined);
+  }
+
+  await tryEmitCreditNote(db, order);
+
+  if (order.conversationId) {
+    const { addCrmNote } = await import("./crm");
+    await addCrmNote({
+      phone: order.conversationId,
+      text: refund.amountCop
+        ? `Pedido ${order.orderNumber} cancelado. Se le devuelven ${formatMoney(refund.amountCop)}.`
+        : `Pedido ${order.orderNumber} cancelado.`,
+      by: input.actor.uid,
+      byName: "Ventas",
+      kind: "system",
+    }).catch(() => undefined);
+  }
+
+  const fresh = (await getOrder(order.id)) ?? order;
+  if (input.notify && fresh.customer.email?.trim() && !fresh.emails?.cancelledSentAt) {
+    const sent = await sendCancelledCustomerEmail(fresh).catch((error) => {
+      console.error("[email devolución]", error);
+      return null;
+    });
+    if (sent?.ok) {
+      const emails = { ...(fresh.emails ?? {}), cancelledSentAt: Date.now() };
+      await ref.set({ emails }, { merge: true }).catch(() => undefined);
+      fresh.emails = emails;
+    }
+  }
+  return fresh;
+}
+
+/** Reintento de la nota crédito si MATIAS o la DIAN la rechazaron. */
+export async function retryCreditNote(orderId: string): Promise<MoraOrder> {
+  const order = await getOrder(orderId);
+  if (!order) throw fail("Pedido no encontrado.", 404);
+  if (order.status !== "cancelled" || !order.refund) throw fail("Ese pedido no tiene devolución.");
+  if (!invoiceNeedsCreditNote(order)) throw fail("Ese pedido no tiene factura aceptada.");
+  await tryEmitCreditNote(adminDb(), order);
+  return (await getOrder(orderId)) ?? order;
+}
+
+/** El equipo ya le devolvió la plata al cliente (Bold, Addi o transferencia). */
+export async function markRefundSettled(orderId: string, actor: Actor): Promise<MoraOrder> {
+  const db = adminDb();
+  const ref = orderRef(orderId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw fail("Pedido no encontrado.", 404);
+    const order = serializeOrder(snap.id, snap.data()!);
+    if (!order.refund) throw fail("Ese pedido no tiene devolución.");
+    if (order.refund.settledAt) return;
+    const now = Date.now();
+    tx.set(
+      ref,
+      {
+        refund: { settledAt: now, settledBy: actor.uid },
+        updatedAt: now,
+        timeline: [
+          ...order.timeline,
+          {
+            status: "cancelled" as const,
+            at: now,
+            by: actor.uid,
+            note: `Plata devuelta al cliente · ${formatMoney(order.refund.amountCop)}`,
+          },
+        ],
+      },
+      { merge: true },
+    );
+  });
+  return (await getOrder(orderId))!;
+}

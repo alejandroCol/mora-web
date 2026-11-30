@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ORDER_CHANNEL_LABEL,
   ORDER_STATUS_LABEL,
@@ -57,6 +57,16 @@ function refundDue(order: MoraOrder) {
 /** Va en camino o entregado y nadie le ha hecho seguimiento. */
 function needsFollowUp(order: MoraOrder) {
   return canFollowUp(order) && !order.followUp;
+}
+
+/** Crear una guía encadena varias llamadas a Heka o Dropi; más que esto ya no es una espera normal. */
+const GUIDE_WAIT_MS = 90_000;
+/** Sin respuesta, se revisa el pedido por si la guía igual quedó (el servidor sigue aunque el celular se corte). */
+const GUIDE_CHECK_EVERY_MS = 5_000;
+const GUIDE_CHECKS = 12;
+
+function legGuideId(order: MoraOrder, kind: "sizer" | "rings") {
+  return kind === "sizer" ? order.shipments?.sizer?.hekaGuideId?.trim() || "" : ringsGuideId(order);
 }
 
 type GuideQuote = {
@@ -175,6 +185,10 @@ export function VentasBoard() {
   const [hekaError, setHekaError] = useState("");
   const [sandbox, setSandbox] = useState(false);
   const [picker, setPicker] = useState<{ order: MoraOrder; quote: GuideQuote } | null>(null);
+  /** Aviso neutro de la guía que se crea con la ventana de transportadora ya cerrada. */
+  const [guideNote, setGuideNote] = useState("");
+  /** Cerró la ventana mientras se creaba: al terminar no se le vuelve a abrir la venta. */
+  const pickerLeft = useRef(false);
   const [settings, setSettings] = useState<CommerceSettings | null>(null);
   const [followError, setFollowError] = useState("");
   const [ask, setAsk] = useState<{ kind: AskKind; order: MoraOrder } | null>(null);
@@ -376,27 +390,107 @@ export function VentasBoard() {
     }
   }
 
-  async function runHeka(
-    order: MoraOrder,
-    action: "create" | "refresh",
-    choice?: { carrier: string; pickup: boolean },
-  ) {
-    setBusy(`${order.id}:heka:${action}`);
+  async function refreshHeka(order: MoraOrder) {
+    setBusy(`${order.id}:heka:refresh`);
     setHekaError("");
     try {
       const res = await authorizedFetch(`/api/admin/orders/${order.id}/heka`, {
         method: "POST",
-        body: JSON.stringify({ action, ...choice }),
+        body: JSON.stringify({ action: "refresh" }),
       });
       const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
       if (!data.ok) throw new Error(data.error);
-      setPicker(null);
       setSelected(data.order ?? null);
       if (data.order) setTracking(pendingGuideFor(data.order));
       await load();
     } catch (error) {
-      setHekaError(error instanceof Error ? error.message : "No se pudo crear la guía.");
+      setHekaError(error instanceof Error ? error.message : "No se pudo consultar la guía.");
     } finally {
+      setBusy("");
+    }
+  }
+
+  /** Revisa el pedido hasta ver una guía nueva en ese tramo. */
+  async function waitForGuide(orderId: string, kind: "sizer" | "rings", before: string) {
+    for (let check = 0; check < GUIDE_CHECKS; check += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, GUIDE_CHECK_EVERY_MS));
+      try {
+        const res = await authorizedFetch(`/api/admin/orders/${encodeURIComponent(orderId)}`);
+        const data = (await res.json()) as { ok?: boolean; order?: MoraOrder };
+        if (data.ok && data.order && legGuideId(data.order, kind) && legGuideId(data.order, kind) !== before) {
+          return data.order;
+        }
+      } catch {
+        // Sin red todavía: la siguiente vuelta lo intenta otra vez.
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Crea la guía. El botón de crear queda bloqueado en toda la página hasta saber cómo terminó,
+   * así que cerrar la ventana no arriesga una segunda guía (cada una se cobra).
+   */
+  async function createGuide(
+    order: MoraOrder,
+    kind: "sizer" | "rings",
+    choice: { carrier: string; pickup: boolean },
+  ) {
+    const before = legGuideId(order, kind);
+    pickerLeft.current = false;
+    setBusy(`${order.id}:heka:create`);
+    setHekaError("");
+    setGuideNote("");
+    const created = (fresh: MoraOrder) => {
+      setPicker(null);
+      if (pickerLeft.current) {
+        putOrder(fresh);
+        const note = `Listo: la guía de ${order.orderNumber} quedó creada.`;
+        setGuideNote(note);
+        window.setTimeout(() => setGuideNote((current) => (current === note ? "" : current)), 6000);
+      } else {
+        setSelected(fresh);
+        setTracking(pendingGuideFor(fresh));
+      }
+    };
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), GUIDE_WAIT_MS);
+    // Con respuesta del servidor, su error es definitivo; sin ella, la guía pudo quedar igual.
+    let answered = false;
+    try {
+      const res = await authorizedFetch(`/api/admin/orders/${order.id}/heka`, {
+        method: "POST",
+        body: JSON.stringify({ action: "create", ...choice }),
+        signal: controller.signal,
+      });
+      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      answered = true;
+      if (!data.ok) throw new Error(data.error);
+      if (data.order) created(data.order);
+      else setPicker(null);
+      setGuideNote((current) => (current.startsWith("Creando") ? "" : current));
+      await load();
+    } catch (error) {
+      if (answered) {
+        setGuideNote("");
+        setHekaError(error instanceof Error && error.message ? error.message : "No se pudo crear la guía.");
+        return;
+      }
+      setGuideNote(`La guía de ${order.orderNumber} está tardando. Reviso si ya quedó…`);
+      const fresh = await waitForGuide(order.id, kind, before);
+      if (fresh) {
+        created(fresh);
+        if (!pickerLeft.current) setGuideNote("");
+        await load();
+      } else {
+        setPicker(null);
+        setGuideNote("");
+        setHekaError(
+          `La guía de ${order.orderNumber} no respondió. Actualiza en un par de minutos antes de crearla otra vez: puede que ya haya quedado.`,
+        );
+      }
+    } finally {
+      window.clearTimeout(timer);
       setBusy("");
     }
   }
@@ -538,6 +632,12 @@ export function VentasBoard() {
       ) : null}
       {hekaError ? (
         <p className="rounded-2xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-900">{hekaError}</p>
+      ) : null}
+      {guideNote ? (
+        <p role="status" className="flex items-center rounded-2xl bg-white/[0.08] px-4 py-3 text-[13px] leading-5 text-white/80">
+          <Spin on={guideNote.startsWith("Creando") || guideNote.includes("tardando")} />
+          {guideNote}
+        </p>
       ) : null}
 
       <div className="ventas-kpis">
@@ -693,7 +793,7 @@ export function VentasBoard() {
           onAsk={(kind) => setAsk({ kind, order: selectedFresh })}
           onRefund={(action) => void refundAction(selectedFresh, action)}
           onHeka={(action) =>
-            void (action === "create" ? pickCarrier(selectedFresh) : runHeka(selectedFresh, action))
+            void (action === "create" ? pickCarrier(selectedFresh) : refreshHeka(selectedFresh))
           }
           onView={(leg) => void viewGuide(selectedFresh, leg)}
           onAlistar={() => void toggleAlistar(selectedFresh)}
@@ -714,10 +814,15 @@ export function VentasBoard() {
           creating={busy === `${picker.order.id}:heka:create`}
           error={hekaError}
           onClose={() => {
+            if (busy === `${picker.order.id}:heka:create`) {
+              pickerLeft.current = true;
+              setGuideNote(`Creando la guía de ${picker.order.orderNumber}. Puedes seguir; aquí te aviso cuando quede.`);
+            } else {
+              setHekaError("");
+            }
             setPicker(null);
-            setHekaError("");
           }}
-          onConfirm={(choice) => void runHeka(picker.order, "create", choice)}
+          onConfirm={(choice) => void createGuide(picker.order, picker.quote.kind, choice)}
         />
       ) : null}
 
@@ -815,7 +920,7 @@ function CarrierPicker({
   return (
     <div
       className="fixed inset-0 z-50 grid place-items-end bg-black/40 sm:place-items-center sm:p-6"
-      onClick={creating ? undefined : onClose}
+      onClick={onClose}
     >
       <div
         className="w-full max-w-md rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[#1d1d1f] sm:rounded-3xl sm:pb-5"
@@ -910,13 +1015,13 @@ function CarrierPicker({
               ? `Crear guía · ${formatMoney(chosen.totalPriceCop)}`
               : "Elige una transportadora"}
         </button>
+        {/* Cerrar no corta la creación: sigue en el servidor y el botón de crear queda bloqueado. */}
         <button
           type="button"
-          disabled={creating}
           onClick={onClose}
-          className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)] disabled:opacity-40"
+          className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)]"
         >
-          Cancelar
+          {creating ? "Cerrar · la guía se sigue creando" : "Cancelar"}
         </button>
       </div>
     </div>

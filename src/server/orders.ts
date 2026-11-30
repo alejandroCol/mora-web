@@ -1,4 +1,5 @@
 import { FieldValue, type DocumentData, type Firestore } from "firebase-admin/firestore";
+import { after } from "next/server";
 import { COLLECTIONS, DOCS, ORDER_SEQ_START, PENDING_TTL_MS } from "@/commerce/paths";
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
@@ -1018,6 +1019,17 @@ export async function transitionOrder(input: {
   }
 
   return next;
+}
+
+/**
+ * Igual que `notifyGuideReady`, pero sin retener al admin: espera el correo un rato corto y, si
+ * Resend tarda más, responde y el envío termina tras la respuesta. Se espera un poco porque en
+ * Cloud Run lo que corre tras responder puede quedarse casi sin CPU. Solo dentro de una petición.
+ */
+export async function notifyGuideReadySoon(orderId: string, kind: "sizer" | "rings") {
+  const sending = notifyGuideReady(orderId, kind);
+  after(() => sending);
+  await Promise.race([sending, new Promise((resolve) => setTimeout(resolve, 2500))]);
 }
 
 /** Avisa al cliente que su envío ya tiene guía. Una sola vez por tramo; no tumba la guía si falla. */

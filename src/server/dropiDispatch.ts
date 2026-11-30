@@ -13,7 +13,7 @@ import {
   resolveDropiCity,
 } from "./dropiClient";
 import { guideTarget } from "./hekaDispatch";
-import { attachShippingGuide, getOrder, notifyGuideReady, transitionOrder } from "./orders";
+import { attachShippingGuide, getOrder, notifyGuideReadySoon, transitionOrder } from "./orders";
 
 /** Con token, el medidor y los anillos salen por Dropi; cada tramo con su producto. */
 export function orderGuideGoesByDropi(order: MoraOrder) {
@@ -205,7 +205,7 @@ export async function dispatchOrderWithDropi(
       carrier ? dropiCarrierLabel(carrier) : carrierLabel || "Dropi"
     } · Dropi`,
   });
-  await notifyGuideReady(orderId, kind);
+  await notifyGuideReadySoon(orderId, kind);
 
   return (await getOrder(orderId)) ?? order;
 }

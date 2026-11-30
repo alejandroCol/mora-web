@@ -14,6 +14,7 @@ export const PhoneFilm = forwardRef<PhoneFilmHandle, { src: string; label: strin
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [film, setFilm] = useState<Film>("wait");
+  const [asked, setAsked] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -53,7 +54,7 @@ export const PhoneFilm = forwardRef<PhoneFilmHandle, { src: string; label: strin
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
       const video = videoRef.current;
-      if (!video || filmRef.current !== "ready") return;
+      if (!video || filmRef.current === "missing") return;
       if (event.code === "Space") {
         event.preventDefault();
         playOrPause(video);
@@ -69,13 +70,17 @@ export const PhoneFilm = forwardRef<PhoneFilmHandle, { src: string; label: strin
 
   function playOrPause(video: HTMLVideoElement) {
     if (video.ended) video.currentTime = 0;
-    if (video.paused) void video.play().catch(() => {});
-    else video.pause();
+    if (video.paused) {
+      setAsked(true);
+      void video.play().catch(() => setPlaying(false));
+    } else video.pause();
   }
 
+  // iOS, los navegadores de WhatsApp/Instagram y el ahorro de datos ignoran `preload`:
+  // no llega `loadeddata` hasta que alguien toca play, así que play no puede esperar a "ready".
   function toggle() {
     const video = videoRef.current;
-    if (!video || film !== "ready") return;
+    if (!video || film === "missing") return;
     playOrPause(video);
   }
 
@@ -101,7 +106,14 @@ export const PhoneFilm = forwardRef<PhoneFilmHandle, { src: string; label: strin
   const started = progress > 0.004 || ended;
   const showScrub = film === "ready" && (playing || started);
   const action = ended ? `Ver de nuevo ${label}` : started ? `Reanudar ${label}` : `Reproducir ${label}`;
-  const hint = film === "missing" ? "No se pudo abrir el video." : film === "ready" && !playing && !started ? "Toca para verlo." : "";
+  const hint =
+    film === "missing"
+      ? "No se pudo abrir el video."
+      : film === "wait" && asked
+        ? "Cargando…"
+        : !playing && !started
+          ? "Toca para verlo."
+          : "";
 
   return (
     <div className="uso-stage">
@@ -114,7 +126,7 @@ export const PhoneFilm = forwardRef<PhoneFilmHandle, { src: string; label: strin
           <div className="uso-bezel">
             <div
               className="uso-screen"
-              data-ready={film === "ready" ? "true" : "false"}
+              data-ready={film !== "missing" ? "true" : "false"}
               data-playing={playing ? "true" : "false"}
               onClick={toggle}
             >
@@ -127,6 +139,7 @@ export const PhoneFilm = forwardRef<PhoneFilmHandle, { src: string; label: strin
                 preload="auto"
                 disablePictureInPicture
                 onLoadedData={() => setFilm("ready")}
+                onPlaying={() => setFilm("ready")}
                 onError={() => setFilm("missing")}
                 onPlay={() => {
                   setPlaying(true);
@@ -152,7 +165,7 @@ export const PhoneFilm = forwardRef<PhoneFilmHandle, { src: string; label: strin
                 <span className="uso-home" />
               </div>
 
-              {film === "ready" ? (
+              {film !== "missing" ? (
                 <button
                   type="button"
                   className="uso-play"

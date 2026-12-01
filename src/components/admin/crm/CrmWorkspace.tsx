@@ -26,7 +26,9 @@ import { WHATSAPP_CAPTION_MAX } from "@/crm/media";
 import { orderDataFromChat, type OrderData } from "@/crm/orderData";
 import { referralKindLabel } from "@/crm/referral";
 import { leavesGap, mergeMessages, THREAD_OLDER_PAGE, THREAD_PAGE } from "@/crm/thread";
+import { looksLikeVideo } from "@/crm/jpeg";
 import { uploadReplyMedia } from "@/crm/uploadReplyMedia";
+import { uploadVideo, videoNeedsServer, type VideoUploadProgress } from "@/crm/videoUpload";
 import { useAdminAuth } from "../AdminAuth";
 import { GiftForm } from "../GiftForm";
 import { ManualSaleForm, type ManualSaleHandle } from "../ManualSaleForm";
@@ -495,11 +497,31 @@ export function CrmWorkspace() {
     return "";
   }
 
-  async function sendFile(file: File, caption: string) {
+  async function sendFile(file: File, caption: string, onProgress?: (progress: VideoUploadProgress) => void) {
     if (!activeId) return false;
+    const chatId = activeId;
     setError("");
     // Un pie más largo que el tope de WhatsApp sale como mensaje aparte, después del archivo.
     const longText = caption.length > WHATSAPP_CAPTION_MAX ? caption : "";
+    if (looksLikeVideo(file) && videoNeedsServer(file)) {
+      try {
+        const { message } = await uploadVideo<{ message: WhatsAppMessage }>(
+          authorizedFetch,
+          file,
+          `/api/admin/whatsapp/${chatId}/media/video`,
+          { caption: longText ? "" : caption },
+          onProgress ?? (() => undefined),
+        );
+        if (activeRef.current === chatId) addMessages([message]);
+      } catch (problem) {
+        setError(problem instanceof Error ? problem.message : "No se pudo enviar el video.");
+        return false;
+      }
+      if (longText) return send(longText);
+      await loadWorkspace();
+      if (activeRef.current === chatId) await loadThread(chatId);
+      return true;
+    }
     const form = new FormData();
     form.set("file", file, file.name);
     if (caption && !longText) form.set("caption", caption);
@@ -758,7 +780,7 @@ export function CrmWorkspace() {
                   windowClosesAt={contact?.windowClosesAt ?? null}
                   error={error}
                   onSend={(text) => send(text)}
-                  onSendFile={(file, caption) => sendFile(file, caption)}
+                  onSendFile={(file, caption, onProgress) => sendFile(file, caption, onProgress)}
                   onSendReply={(replyId, text) => sendReply(replyId, text)}
                   onTemplate={(id) => void sendTemplate(id)}
                 />

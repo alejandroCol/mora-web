@@ -7,7 +7,7 @@ import { OUTBOUND_MEDIA } from "@/crm/media";
 import { adminBucket } from "@/lib/firebaseAdmin";
 
 /**
- * Videos de iPhone (.mov, HEVC, a menudo HDR) para respuestas rápidas.
+ * Videos de iPhone (.mov, HEVC, a menudo HDR) para el chat y las respuestas rápidas.
  * Meta solo reproduce MP4 H.264 + AAC hasta 16 MB, y Cloud Run corta peticiones de más de 32 MB:
  * el navegador sube el original por partes a Storage y aquí se arma, se convierte y se borra.
  */
@@ -27,6 +27,11 @@ function fail(message: string, status = 400): never {
 
 export function isUploadId(id: string) {
   return /^[a-f0-9]{32}$/.test(id);
+}
+
+/** Nombre del archivo original sin extensión: el resultado siempre es `.mp4`. */
+export function videoBaseName(name: unknown) {
+  return String(name ?? "video").replace(/\.[^.]+$/, "").slice(0, 100) || "video";
 }
 
 function partPath(id: string, part: number) {
@@ -69,7 +74,8 @@ async function probe(file: string): Promise<Probe> {
   const audio = info.match(/Stream #.*Audio: (\w+)/)?.[1];
   return {
     seconds: Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]),
-    h264: /Video: h264/.test(video) && /yuv420p[,)\s]/.test(video),
+    // «yuv420p(tv, bt709)» en iPhone y WhatsApp; «yuv420p10le» (10 bits) no lo reproduce WhatsApp.
+    h264: /Video: h264/.test(video) && /yuv420p[(,)\s]/.test(video),
     aacOrSilent: !audio || audio === "aac",
     hasAudio: Boolean(audio),
     hdr: /arib-std-b67|smpte2084|bt2020/.test(video),
@@ -139,7 +145,7 @@ export async function finishVideoUpload(id: string, parts: number): Promise<Buff
     const info = await probe(source);
     if (info.seconds > VIDEO_MAX_SECONDS) fail("El video dura más de 2 minutos. Recórtalo y vuelve a subirlo.");
     const { size } = await stat(source);
-    if (info.h264 && info.aacOrSilent && size <= OUTBOUND_MEDIA.video.maxBytes) {
+    if (info.h264 && !info.hdr && info.aacOrSilent && size <= OUTBOUND_MEDIA.video.maxBytes) {
       // Ya sirve: solo se reempaqueta como MP4, sin volver a codificar.
       await run(["-hide_banner", "-y", "-i", source, "-c", "copy", "-movflags", "+faststart", target], 60_000);
     } else {

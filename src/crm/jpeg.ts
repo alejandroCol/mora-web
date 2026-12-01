@@ -30,6 +30,15 @@ export async function toJpeg(source: Blob, name: string): Promise<File> {
   throw new Error("La foto pesa demasiado.");
 }
 
+/** La foto tal cual si Meta la acepta; si no (HEIC, WebP, más de 5 MB), un JPG. */
+export async function photoForWhatsApp(file: File) {
+  if (!file.type.startsWith("image/") && !/\.(heic|heif|webp)$/i.test(file.name)) {
+    throw new Error("Solo fotos o videos.");
+  }
+  if (OUTBOUND_MEDIA.image.mime.includes(file.type) && file.size <= OUTBOUND_MEDIA.image.maxBytes) return file;
+  return toJpeg(file, file.name);
+}
+
 export function looksLikeVideo(file: File) {
   return file.type.startsWith("video/") || /\.(mov|mp4|m4v|3gp|hevc|qt)$/i.test(file.name);
 }

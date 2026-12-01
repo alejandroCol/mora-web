@@ -13,6 +13,7 @@ const nextConfig: NextConfig = {
   // El binario no se importa, así que el trazado de standalone no lo copia solo.
   outputFileTracingIncludes: {
     "/api/admin/crm/replies/media/video": ["./node_modules/ffmpeg-static/ffmpeg"],
+    "/api/admin/whatsapp/*/media/video": ["./node_modules/ffmpeg-static/ffmpeg"],
   },
   images: {
     qualities: [75, 100],

@@ -4,7 +4,7 @@ import { storeVideoPart } from "@/server/crmVideo";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/** Una parte de un video de respuesta rápida. Se manda en crudo: `?id=…&part=0`. */
+/** Una parte de un video del CRM (chat o respuesta rápida). Se manda en crudo: `?id=…&part=0`. */
 export async function PUT(request: Request) {
   try {
     await requirePermission(request, "whatsapp");

@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CrmChannel, CrmDesk, CrmQuickReply, CrmSettings } from "@/growth/types";
 import { formatClock, formatDay } from "@/crm/labels";
-import { OUTBOUND_ACCEPT, outboundFileError, outboundKindOf, type OutboundMediaKind } from "@/crm/media";
+import { looksLikeVideo, photoForWhatsApp } from "@/crm/jpeg";
+import { OUTBOUND_MEDIA, type OutboundMediaKind } from "@/crm/media";
 import { quickSells } from "@/crm/sells";
+import { VIDEO_SOURCE_MAX_BYTES, VIDEO_TOO_BIG, type VideoUploadProgress } from "@/crm/videoUpload";
 import { useColorPitch } from "./CrmColorPitch";
 import { CrmStorePhotos } from "./CrmStorePhotos";
 
@@ -24,6 +26,9 @@ const EMOJI_GROUPS: { label: string; items: string[] }[] = [
 ];
 
 type Attachment = { file: File; url: string; kind: OutboundMediaKind };
+
+/** Fotos en JPG/PNG para que Safari convierta las HEIC; cualquier video: el .mov del iPhone se pasa a MP4 al enviar. */
+const CHAT_ACCEPT = [...OUTBOUND_MEDIA.image.mime, "video/*"].join(",");
 
 export function CrmComposer({
   desk,
@@ -52,7 +57,11 @@ export function CrmComposer({
   error: string;
   /** Devuelve `false` si no salió: el borrador se conserva para reintentar. */
   onSend: (text: string) => boolean | void | Promise<boolean | void>;
-  onSendFile: (file: File, caption: string) => boolean | void | Promise<boolean | void>;
+  onSendFile: (
+    file: File,
+    caption: string,
+    onProgress?: (progress: VideoUploadProgress) => void,
+  ) => boolean | void | Promise<boolean | void>;
   /** Respuesta rápida con foto o video: el servidor reutiliza el archivo ya subido a Meta. */
   onSendReply: (replyId: string, text: string) => boolean | void | Promise<boolean | void>;
   onTemplate: (id: string) => void | Promise<void>;
@@ -63,6 +72,7 @@ export function CrmComposer({
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [replyMedia, setReplyMedia] = useState<CrmQuickReply | null>(null);
   const [attachError, setAttachError] = useState("");
+  const [progress, setProgress] = useState<VideoUploadProgress | null>(null);
   const [dragging, setDragging] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -129,21 +139,31 @@ export function CrmComposer({
     [desk, settings?.templates],
   );
 
-  function pickFile(file: File | null | undefined) {
+  async function pickFile(file: File | null | undefined) {
     if (!file) return;
-    const kind = outboundKindOf(file.type);
-    const problem = outboundFileError(file.type, file.size);
-    if (!kind || problem) {
-      setAttachError(problem);
-      return;
-    }
-    if (kind === "video" && channel === "instagram") {
-      setAttachError("Instagram no recibe videos desde el CRM.");
-      return;
+    let ready = file;
+    let kind: OutboundMediaKind = "image";
+    if (looksLikeVideo(file)) {
+      if (channel === "instagram") {
+        setAttachError("Instagram no recibe videos desde el CRM.");
+        return;
+      }
+      if (file.size > VIDEO_SOURCE_MAX_BYTES) {
+        setAttachError(VIDEO_TOO_BIG);
+        return;
+      }
+      kind = "video";
+    } else {
+      try {
+        ready = await photoForWhatsApp(file);
+      } catch (problem) {
+        setAttachError(problem instanceof Error ? problem.message : "No se pudo leer esta foto.");
+        return;
+      }
     }
     setAttachError("");
     setReplyMedia(null);
-    setAttachment({ file, url: URL.createObjectURL(file), kind });
+    setAttachment({ file: ready, url: URL.createObjectURL(ready), kind });
     area.current?.focus();
   }
 
@@ -214,7 +234,7 @@ export function CrmComposer({
       const ok = replyMedia
         ? await onSendReply(replyMedia.id, draft.trim())
         : attachment
-          ? await onSendFile(attachment.file, draft.trim())
+          ? await onSendFile(attachment.file, draft.trim(), setProgress)
           : await onSend(draft.trim());
       if (ok === false) return;
       setAttachment(null);
@@ -224,6 +244,7 @@ export function CrmComposer({
       if (area.current) area.current.style.height = "";
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -240,7 +261,7 @@ export function CrmComposer({
         event.preventDefault();
         setDragging(false);
         if (!windowOpen) return;
-        pickFile(event.dataTransfer.files?.[0]);
+        void pickFile(event.dataTransfer.files?.[0]);
       }}
     >
       {!windowOpen ? (
@@ -335,13 +356,19 @@ export function CrmComposer({
           <div className="min-w-0 flex-1">
             <p className="truncate text-[12px] text-[#1d1d1f]">{attachment.file.name}</p>
             <p className="text-[11px] text-[#86868b]">
-              {(attachment.file.size / 1024 / 1024).toFixed(1)} MB ·{" "}
-              {instagram ? "el texto sale como mensaje aparte" : "el texto va como pie"}
+              {progress?.phase === "upload"
+                ? `Subiendo ${progress.percent} %`
+                : progress?.phase === "convert"
+                  ? "Preparando para WhatsApp…"
+                  : `${(attachment.file.size / 1024 / 1024).toFixed(1)} MB · ${
+                      instagram ? "el texto sale como mensaje aparte" : "el texto va como pie"
+                    }`}
             </p>
           </div>
           <button
             type="button"
             onClick={() => setAttachment(null)}
+            disabled={busy}
             aria-label="Quitar adjunto"
             className="crm-attachment-remove"
           >
@@ -384,10 +411,10 @@ export function CrmComposer({
         <input
           ref={picker}
           type="file"
-          accept={instagram ? "image/jpeg,image/png" : OUTBOUND_ACCEPT}
+          accept={instagram ? "image/jpeg,image/png" : CHAT_ACCEPT}
           className="hidden"
           onChange={(event) => {
-            pickFile(event.target.files?.[0]);
+            void pickFile(event.target.files?.[0]);
             event.target.value = "";
           }}
         />
@@ -396,7 +423,7 @@ export function CrmComposer({
           onClick={() => picker.current?.click()}
           disabled={!windowOpen || hold}
           aria-label="Adjuntar foto o video"
-          title={instagram ? "Adjuntar foto (JPG o PNG)" : "Adjuntar foto (JPG o PNG) o video (MP4 hasta 16 MB)"}
+          title={instagram ? "Adjuntar foto (JPG o PNG)" : "Adjuntar foto o video"}
           className="crm-composer-tool"
         >
           <ClipGlyph />
@@ -404,7 +431,7 @@ export function CrmComposer({
         <CrmStorePhotos
           disabled={!windowOpen || hold}
           onPick={(file, caption) => {
-            pickFile(file);
+            void pickFile(file);
             setDraft((current) => current || caption);
           }}
         />
@@ -425,7 +452,7 @@ export function CrmComposer({
               );
               if (file && windowOpen) {
                 event.preventDefault();
-                pickFile(file);
+                void pickFile(file);
               }
             }}
             onKeyDown={(event) => {

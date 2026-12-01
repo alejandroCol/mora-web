@@ -2,6 +2,7 @@ import type { CartOfferKind } from "@/commerce/types";
 import { jsonError, requirePermission } from "@/server/adminAuth";
 import {
   dismissAbandonedCart,
+  markCartFollowUp,
   offerAbandonedDiscount,
   remindAbandonedCart,
 } from "@/server/abandonedCarts";
@@ -14,7 +15,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
     const staff = await requirePermission(request, "sales");
     const { id } = await ctx.params;
     const body = (await request.json()) as {
-      action?: "offer" | "dismiss" | "remind";
+      action?: "offer" | "dismiss" | "remind" | "follow";
       kind?: CartOfferKind;
       value?: number;
       validHours?: number;
@@ -28,6 +29,11 @@ export async function PATCH(request: Request, ctx: Ctx) {
     if (body.action === "remind") {
       const cart = await remindAbandonedCart(id, staff.uid);
       return Response.json({ ok: true, cart, emailed: true, checkoutUrl: abandonedResumeUrl(cart.sessionId) });
+    }
+
+    if (body.action === "follow") {
+      const cart = await markCartFollowUp(id, staff.uid);
+      return Response.json({ ok: true, cart });
     }
 
     if (body.action !== "offer" || !body.kind || body.value == null) {

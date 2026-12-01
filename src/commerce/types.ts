@@ -251,6 +251,8 @@ export type AbandonedCart = {
   offerCode?: string;
   /** Último correo de recordatorio sin descuento. */
   reminder?: { sentAt: number; sentBy: string; count: number };
+  /** Último mensaje de acompañamiento por WhatsApp (plantilla fija). */
+  followUp?: { sentAt: number; sentBy: string; count: number };
   recoveredOrderId?: string;
   recoveredOrderNumber?: string;
   createdAt: number;

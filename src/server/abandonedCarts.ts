@@ -137,6 +137,7 @@ export async function upsertAbandonedCart(input: {
     offer,
     offerCode: offer?.code,
     reminder: existing?.reminder,
+    followUp: existing?.followUp,
     recoveredOrderId: existing?.recoveredOrderId,
     recoveredOrderNumber: existing?.recoveredOrderNumber,
     createdAt: existing?.createdAt ?? now,
@@ -248,6 +249,19 @@ export async function remindAbandonedCart(sessionId: string, sentBy: string) {
   const reminder = { sentAt: Date.now(), sentBy, count: (cart.reminder?.count ?? 0) + 1 };
   await carts().doc(cart.id).set({ reminder }, { merge: true });
   return { ...cart, reminder };
+}
+
+export async function markCartFollowUp(sessionId: string, sentBy: string) {
+  const cart = await getAbandonedCart(sessionId);
+  if (!cart) throw new Error("Carrito no encontrado.");
+  if (cart.status === "recovered") throw new Error("Ese carrito ya se convirtió en pedido.");
+  if (cart.status === "dismissed") throw new Error("Ese carrito está archivado.");
+  if ((cart.customer.phone ?? "").replace(/\D/g, "").length < 10) {
+    throw new Error("Este carrito no tiene un WhatsApp válido.");
+  }
+  const followUp = { sentAt: Date.now(), sentBy, count: (cart.followUp?.count ?? 0) + 1 };
+  await carts().doc(cart.id).set({ followUp }, { merge: true });
+  return { ...cart, followUp };
 }
 
 /** Lo que el checkout necesita para rearmar el carrito desde el enlace del correo: solo los productos. */

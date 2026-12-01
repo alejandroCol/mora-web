@@ -17,11 +17,14 @@ import { formatMoney } from "@/lib/catalog";
 import { siteUrl } from "@/lib/site";
 import { useAdminAuth } from "./AdminAuth";
 
-type Filter = "all" | "open" | "offered";
-type CartAction = "offer" | "dismiss" | "remind";
+type Filter = "all" | "open" | "offered" | "pending" | "followed";
+type CartAction = "offer" | "dismiss" | "remind" | "follow";
 
 /** Mismo tope que el servidor: un recordatorio cada 12 h. */
 const REMINDER_GAP_MS = 12 * 60 * 60 * 1000;
+
+const FOLLOW_UP_TEMPLATE =
+  "¡Hola! 💜 Vimos que estabas a punto de llevarte tu Mora Ring y queríamos saber si podemos ayudarte con algo. ✨ ¿Tienes alguna duda sobre el producto, las tallas o el proceso de compra? ¡Estamos aquí para acompañarte! 🫶🏻";
 
 function ago(at: number) {
   const diff = Math.max(0, Date.now() - at);
@@ -55,15 +58,36 @@ function contact(cart: AbandonedCart) {
   return name || cart.customer.email || cart.customer.phone || "Sin datos aún";
 }
 
-function waLink(cart: AbandonedCart) {
+function waNumber(cart: AbandonedCart) {
   const phone = (cart.customer.phone ?? "").replace(/\D/g, "");
   if (phone.length < 10) return "";
-  const local = phone.startsWith("57") ? phone : `57${phone}`;
+  return phone.startsWith("57") ? phone : `57${phone}`;
+}
+
+function waLink(cart: AbandonedCart) {
+  const local = waNumber(cart);
+  if (!local) return "";
   const code = cart.offer?.code;
   const text = code
     ? `Hola${cart.customer.firstName ? ` ${cart.customer.firstName}` : ""}, dejamos tu Mora con descuento. Código ${code}. Puedes terminar aquí: ${siteUrl(`/checkout?oferta=${code}`)}`
     : `Hola${cart.customer.firstName ? ` ${cart.customer.firstName}` : ""}, vi que dejaste tu Mora en el checkout. ¿Te ayudo a terminarlo?`;
   return `https://wa.me/${local}?text=${encodeURIComponent(text)}`;
+}
+
+function followUpLink(cart: AbandonedCart) {
+  const local = waNumber(cart);
+  return local ? `https://wa.me/${local}?text=${encodeURIComponent(FOLLOW_UP_TEMPLATE)}` : "";
+}
+
+function FollowUpTag({ count }: { count: number }) {
+  return (
+    <span className="cart-follow-tag">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      Seguimiento{count > 1 ? ` ×${count}` : ""}
+    </span>
+  );
 }
 
 export function AbandonedCartsModule() {
@@ -90,8 +114,9 @@ export function AbandonedCartsModule() {
   const stats = useMemo(() => {
     const open = carts.filter((c) => c.status === "open").length;
     const offered = carts.filter((c) => c.status === "offered").length;
+    const followed = carts.filter((c) => c.followUp).length;
     const value = carts.reduce((sum, c) => sum + c.subtotal, 0);
-    return { open, offered, value, total: carts.length };
+    return { open, offered, followed, value, total: carts.length };
   }, [carts]);
 
   const filtered = useMemo(() => {
@@ -99,6 +124,8 @@ export function AbandonedCartsModule() {
     return carts.filter((cart) => {
       if (filter === "open" && cart.status !== "open") return false;
       if (filter === "offered" && cart.status !== "offered") return false;
+      if (filter === "pending" && cart.followUp) return false;
+      if (filter === "followed" && !cart.followUp) return false;
       if (!q) return true;
       return (
         contact(cart).toLowerCase().includes(q) ||
@@ -141,6 +168,7 @@ export function AbandonedCartsModule() {
         setNote(data.checkoutUrl ? `${sent} ${data.checkoutUrl}` : sent);
       }
       if (action === "remind") setNote("Recordatorio enviado.");
+      if (action === "follow") setNote("Marcado en seguimiento. Envía el mensaje en WhatsApp.");
       await load();
     } catch (error) {
       setNote(error instanceof Error ? error.message : "No se pudo aplicar.");
@@ -153,6 +181,8 @@ export function AbandonedCartsModule() {
     { id: "all", label: "Todos" },
     { id: "open", label: "Sin oferta" },
     { id: "offered", label: "Con oferta" },
+    { id: "pending", label: "Sin acompañar" },
+    { id: "followed", label: "En seguimiento" },
   ];
 
   return (
@@ -176,7 +206,7 @@ export function AbandonedCartsModule() {
       </header>
 
       <div className="ventas-kpis">
-        <Kpi label="Activos" value={String(stats.total)} hint="En seguimiento" />
+        <Kpi label="Activos" value={String(stats.total)} hint={`${stats.followed} en seguimiento`} />
         <Kpi label="Sin oferta" value={String(stats.open)} hint="Listos para contactar" />
         <Kpi label="Con oferta" value={String(stats.offered)} hint="Esperando respuesta" />
         <Kpi label="Valor en carrito" value={formatMoney(stats.value)} hint="Subtotal acumulado" />
@@ -225,7 +255,10 @@ export function AbandonedCartsModule() {
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <p className="text-[15px] font-medium">{contact(cart)}</p>
+                    <p className="flex flex-wrap items-center gap-2 text-[15px] font-medium">
+                      {contact(cart)}
+                      {cart.followUp ? <FollowUpTag count={cart.followUp.count} /> : null}
+                    </p>
                     <p className="mt-1 text-[13px] text-[var(--admin-muted)]">
                       {cart.customer.email || cart.customer.phone || "Aún sin contacto"}
                     </p>
@@ -307,6 +340,7 @@ function CartDrawer({
   const [now] = useState(() => Date.now());
   const remindedRecently = Boolean(reminder && now - reminder.sentAt < REMINDER_GAP_MS);
   const crmHref = phone ? `/superadmin/crm?c=${phone.startsWith("57") ? phone : `57${phone}`}` : null;
+  const followHref = followUpLink(cart);
 
   return (
     <div className="admin-drawer-backdrop" onClick={onClose}>
@@ -315,6 +349,11 @@ function CartDrawer({
           {cart.status === "offered" ? "Oferta enviada" : "Recuperar venta"}
         </p>
         <h2 className="mt-2 font-display text-3xl tracking-[-0.04em]">{contact(cart)}</h2>
+        {cart.followUp ? (
+          <div className="mt-2">
+            <FollowUpTag count={cart.followUp.count} />
+          </div>
+        ) : null}
         <p className="mt-2 text-sm text-[var(--admin-muted)]">
           {cart.customer.email || "Sin correo"}
           <br />
@@ -346,6 +385,47 @@ function CartDrawer({
             {expiryLabel(cart.offer, now) ? ` · ${expiryLabel(cart.offer, now)}` : ""}
           </p>
         ) : null}
+
+        <section className="cart-follow" aria-label="Acompañamiento por WhatsApp">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-[12px] font-medium">Plantilla de acompañamiento</p>
+            <span className="text-[11px] text-[var(--admin-muted)]">WhatsApp</span>
+          </div>
+          <p className="cart-follow-bubble">{FOLLOW_UP_TEMPLATE}</p>
+          {followHref ? (
+            <a
+              href={followHref}
+              target="_blank"
+              rel="noreferrer"
+              aria-disabled={busy}
+              onClick={(event) => {
+                if (busy) {
+                  event.preventDefault();
+                  return;
+                }
+                void onAct(cart.id, "follow");
+              }}
+              className="cart-follow-cta"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"
+                />
+              </svg>
+              {cart.followUp ? "Volver a acompañar" : "Hacer acompañamiento"}
+            </a>
+          ) : (
+            <p className="mt-3 text-[12px] text-[var(--admin-muted)]">
+              Sin WhatsApp válido: no se puede enviar el acompañamiento.
+            </p>
+          )}
+          <p className="mt-2 text-[12px] leading-5 text-[var(--admin-muted)]">
+            {cart.followUp
+              ? `Último acompañamiento ${ago(cart.followUp.sentAt)}${cart.followUp.count > 1 ? ` · ${cart.followUp.count} enviados` : ""}.`
+              : "Abre WhatsApp con este mensaje y deja el carrito en seguimiento."}
+          </p>
+        </section>
 
         {cart.customer.email ? (
           <div className="mt-6">
@@ -453,7 +533,7 @@ function CartDrawer({
             rel="noreferrer"
             className="mt-3 flex h-11 items-center justify-center rounded-full border border-[var(--admin-line)] text-[13px]"
           >
-            WhatsApp
+            {cart.offer ? "Enviar código por WhatsApp" : "WhatsApp"}
           </a>
         ) : null}
         {crmHref ? (

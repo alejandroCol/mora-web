@@ -45,7 +45,7 @@ import { listOrdersForChat } from "./orders";
 import {
   conversationIdFromPhone,
   getConversation,
-  listConversations,
+  listConversationPage,
   sendWhatsAppTemplate,
   updateConversation,
 } from "./whatsapp";
@@ -512,13 +512,14 @@ async function listAbandonedCartsByPhone(phone: string) {
 }
 
 export async function loadCrmWorkspace(uid?: string) {
-  const [conversations, sellers, settings] = await Promise.all([
-    listConversations(200),
+  const [{ conversations, hasMore }, sellers, settings] = await Promise.all([
+    listConversationPage(),
     listCrmSellers(),
     loadCrmSettings(),
   ]);
   return {
     conversations,
+    hasMore,
     sellers,
     settings,
     counts: crmCounts(conversations, uid),

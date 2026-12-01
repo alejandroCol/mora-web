@@ -2079,6 +2079,14 @@ a.crm-ad-card.is-compact:hover {
   color: #1d1d1f;
 }
 
+.crm-desk-tag {
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.08);
+  padding: 0 0.45rem;
+  color: #5b21b6;
+  line-height: 1.1rem;
+}
+
 .crm-ficha-head {
   position: sticky;
   top: 0;

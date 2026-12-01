@@ -306,11 +306,12 @@ function recordFromData(id: string, data: Record<string, unknown> | undefined): 
   };
 }
 
-export async function listCreatorApplications(limit = 120): Promise<CreatorRecordView[]> {
+/** Todos los registros, del más nuevo; la vista pagina y busca. */
+export async function listCreatorApplications(): Promise<CreatorRecordView[]> {
   const merged = new Map<string, StoredApplication>();
   for (const item of await readFileLog()) merged.set(item.id, item);
   try {
-    const snap = await withTimeout(col().limit(limit).get(), 4_000);
+    const snap = await withTimeout(col().get(), 8_000);
     for (const doc of snap.docs) {
       const record = recordFromData(doc.id, doc.data() as Record<string, unknown>);
       if (record) merged.set(record.id, record);
@@ -319,8 +320,7 @@ export async function listCreatorApplications(limit = 120): Promise<CreatorRecor
     console.error("[creadores] listado", error);
   }
   return [...merged.values()]
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-    .slice(0, limit)
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
     .map(viewFrom);
 }
 

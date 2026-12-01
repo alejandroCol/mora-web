@@ -147,6 +147,27 @@ export async function listConversations(limit = 200): Promise<WhatsAppConversati
   }));
 }
 
+export const CONVERSATION_PAGE = 200;
+
+/** Chats por último mensaje, del más reciente; `before` es el id del último chat de la página anterior. */
+export async function listConversationPage(options: { limit?: number; before?: string } = {}) {
+  const limit = Math.min(Math.max(Math.floor(options.limit ?? CONVERSATION_PAGE), 1), CONVERSATION_PAGE);
+  let query = conversations().orderBy("lastAt", "desc");
+  if (options.before) {
+    const cursor = await conversations().doc(options.before).get();
+    if (!cursor.exists) return { conversations: [], hasMore: false };
+    query = query.startAfter(cursor);
+  }
+  const snap = await query.limit(limit + 1).get();
+  return {
+    conversations: snap.docs.slice(0, limit).map((doc) => ({
+      id: doc.id,
+      ...(doc.data() as Omit<WhatsAppConversation, "id">),
+    })),
+    hasMore: snap.docs.length > limit,
+  };
+}
+
 export const MESSAGE_PAGE_MAX = 100;
 
 /**

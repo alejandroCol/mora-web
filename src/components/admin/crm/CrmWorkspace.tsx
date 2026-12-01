@@ -25,6 +25,7 @@ import { DESK_LABEL, isCrmDesk, isSnoozed, needsReply } from "@/crm/labels";
 import { WHATSAPP_CAPTION_MAX } from "@/crm/media";
 import { orderDataFromChat, type OrderData } from "@/crm/orderData";
 import { referralKindLabel } from "@/crm/referral";
+import { CRM_SEARCH_MIN, foldSearch } from "@/crm/search";
 import { leavesGap, mergeMessages, THREAD_OLDER_PAGE, THREAD_PAGE } from "@/crm/thread";
 import { looksLikeVideo } from "@/crm/jpeg";
 import { uploadReplyMedia } from "@/crm/uploadReplyMedia";
@@ -83,6 +84,25 @@ export type CrmContactState = {
   windowClosesAt: number | null;
 };
 
+/** Suma los chats que aún no están; los que ya están se quedan como van (el refresco los pone al día). */
+function addMissing(current: WhatsAppConversation[], more: WhatsAppConversation[]) {
+  const have = new Set(current.map((item) => item.id));
+  const fresh = more.filter((item) => !have.has(item.id));
+  return fresh.length ? [...current, ...fresh] : current;
+}
+
+function matchesQuery(item: WhatsAppConversation, folded: string) {
+  const handle = folded.replace(/^@/, "");
+  const digits = folded.replace(/\D/g, "");
+  return (
+    foldSearch(item.name ?? "").includes(folded) ||
+    (digits.length >= 3 && (item.phone ?? "").includes(digits)) ||
+    (handle !== "" && foldSearch(item.igUsername ?? "").includes(handle)) ||
+    foldSearch(item.lastMessage ?? "").includes(folded) ||
+    foldSearch(item.assignedName ?? "").includes(folded)
+  );
+}
+
 const SALES_FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "Todos" },
   { id: "reply", label: "Te toca" },
@@ -127,6 +147,14 @@ export function CrmWorkspace() {
   const [newChatError, setNewChatError] = useState("");
   const [conversations, setConversations] = useState<WhatsAppConversation[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // El inbox refresca los 200 más recientes; los chats más viejos llegan por página o por búsqueda.
+  const [serverHasMore, setServerHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [found, setFound] = useState<{ q: string; ids: string[]; snippets: Record<string, string> } | null>(null);
+  const extraIds = useRef(new Set<string>());
+  const pageCursor = useRef<string | null>(null);
+  const pagedOlder = useRef(false);
+  const moreBusy = useRef(false);
   const [sellers, setSellers] = useState<CrmSeller[]>([]);
   const [settings, setSettings] = useState<CrmSettings | null>(null);
   const [counts, setCounts] = useState<CrmCounts>({
@@ -169,6 +197,7 @@ export function CrmWorkspace() {
     const data = (await res.json()) as {
       ok?: boolean;
       conversations?: WhatsAppConversation[];
+      hasMore?: boolean;
       sellers?: CrmSeller[];
       settings?: CrmSettings;
       counts?: CrmCounts;
@@ -189,7 +218,14 @@ export function CrmWorkspace() {
       }
     }
     heard.current = new Map(list.map((item) => [item.id, item.lastAt]));
-    setConversations(list);
+    setConversations((current) => {
+      const fresh = new Set(list.map((item) => item.id));
+      return [...list, ...current.filter((item) => !fresh.has(item.id) && extraIds.current.has(item.id))];
+    });
+    if (!pagedOlder.current) {
+      pageCursor.current = list.at(-1)?.id ?? null;
+      setServerHasMore(Boolean(data.hasMore));
+    }
     setSellers(data.sellers ?? []);
     setSettings(data.settings ?? null);
     if (data.counts) setCounts(data.counts);
@@ -303,6 +339,53 @@ export function CrmWorkspace() {
     }
   }, [authorizedFetch, showMessages]);
 
+  const loadMoreChats = useCallback(async () => {
+    const before = pageCursor.current;
+    if (!before || moreBusy.current) return;
+    moreBusy.current = true;
+    setLoadingMore(true);
+    try {
+      const res = await authorizedFetch(`/api/admin/crm/conversations?before=${encodeURIComponent(before)}`);
+      const data = (await res.json()) as { ok?: boolean; conversations?: WhatsAppConversation[]; hasMore?: boolean };
+      if (!data.ok) return;
+      const page = data.conversations ?? [];
+      pagedOlder.current = true;
+      pageCursor.current = page.at(-1)?.id ?? before;
+      for (const item of page) extraIds.current.add(item.id);
+      setConversations((current) => addMissing(current, page));
+      setServerHasMore(Boolean(data.hasMore) && page.length > 0);
+    } finally {
+      moreBusy.current = false;
+      setLoadingMore(false);
+    }
+  }, [authorizedFetch]);
+
+  // Busca en todos los chats del servidor (también los que no están cargados y el texto de los mensajes).
+  const searchText = query.trim();
+  const searchActive = foldSearch(searchText).length >= CRM_SEARCH_MIN;
+  useEffect(() => {
+    if (!searchActive) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const res = await authorizedFetch(`/api/admin/crm/search?q=${encodeURIComponent(searchText)}`).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as {
+        ok?: boolean;
+        conversations?: WhatsAppConversation[];
+        snippets?: Record<string, string>;
+      } | null;
+      if (cancelled) return;
+      const list = data?.ok ? (data.conversations ?? []) : [];
+      for (const item of list) extraIds.current.add(item.id);
+      setConversations((current) => addMissing(current, list));
+      setFound({ q: searchText, ids: list.map((item) => item.id), snippets: data?.snippets ?? {} });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [authorizedFetch, searchActive, searchText]);
+  const searchDone = searchActive && found?.q === searchText;
+
   useEffect(() => {
     const start = window.setTimeout(() => void loadWorkspace(), 0);
     const timer = window.setInterval(() => void loadWorkspace(), 8000);
@@ -339,8 +422,14 @@ export function CrmWorkspace() {
   }, [activeId, loadThread, showMessages]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const handle = q.replace(/^@/, "");
+    const q = foldSearch(searchText);
+    if (searchActive) {
+      const hits = searchDone ? new Set(found?.ids) : null;
+      return conversations
+        .filter((item) => channel === "all" || channelOf(item) === channel)
+        .filter((item) => hits?.has(item.id) || matchesQuery(item, q))
+        .sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
+    }
     const due = new Date();
     due.setHours(23, 59, 59, 999);
     const now = Date.now();
@@ -365,21 +454,14 @@ export function CrmWorkspace() {
       if (filter === "today" && (!(item.nextFollowUpAt ?? 0) || (item.nextFollowUpAt ?? 0) > due.getTime())) {
         return false;
       }
-      if (!q) return true;
-      return (
-        (item.name ?? "").toLowerCase().includes(q) ||
-        (item.phone ?? "").includes(q) ||
-        (handle !== "" && (item.igUsername ?? "").toLowerCase().includes(handle)) ||
-        item.lastMessage.toLowerCase().includes(q) ||
-        (item.assignedName ?? "").toLowerCase().includes(q)
-      );
+      return !q || matchesQuery(item, q);
     })
       .sort((a, b) => {
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
         if (needsReply(a) !== needsReply(b)) return needsReply(a) ? -1 : 1;
         return (b.lastAt ?? 0) - (a.lastAt ?? 0);
       });
-  }, [channel, conversations, desk, filter, me?.uid, query]);
+  }, [channel, conversations, desk, filter, found, me?.uid, searchActive, searchDone, searchText]);
 
   const creatorsWaiting = useMemo(
     () => conversations.filter((item) => item.desk === "creators" && needsReply(item)).length,
@@ -725,6 +807,12 @@ export function CrmWorkspace() {
             channel={hasInstagramChats ? channel : "all"}
             showChannels={hasInstagramChats}
             hidden={pane !== "list"}
+            searching={searchActive && !searchDone}
+            searchAll={searchActive}
+            snippets={searchDone ? found?.snippets : undefined}
+            serverHasMore={!searchActive && serverHasMore}
+            loadingMore={loadingMore}
+            onLoadMore={() => void loadMoreChats()}
             onQuery={setQuery}
             onFilter={(value) => setFilter(value)}
             onChannel={setChannel}

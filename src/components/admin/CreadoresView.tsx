@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { foldSearch } from "@/crm/search";
 import { formatFollowers, type CreatorRecordView } from "@/lib/creatorApplication";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { useAdminAuth } from "./AdminAuth";
@@ -54,10 +55,28 @@ function ShotThumb({
   );
 }
 
+const PAGE = 30;
+
+function matches(item: CreatorRecordView, folded: string, digits: string) {
+  return (
+    foldSearch([item.name, item.email, item.network, item.secondary, item.audience].join(" ")).includes(folded) ||
+    (digits.length >= 3 && item.phone.replace(/\D/g, "").includes(digits))
+  );
+}
+
 export function CreadoresView() {
   const { authorizedFetch } = useAdminAuth();
   const [creators, setCreators] = useState<CreatorRecordView[] | null>(null);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(PAGE);
+
+  const shown = useMemo(() => {
+    const folded = foldSearch(query.trim()).replace(/^@/, "");
+    if (!folded) return creators ?? [];
+    const digits = query.replace(/\D/g, "");
+    return (creators ?? []).filter((item) => matches(item, folded, digits));
+  }, [creators, query]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,8 +110,24 @@ export function CreadoresView() {
       <p className="mt-2 text-[15px] text-[#6e6e73]">
         {error || (creators?.length ? `${creators.length} postulaciones` : "Todavía no hay registros.")}
       </p>
+      {creators?.length ? (
+        <input
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setLimit(PAGE);
+          }}
+          placeholder="Buscar: nombre, correo, celular, red o @usuario"
+          className="mt-5 h-11 w-full rounded-full bg-white px-4 text-[15px] shadow-[0_0_0_1px_rgba(0,0,0,0.08)] outline-none focus:shadow-[0_0_0_2px_rgba(124,58,237,0.35)]"
+        />
+      ) : null}
+      {query.trim() && creators?.length ? (
+        <p className="mt-3 text-[13px] text-[#6e6e73]">
+          {shown.length ? `${shown.length} de ${creators.length}` : "Nadie con eso."}
+        </p>
+      ) : null}
       <div className="mt-6 grid gap-3">
-        {creators?.map((item) => (
+        {shown.slice(0, limit).map((item) => (
           <article
             key={item.id}
             className="rounded-[18px] bg-white p-4 shadow-[0_0_0_1px_rgba(0,0,0,0.06)] sm:p-5"
@@ -134,6 +169,17 @@ export function CreadoresView() {
           </article>
         ))}
       </div>
+      {shown.length > limit ? (
+        <div className="mt-5 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setLimit((current) => current + PAGE)}
+            className="h-10 rounded-full bg-white px-5 text-[14px] shadow-[0_0_0_1px_rgba(0,0,0,0.08)]"
+          >
+            Ver más · quedan {shown.length - limit}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CrmChannel, WhatsAppConversation } from "@/growth/types";
 import { CHANNEL_LABEL, channelOf, conversationTitle } from "@/crm/channel";
-import { INTEREST_LABEL, PIPELINE_LABEL, SUPPORT_STATUS_LABEL, followUpLabel, formatWhen, isSnoozed, needsReply } from "@/crm/labels";
+import { DESK_LABEL, INTEREST_LABEL, PIPELINE_LABEL, SUPPORT_STATUS_LABEL, followUpLabel, formatWhen, isSnoozed, needsReply } from "@/crm/labels";
 import { cameFromAd, referralKindLabel, referralTitle } from "@/crm/referral";
 
 type Filter = "all" | "mine" | "unassigned" | "unread" | "today" | "waiting" | "resolved" | "reply" | "snoozed";
@@ -26,6 +26,12 @@ export function CrmInboxList({
   channel,
   showChannels,
   hidden,
+  searching,
+  searchAll,
+  snippets,
+  serverHasMore,
+  loadingMore,
+  onLoadMore,
   onQuery,
   onFilter,
   onChannel,
@@ -45,6 +51,16 @@ export function CrmInboxList({
   /** Solo cuando ya hay chats de los dos canales: con uno solo el selector sobra. */
   showChannels: boolean;
   hidden?: boolean;
+  /** La búsqueda en todos los chats va en camino. */
+  searching?: boolean;
+  /** Buscando: la lista junta todas las mesas, cada fila dice la suya. */
+  searchAll?: boolean;
+  /** Trozo del mensaje que coincide con la búsqueda, por chat. */
+  snippets?: Record<string, string>;
+  /** Hay chats más viejos que los cargados. */
+  serverHasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onQuery: (value: string) => void;
   onFilter: (value: Filter) => void;
   onChannel: (value: ChannelFilter) => void;
@@ -58,7 +74,7 @@ export function CrmInboxList({
         <input
           value={query}
           onChange={(event) => onQuery(event.target.value)}
-          placeholder={showChannels ? "Nombre, teléfono, @usuario o mensaje" : "Nombre, teléfono o mensaje"}
+          placeholder={showChannels ? "Buscar en todos: nombre, teléfono, @usuario o mensaje" : "Buscar en todos: nombre, teléfono o mensaje"}
           className="crm-search"
         />
         <div className="crm-filters">
@@ -99,7 +115,20 @@ export function CrmInboxList({
           ))}
         </ul>
       ) : (
-        <CrmInboxRows key={pageKey} conversations={conversations} activeId={activeId} onOpen={onOpen} onClaim={onClaim} onIgnore={onIgnore} />
+        <CrmInboxRows
+          key={pageKey}
+          conversations={conversations}
+          activeId={activeId}
+          searching={Boolean(searching)}
+          searchAll={Boolean(searchAll)}
+          snippets={snippets}
+          serverHasMore={Boolean(serverHasMore)}
+          loadingMore={Boolean(loadingMore)}
+          onLoadMore={onLoadMore}
+          onOpen={onOpen}
+          onClaim={onClaim}
+          onIgnore={onIgnore}
+        />
       )}
     </aside>
   );
@@ -110,12 +139,24 @@ const PAGE = 40;
 function CrmInboxRows({
   conversations,
   activeId,
+  searching,
+  searchAll,
+  snippets,
+  serverHasMore,
+  loadingMore,
+  onLoadMore,
   onOpen,
   onClaim,
   onIgnore,
 }: {
   conversations: WhatsAppConversation[];
   activeId: string | null;
+  searching: boolean;
+  searchAll: boolean;
+  snippets?: Record<string, string>;
+  serverHasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore?: () => void;
   onOpen: (id: string) => void;
   onClaim: (id: string) => void;
   onIgnore: (id: string) => void;
@@ -139,8 +180,15 @@ function CrmInboxRows({
 
   return (
       <ul className="min-h-0 flex-1 overflow-y-auto">
+        {searching ? (
+          <li className="px-5 py-3 text-[12px] text-white/35">Buscando en todos los chats…</li>
+        ) : null}
         {conversations.length === 0 ? (
-          <li className="px-5 py-8 text-[13px] text-white/35">Nada en este filtro.</li>
+          searching ? null : (
+            <li className="px-5 py-8 text-[13px] text-white/35">
+              {searchAll ? "Ningún chat con eso." : "Nada en este filtro."}
+            </li>
+          )
         ) : (
           conversations.slice(0, limit).map((item) => {
             const on = item.id === activeId;
@@ -171,11 +219,12 @@ function CrmInboxRows({
                       {formatWhen(item.lastAt)}
                     </span>
                   </span>
-                  <span className="truncate text-[12px] text-white/40">{item.lastMessage}</span>
+                  <span className="truncate text-[12px] text-white/40">{snippets?.[item.id] ?? item.lastMessage}</span>
                   <span className="flex w-full flex-wrap items-center gap-1.5 text-[10px] text-white/30">
                     {item.unread > 0 ? (
                       <span className="rounded-full bg-[#1d1d1f] px-1.5 text-white">{item.unread}</span>
                     ) : null}
+                    {searchAll ? <span className="crm-desk-tag">{DESK_LABEL[item.desk ?? "sales"]}</span> : null}
                     {needsReply(item) ? <span className="crm-dot">Te toca</span> : null}
                     {needsReply(item) ? (
                       <span
@@ -223,6 +272,13 @@ function CrmInboxRows({
         {hasMore ? (
           <li ref={more} className="px-5 py-4 text-center text-[11px] text-white/30">
             {conversations.length - limit} más
+          </li>
+        ) : null}
+        {!hasMore && serverHasMore && onLoadMore ? (
+          <li className="px-5 py-4 text-center">
+            <button type="button" className="crm-claim text-[12px]" disabled={loadingMore} onClick={onLoadMore}>
+              {loadingMore ? "Cargando chats…" : "Ver chats anteriores"}
+            </button>
           </li>
         ) : null}
       </ul>

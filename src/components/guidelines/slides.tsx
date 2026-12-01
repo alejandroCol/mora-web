@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { BRAND } from "@/brand";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { products, resolveFinish, type FinishId, type ModelId } from "@/lib/catalog";
@@ -107,46 +107,6 @@ function EyeIcon() {
       <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" />
       <circle cx="12" cy="12" r="2.6" />
     </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      <path d="m6 12.5 4 4 8-9" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CrossIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      <path d="M7 7l10 10M17 7 7 17" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/* Barras de una nota de voz: alturas fijas para que el dibujo no cambie entre renders. */
-const VOICE = [
-  6, 10, 16, 9, 22, 28, 18, 12, 24, 32, 20, 14, 8, 18, 26, 30, 22, 12, 16, 24, 28, 18, 10, 14, 20, 26,
-  16, 9, 12, 20, 14, 8, 12, 6,
-];
-
-function VoiceNote() {
-  return (
-    <div className="gl-voice">
-      <span className="gl-voice-play" aria-hidden>
-        <svg viewBox="0 0 24 24">
-          <path d="M8 5.5v13l10.5-6.5L8 5.5Z" fill="currentColor" />
-        </svg>
-      </span>
-      <span className="gl-voice-wave" aria-hidden>
-        {VOICE.map((h, i) => (
-          <i key={i} style={{ height: h, animationDelay: `${i * 0.04}s` }} />
-        ))}
-      </span>
-      <span className="gl-voice-time">0:42</span>
-    </div>
   );
 }
 
@@ -281,33 +241,6 @@ function ChargerArt() {
   );
 }
 
-function BoxArt({ open = false }: { open?: boolean }) {
-  return (
-    <svg className="gl-art" viewBox="0 0 200 200" aria-hidden>
-      <rect x="40" y="52" width="120" height="120" rx="14" fill="#ffffff" stroke="#d8d3ec" strokeWidth="1.5" />
-      {open ? (
-        <>
-          <rect
-            x="58"
-            y="22"
-            width="120"
-            height="120"
-            rx="14"
-            fill="#f7f6fb"
-            stroke="#d8d3ec"
-            strokeWidth="1.5"
-            transform="rotate(-12 118 82)"
-          />
-          <ellipse cx="100" cy="126" rx="18" ry="24" fill="#c9ced2" />
-          <ellipse cx="100" cy="126" rx="11" ry="17" fill="#1b1a22" />
-        </>
-      ) : (
-        <circle cx="100" cy="112" r="16" fill="none" stroke="#c9c4e6" strokeWidth="5" />
-      )}
-    </svg>
-  );
-}
-
 /* ── 1 · Portada ────────────────────────────────────────── */
 
 function Cover() {
@@ -354,51 +287,20 @@ function Cover() {
 
 /* ── 2 · La idea ────────────────────────────────────────── */
 
-const PRINCIPLES = [
-  {
-    title: "Real antes que perfecto.",
-    body: "Con tu celular, tu luz y tu casa. Si se te traba una palabra, déjala. Eso es lo que la hace creíble.",
-  },
-  {
-    title: "Tu voz, no un guion.",
-    body: "Aquí tienes el orden. Las palabras las pones tú, como se lo contarías a una amiga.",
-  },
-  {
-    title: "Un hallazgo, no una lista.",
-    body: "No recites funciones. Cuenta una cosa que descubriste de ti y qué hiciste con eso.",
-  },
-];
-
 function Idea() {
   return (
     <section className="gl-slide gl-light gl-idea">
-      <Wash variant="corner" />
+      <Wash variant="cover" />
       <div className="gl-idea-head">
         <div className="gl-in">
           <Kicker>Antes de grabar</Kicker>
         </div>
-        <h2 className="gl-title gl-in" style={d(1)}>
+        <h2 className="gl-title gl-idea-title gl-in" style={d(1)}>
           No es un comercial.
           <br />
           Es <b>lo que te pasó.</b>
         </h2>
       </div>
-      <div className="gl-idea-voice gl-in" style={d(3)}>
-        <VoiceNote />
-        <p>Que suene así: como una nota de voz a tu mejor amiga.</p>
-      </div>
-      <div className="gl-principles">
-        {PRINCIPLES.map((item, i) => (
-          <article key={item.title} className="gl-principle gl-in" style={d(3 + i)}>
-            <span className="gl-num">0{i + 1}</span>
-            <h3>{item.title}</h3>
-            <p>{item.body}</p>
-          </article>
-        ))}
-      </div>
-      <p className="gl-idea-rule gl-in" style={d(7)}>
-        Si suena a anuncio, vuélvelo a grabar.
-      </p>
     </section>
   );
 }
@@ -467,7 +369,7 @@ function VideoMap() {
         <span className="gl-moment-n">05</span>
         <b>Edición</b>
         <i aria-hidden />
-        <span>En todo el video: cortes cada 2 a 3 segundos, subtítulos siempre.</span>
+        <span>En todo el video: dinámica, natural y con subtítulos.</span>
       </div>
     </section>
   );
@@ -863,70 +765,7 @@ function Unboxing() {
   );
 }
 
-/* ── 9 · Unboxing en tomas ──────────────────────────────── */
-
-const SHOTS: { kind: string; secs: number; text: string; art: ReactNode }[] = [
-  { kind: "Cenital", secs: 2, text: "La caja cerrada sobre la mesa. Tu mano entra a cuadro.", art: <BoxArt /> },
-  { kind: "Detalle", secs: 2, text: "Abres. Sin tijeras a la vista, sin cortar el ritmo.", art: <BoxArt open /> },
-  {
-    kind: "Medio",
-    secs: 3,
-    text: "El tallador en tu dedo: «soy talla 8».",
-    art: <Photo src="/videos/medir-talla.jpg" className="gl-fill" position="40% 30%" />,
-  },
-  {
-    kind: "Macro",
-    secs: 2,
-    text: "Tu Mora Ring en la palma. Giro lento a la luz.",
-    art: <Photo src="/lifestyle/pro-home.jpg" className="gl-fill" position="56% 50%" />,
-  },
-  {
-    kind: "Detalle",
-    secs: 2,
-    text: "Lo dejas en el cargador. Se prende la luz.",
-    art: <ChargerArt />,
-  },
-  {
-    kind: "Medio",
-    secs: 2,
-    text: "Te lo pones por primera vez.",
-    art: <Photo src="/lifestyle/pro-02.jpg" className="gl-fill" position="78% 70%" />,
-  },
-];
-
-function Shots() {
-  const total = SHOTS.reduce((sum, shot) => sum + shot.secs, 0);
-  return (
-    <section className="gl-slide gl-light gl-shots">
-      <Wash variant="corner" />
-      <div className="gl-shots-head">
-        <div className="gl-in">
-          <Kicker n="03">Unboxing</Kicker>
-        </div>
-        <h2 className="gl-title gl-in" style={d(1)}>
-          Seis tomas. <b>Unos {total} segundos.</b>
-        </h2>
-      </div>
-      <ol className="gl-board">
-        {SHOTS.map((shot, i) => (
-          <li key={shot.text} className="gl-in" style={d(2 + i * 0.7)}>
-            <div className="gl-frame-shot">
-              {shot.art}
-              <span className="gl-thirds" aria-hidden />
-              <span className="gl-shot-n">{i + 1}</span>
-              <span className="gl-shot-meta">
-                {shot.kind} · {shot.secs} s
-              </span>
-            </div>
-            <p>{shot.text}</p>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-/* ── 10 · Lifestyle ─────────────────────────────────────── */
+/* ── 9 · Lifestyle ──────────────────────────────────────── */
 
 const MOMENTS_OUT = [
   "El último vistazo al espejo antes de salir.",
@@ -938,7 +777,7 @@ const MOMENTS_OUT = [
 function Lifestyle() {
   return (
     <section className="gl-slide gl-light gl-life">
-      <Wash variant="soft" />
+      <Wash variant="cover" />
       <div className="gl-life-copy">
         <div className="gl-in">
           <Kicker n="04">Lifestyle</Kicker>
@@ -949,31 +788,20 @@ function Lifestyle() {
         <p className="gl-lead gl-in" style={d(2)}>
           Tu Mora Ring con tu ropa, tu plan y tu día. Que se vea sin que tengas que señalarlo.
         </p>
-        <ol className="gl-life-list">
-          {MOMENTS_OUT.map((item, i) => (
-            <li key={item} className="gl-in" style={d(3 + i)}>
-              <span>0{i + 1}</span>
-              {item}
-            </li>
-          ))}
-        </ol>
       </div>
-      <div className="gl-life-art">
-        <Photo src="/lifestyle/pro-02.jpg" className="gl-life-a gl-in" position="50% 40%" style={d(1)} />
-        <Photo src="/lifestyle/ultra-03.jpg" className="gl-life-b gl-in" position="50% 30%" style={d(2)} />
-        <Photo src="/lifestyle/ultra-gold.jpg" className="gl-life-c gl-in" position="50% 50%" style={d(4)} />
-        <span className="gl-chip gl-life-chip-a gl-in" style={d(5)}>
-          Mora Pro · Cerámica
-        </span>
-        <span className="gl-chip gl-life-chip-b gl-in" style={d(6)}>
-          Mora Ultra · Titanio
-        </span>
-      </div>
+      <ol className="gl-life-list">
+        {MOMENTS_OUT.map((item, i) => (
+          <li key={item} className="gl-in" style={d(3 + i * 0.6)}>
+            <span>0{i + 1}</span>
+            {item}
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }
 
-/* ── 11 · Acabados y outfit ─────────────────────────────── */
+/* ── 10 · Acabados y outfit ─────────────────────────────── */
 
 const PAIRING: Record<ModelId, Partial<Record<FinishId, string>>> = {
   aero: {
@@ -1039,223 +867,7 @@ function Finishes() {
   );
 }
 
-/* ── 12 · Edición ───────────────────────────────────────── */
-
-const SPECS = [
-  { k: "Formato", v: "Vertical 9:16 · 1080 × 1920" },
-  { k: "Duración", v: "30 a 45 segundos" },
-  { k: "Ritmo", v: "Un corte cada 2 a 3 s. Más rápido en el hook." },
-  { k: "Subtítulos", v: "Siempre. Grandes, legibles, sin errores." },
-  { k: "Audio", v: "Tu voz primero. Música suave por debajo." },
-  { k: "Luz", v: "Natural y de frente. Nada de contraluz." },
-  { k: "Primer cuadro", v: "Ya con texto. Sin negro, sin logo." },
-  { k: "Color", v: "Sin filtros fuertes. Piel y anillo reales." },
-];
-
-/* Duración de cada toma en segundos: rápido en el hook, respira en la historia. */
-const CUTS = [1, 1, 1, 2.5, 3, 2.5, 3, 2.5, 2.5, 2, 2, 3, 2, 2, 2, 2, 3, 2.5, 3, 2.5];
-
-function Editing() {
-  const total = CUTS.reduce((sum, c) => sum + c, 0);
-  return (
-    <section className="gl-slide gl-light gl-edit">
-      <Wash variant="soft" />
-      <div className="gl-edit-copy">
-        <div className="gl-in">
-          <Kicker n="05">Edición</Kicker>
-        </div>
-        <h2 className="gl-title gl-in" style={d(1)}>
-          Dinámica, natural, <b>atractiva.</b>
-        </h2>
-        <dl className="gl-specs">
-          {SPECS.map((spec, i) => (
-            <div key={spec.k} className="gl-in" style={d(2 + i * 0.4)}>
-              <dt>{spec.k}</dt>
-              <dd>{spec.v}</dd>
-            </div>
-          ))}
-        </dl>
-        <div className="gl-cuts gl-in" style={d(6)}>
-          <p>Así se ve un buen ritmo</p>
-          <div className="gl-cuts-bar">
-            {CUTS.map((c, i) => (
-              <i
-                key={i}
-                style={{ flexGrow: c, animationDelay: `${0.9 + i * 0.03}s` }}
-                className={i < 3 ? "fast" : ""}
-              />
-            ))}
-          </div>
-          <div className="gl-cuts-axis">
-            <span>0 s</span>
-            <span>Hook</span>
-            <span>{Math.round(total)} s</span>
-          </div>
-        </div>
-      </div>
-      <div className="gl-edit-phone gl-in" style={d(3)}>
-        <Phone>
-          <Photo src="/lifestyle/ultra-02.jpg" className="gl-fill" position="40% 30%" />
-          <div className="gl-safe">
-            <span className="gl-safe-top">Zona de la app</span>
-            <span className="gl-safe-side">Íconos</span>
-            <span className="gl-safe-bottom">Descripción y botones</span>
-            <span className="gl-safe-ok">Tu texto va aquí</span>
-          </div>
-        </Phone>
-        <p className="gl-edit-caption">Deja libres los bordes: ahí van los botones de la app.</p>
-      </div>
-    </section>
-  );
-}
-
-/* ── 13 · Sí y no ───────────────────────────────────────── */
-
-const DOS = [
-  "Empezar en medio de la acción.",
-  "Hablar a cámara como en una nota de voz.",
-  "Mostrar tus datos reales, de tu app.",
-  "Contar lo que te costó, no solo lo bueno.",
-  `Etiquetar a @${BRAND.contact.instagramHandle}.`,
-];
-
-const DONTS = [
-  "«Hola chicos, hoy les traigo…»",
-  "Leer un guion o sonar a anuncio.",
-  "Usar capturas de otra persona o inventar datos.",
-  "Música a todo volumen encima de tu voz.",
-  "Hablar mal de otras marcas.",
-];
-
-function DosDonts() {
-  return (
-    <section className="gl-slide gl-light gl-dos">
-      <Wash variant="corner" />
-      <div className="gl-in">
-        <Kicker>Lo que sí y lo que no</Kicker>
-      </div>
-      <h2 className="gl-title gl-in" style={d(1)}>
-        Auténtico, <b>y con cuidado.</b>
-      </h2>
-      <div className="gl-dos-row">
-        <article className="gl-dos-card gl-dos-yes gl-in" style={d(2)}>
-          <h3>Sí</h3>
-          <ul>
-            {DOS.map((item) => (
-              <li key={item}>
-                <CheckIcon />
-                {item}
-              </li>
-            ))}
-          </ul>
-        </article>
-        <article className="gl-dos-card gl-dos-no gl-in" style={d(3)}>
-          <h3>No</h3>
-          <ul>
-            {DONTS.map((item) => (
-              <li key={item}>
-                <CrossIcon />
-                {item}
-              </li>
-            ))}
-          </ul>
-        </article>
-      </div>
-      <div className="gl-care gl-in" style={d(4)}>
-        <b>Mora Ring es bienestar, no un dispositivo médico.</b>
-        <span>
-          Di «me mostró», «empecé a notar». Nunca «me diagnosticó», «me curó» o «reemplaza a mi médico».
-        </span>
-      </div>
-    </section>
-  );
-}
-
-/* ── 14 · Checklist ─────────────────────────────────────── */
-
-const CHECKS = [
-  "El hook se entiende sin sonido.",
-  "Tu Mora Ring aparece antes del segundo 5.",
-  "Hay un dato real de tu app en pantalla.",
-  "Se ven el tallador, el anillo y el cargador.",
-  "Hay una toma lifestyle con tu outfit.",
-  "Subtítulos completos y sin errores.",
-  "Ninguna promesa médica.",
-  "Vertical, máxima calidad, sin marca de agua de otra app.",
-];
-
-const CHECK_KEY = "mora-guidelines-checks";
-
-function readChecks(): boolean[] {
-  try {
-    const raw = JSON.parse(window.localStorage.getItem(CHECK_KEY) ?? "[]") as unknown;
-    if (Array.isArray(raw)) return CHECKS.map((_, i) => raw[i] === true);
-  } catch {}
-  return CHECKS.map(() => false);
-}
-
-function Checklist() {
-  const [done, setDone] = useState<boolean[]>(readChecks);
-  const count = done.filter(Boolean).length;
-  const ready = count === CHECKS.length;
-  const circumference = 2 * Math.PI * 92;
-
-  function toggle(i: number) {
-    setDone((current) => {
-      const next = current.map((value, j) => (j === i ? !value : value));
-      window.localStorage.setItem(CHECK_KEY, JSON.stringify(next));
-      return next;
-    });
-  }
-
-  return (
-    <section className="gl-slide gl-light gl-check">
-      <Wash variant="soft" />
-      <div className="gl-check-side">
-        <div className="gl-in">
-          <Kicker>Antes de enviar</Kicker>
-        </div>
-        <h2 className="gl-title gl-in" style={d(1)}>
-          Revisa <b>esto.</b>
-        </h2>
-        <div className="gl-gauge gl-in" style={d(2)}>
-          <svg viewBox="0 0 220 220" aria-hidden>
-            <circle cx="110" cy="110" r="92" className="gl-gauge-track" />
-            <circle
-              cx="110"
-              cy="110"
-              r="92"
-              className="gl-gauge-fill"
-              strokeDasharray={circumference}
-              strokeDashoffset={circumference * (1 - count / CHECKS.length)}
-            />
-          </svg>
-          <div className="gl-gauge-num">
-            <b>{count}</b>
-            <span>de {CHECKS.length}</span>
-          </div>
-        </div>
-        <p className={`gl-check-status gl-in ${ready ? "is-ready" : ""}`} style={d(3)}>
-          {ready ? "Listo para enviar." : `Te faltan ${CHECKS.length - count}.`}
-        </p>
-      </div>
-      <ul className="gl-check-list">
-        {CHECKS.map((item, i) => (
-          <li key={item} className="gl-in" style={d(2 + i * 0.4)}>
-            <button type="button" aria-pressed={done[i]} onClick={() => toggle(i)}>
-              <span className="gl-box">
-                <CheckIcon />
-              </span>
-              {item}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/* ── 15 · Cierre ────────────────────────────────────────── */
+/* ── 11 · Cierre ────────────────────────────────────────── */
 
 function Closing() {
   return (
@@ -1272,10 +884,7 @@ function Closing() {
         <p className="gl-lead gl-in" style={d(2)}>
           Queremos tu historia, no un comercial.
         </p>
-        <p className="gl-close-body gl-in" style={d(3)}>
-          Si te da pena grabarlo, cuéntaselo primero a alguien. Después grábalo igual.
-        </p>
-        <div className="gl-close-sign gl-in" style={d(4)}>
+        <div className="gl-close-sign gl-in" style={d(3)}>
           <span className="gl-heart">
             <HeartIcon />
           </span>
@@ -1298,11 +907,7 @@ export const SLIDES: SlideDef[] = [
   { id: "historia", label: "Historia", tone: "light", Render: Story },
   { id: "datos", label: "Tus datos", tone: "dark", Render: Data },
   { id: "unboxing", label: "Unboxing", tone: "light", Render: Unboxing },
-  { id: "tomas", label: "Tomas", tone: "light", Render: Shots },
   { id: "lifestyle", label: "Lifestyle", tone: "light", Render: Lifestyle },
   { id: "acabados", label: "Acabados", tone: "light", Render: Finishes },
-  { id: "edicion", label: "Edición", tone: "light", Render: Editing },
-  { id: "si-no", label: "Sí y no", tone: "light", Render: DosDonts },
-  { id: "checklist", label: "Checklist", tone: "light", Render: Checklist },
   { id: "cierre", label: "Sé tú", tone: "light", Render: Closing },
 ];

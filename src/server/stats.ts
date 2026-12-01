@@ -9,6 +9,7 @@ function emptyMethods(): DailyStats["byMethod"] {
     bold: { count: 0, revenue: 0 },
     wompi: { count: 0, revenue: 0 },
     addi: { count: 0, revenue: 0 },
+    sistecredito: { count: 0, revenue: 0 },
     transferencia: { count: 0, revenue: 0 },
     efectivo: { count: 0, revenue: 0 },
     datafono: { count: 0, revenue: 0 },

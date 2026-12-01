@@ -12,7 +12,7 @@ export type BoldTxStatus =
   | "PENDING"
   | "NO_TRANSACTION_FOUND";
 
-export type PaymentProvider = "bold" | "addi";
+export type PaymentProvider = "bold" | "addi" | "sistecredito";
 export type PaymentPurpose = "order" | (string & {});
 
 export type PaymentIntentStatus =
@@ -165,4 +165,66 @@ export type AddiWebhookEvent = {
   currency?: string;
 };
 
-export type CheckoutPayMethod = "bold" | "addi";
+export type CheckoutPayMethod = "bold" | "addi" | "sistecredito";
+
+/** `SCOrigen` de la pasarela. Las llaves de Mora son de Production. */
+export type SistecreditoOrigin = "Production" | "Staging";
+
+/** Estados de `transactionStatus` / `statusResponse` (guías G-ALI-08 y G-SCL-21). */
+export type SistecreditoStatus =
+  | "Started"
+  | "PendingForPaymentMethod"
+  | "Pending"
+  | "Approved"
+  | "Rejected"
+  | "Cancelled"
+  | "Expired"
+  | "Abandoned"
+  | "Failed"
+  | (string & {});
+
+/** Mismo cuerpo en `create`, `GetTransactionResponse` (`data`) y en la notificación. */
+export type SistecreditoTransaction = {
+  _id: string;
+  invoice?: string;
+  storeId?: string;
+  vendorId?: string;
+  description?: string;
+  paymentMethod?: { paymentMethodId?: string | number; bankCode?: number; bankName?: string };
+  transactionStatus?: SistecreditoStatus;
+  currency?: string;
+  value?: number;
+  tax?: number;
+  taxBase?: number;
+  sandbox?: { isActive?: boolean; status?: string };
+  creationDate?: string;
+  paymentMethodResponse?: {
+    transactionId?: string;
+    driverId?: string;
+    statusResponse?: SistecreditoStatus;
+    codeResponse?: string;
+    description?: string;
+    authorizationCode?: string;
+    approvalCode?: string;
+    receipt?: string;
+    paymentRedirectUrl?: string;
+  };
+  urlConfirmation?: string;
+  urlResponse?: string;
+  methodConfirmation?: string;
+  /** Solo llega en la notificación, tal como se envió al crear. */
+  extraData?: Record<string, unknown>;
+};
+
+export type SistecreditoCheckoutSession = {
+  reference: string;
+  amountCop: number;
+  currency: typeof BOLD_CURRENCY;
+  purpose: PaymentPurpose;
+  redirectPath: string;
+  /** `_id` de la pasarela. */
+  transactionId: string;
+  /** Vacío mientras el medio de pago no entrega la URL: hay que seguir consultando. */
+  redirectUrl: string;
+  metadata: Record<string, string>;
+};

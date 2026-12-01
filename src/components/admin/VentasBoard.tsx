@@ -1144,6 +1144,7 @@ const FEE_LABEL: Partial<Record<MoraOrder["payment"]["method"], string>> = {
   bold: "Comisión de Bold que no vuelve",
   wompi: "Comisión de Bold que no vuelve",
   addi: "Comisión de Addi que no vuelve",
+  sistecredito: "Comisión de Sistecrédito que no vuelve",
   datafono: "Comisión del datáfono que no vuelve",
 };
 

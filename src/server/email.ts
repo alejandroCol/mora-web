@@ -511,6 +511,8 @@ function refundHow(order: MoraOrder) {
       return "Lo devolvemos al mismo medio con el que pagaste. Según tu banco, puede tardar unos días hábiles en verse.";
     case "addi":
       return "Addi anula tu crédito y te avisa. Si ya pagaste alguna cuota, Addi te la devuelve.";
+    case "sistecredito":
+      return "Sistecrédito anula tu crédito y te avisa. Si ya pagaste alguna cuota, Sistecrédito te la devuelve.";
     default:
       return "Te escribimos para coordinar la devolución.";
   }

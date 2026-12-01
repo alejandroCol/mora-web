@@ -27,6 +27,7 @@ const FEE_VENDOR: Partial<Record<PaymentMethod, string>> = {
   bold: "Bold",
   wompi: "Bold",
   addi: "Addi",
+  sistecredito: "Sistecrédito",
   datafono: "Datáfono",
 };
 

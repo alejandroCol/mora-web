@@ -68,6 +68,16 @@ function friendlyPhoneMessage(raw: string) {
   return raw;
 }
 
+export function sistecreditoPhoneIssue(phone: string): CheckoutNotice | null {
+  if (isColombianMobilePhone(phone)) return null;
+  return {
+    message: phone.trim()
+      ? "Sistecrédito pide un celular colombiano de 10 dígitos, empezando en 3 (ej. 300 123 4567)."
+      : "Falta el teléfono para pagar con Sistecrédito.",
+    action: { label: phone.trim() ? "Corregir teléfono" : "Agregar teléfono", step: 0, field: "phone" },
+  };
+}
+
 export function addiPhoneIssue(phone: string): CheckoutNotice | null {
   if (!phone.trim()) {
     return {

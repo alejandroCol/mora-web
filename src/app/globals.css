@@ -1116,6 +1116,34 @@ body {
   box-shadow: none;
 }
 
+.sistecredito-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  width: 112px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(22, 20, 31, 0.08);
+}
+
+.sistecredito-mark img {
+  height: auto;
+  width: 100%;
+  object-fit: contain;
+}
+
+.sistecredito-mark-on-dark {
+  height: 28px;
+  width: 92px;
+  padding: 0 8px;
+  margin-left: 0.35rem;
+  border-radius: 7px;
+  box-shadow: none;
+}
+
 .ship-free {
   display: inline-flex;
   align-items: center;

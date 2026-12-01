@@ -57,6 +57,13 @@ export async function createPaymentIntent(input: {
   return intent;
 }
 
+/** Guarda el id de la pasarela apenas existe, antes de que llegue cualquier estado. */
+export async function setIntentProviderTransaction(reference: string, transactionId: string) {
+  await intents()
+    .doc(reference)
+    .set({ providerTransactionId: transactionId, updatedAt: Date.now() }, { merge: true });
+}
+
 export async function replacePaymentIntent(
   previousReference: string,
   next: Parameters<typeof createPaymentIntent>[0],

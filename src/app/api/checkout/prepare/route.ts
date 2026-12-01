@@ -18,7 +18,11 @@ import { upsertLead } from "@/server/leads";
 import { requestClient, sendMetaEvent } from "@/server/metaCapi";
 import { createPendingOrder } from "@/server/orders";
 import { quoteShipping } from "@/server/quoteShipping";
-import { addiSessionForOrder, boldSessionForOrder } from "@/server/checkoutSession";
+import {
+  addiSessionForOrder,
+  boldSessionForOrder,
+  sistecreditoSessionForOrder,
+} from "@/server/checkoutSession";
 import {
   addiIsConfigured,
   boldIsConfigured,
@@ -26,8 +30,15 @@ import {
   requestOrigin,
   resolveAddiEnvironment,
   resolveBoldEnvironment,
+  sistecreditoAvailable,
   type CheckoutPayMethod,
 } from "@/payments";
+
+const REFERENCE_PREFIX: Record<CheckoutPayMethod, string> = {
+  bold: "MORA",
+  addi: "ADDI",
+  sistecredito: "SC",
+};
 
 type Body = {
   items?: CartLine[];
@@ -49,12 +60,20 @@ type Body = {
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as Body;
-    const method: CheckoutPayMethod = body.method === "addi" ? "addi" : "bold";
-    const [boldEnv, addiEnv] = await Promise.all([
+    const method: CheckoutPayMethod =
+      body.method === "addi" || body.method === "sistecredito" ? body.method : "bold";
+    const [boldEnv, addiEnv, sistecreditoOn] = await Promise.all([
       resolveBoldEnvironment(),
       resolveAddiEnvironment(),
+      method === "sistecredito" ? sistecreditoAvailable() : Promise.resolve(false),
       ensurePricing(),
     ]);
+    if (method === "sistecredito" && !sistecreditoOn) {
+      return Response.json(
+        { ok: false, error: "Sistecrédito no está disponible ahora. Paga con otro medio." },
+        { status: 503 },
+      );
+    }
     if (method === "bold" && !boldIsConfigured(boldEnv)) {
       return Response.json(
         { ok: false, error: "El pago en línea aún no está configurado." },
@@ -189,7 +208,7 @@ export async function POST(request: Request) {
         }
       : undefined;
 
-    const paymentReference = newBoldReference(method === "addi" ? "ADDI" : "MORA");
+    const paymentReference = newBoldReference(REFERENCE_PREFIX[method]);
     const order = await createPendingOrder({
       items,
       customer: {
@@ -205,6 +224,7 @@ export async function POST(request: Request) {
       paymentMethod: method,
       boldReference: method === "bold" ? paymentReference : undefined,
       addiReference: method === "addi" ? paymentReference : undefined,
+      sistecreditoReference: method === "sistecredito" ? paymentReference : undefined,
       attribution: body.attribution,
       discountCop,
       cartSessionId:
@@ -259,6 +279,21 @@ export async function POST(request: Request) {
         orderId: order.id,
         totals: order.totals,
         reference: session.reference,
+        redirectUrl: session.redirectUrl,
+        session,
+      });
+    }
+
+    if (method === "sistecredito") {
+      const session = await sistecreditoSessionForOrder(order, origin, paymentReference, client.ip);
+      return Response.json({
+        ok: true,
+        method,
+        orderNumber: order.orderNumber,
+        orderId: order.id,
+        totals: order.totals,
+        reference: session.reference,
+        // Vacío = el medio de pago aún no la entrega; el cliente sigue en /api/sistecredito/redirect.
         redirectUrl: session.redirectUrl,
         session,
       });

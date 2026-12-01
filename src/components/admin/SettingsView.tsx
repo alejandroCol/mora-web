@@ -11,6 +11,16 @@ import {
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { useAdminAuth } from "./AdminAuth";
 
+type StoreGateways = { sistecredito: { configured: boolean } };
+
+type StoreResponse = {
+  ok?: boolean;
+  sales?: SalesPolicy;
+  payments?: PaymentPolicy;
+  gateways?: StoreGateways;
+  error?: string;
+};
+
 function Switch({
   on,
   disabled,
@@ -46,6 +56,7 @@ export function SettingsView() {
   const privileged = Boolean(me && isPrivilegedRole(me.role));
   const [sales, setSales] = useState<SalesPolicy | null>(null);
   const [payments, setPayments] = useState<PaymentPolicy | null>(null);
+  const [gateways, setGateways] = useState<StoreGateways | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -53,10 +64,11 @@ export function SettingsView() {
     if (!privileged) return;
     void authorizedFetch("/api/admin/store")
       .then((res) => res.json())
-      .then((data: { ok?: boolean; sales?: SalesPolicy; payments?: PaymentPolicy; error?: string }) => {
+      .then((data: StoreResponse) => {
         if (data.ok && data.sales && data.payments) {
           setSales(data.sales);
           setPayments(data.payments);
+          setGateways(data.gateways ?? null);
         } else {
           setError(data.error || "No se pudieron leer los ajustes.");
         }
@@ -66,7 +78,7 @@ export function SettingsView() {
 
   async function persist(patch: {
     sales?: { mode: SalesMode; saleOn: string | null };
-    payments?: { live: boolean };
+    payments?: { live?: boolean; sistecredito?: boolean };
   }) {
     setBusy(true);
     setError("");
@@ -75,17 +87,13 @@ export function SettingsView() {
         method: "PUT",
         body: JSON.stringify(patch),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        sales?: SalesPolicy;
-        payments?: PaymentPolicy;
-        error?: string;
-      };
+      const data = (await res.json()) as StoreResponse;
       if (!data.ok || !data.sales || !data.payments) {
         throw new Error(data.error || "No se pudo guardar.");
       }
       setSales(data.sales);
       setPayments(data.payments);
+      setGateways(data.gateways ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar.");
     } finally {
@@ -113,6 +121,8 @@ export function SettingsView() {
   }
 
   const live = payments.live;
+  const sistecredito = payments.sistecredito;
+  const sistecreditoReady = gateways?.sistecredito.configured !== false;
   const presale = sales.mode === "presale";
   const saleOn = sales.saleOn || PRESALE_DEFAULT_SALE_ON;
 
@@ -130,14 +140,36 @@ export function SettingsView() {
             <p className="text-[13px] text-[#f4f1ea]">Pasarela en producción</p>
             <p className="mt-1 text-[12px] leading-5 text-white/45">
               {live
-                ? "Bold y Addi cobran de verdad. Los pagos salen normales."
-                : "Bold y Addi están en pruebas. No se cobra dinero real."}
+                ? "Bold, Addi y Sistecrédito cobran de verdad. Los pagos salen normales."
+                : "Bold, Addi y Sistecrédito están en pruebas. No se cobra dinero real."}
             </p>
           </div>
           <Switch
             on={live}
             disabled={busy}
             onToggle={() => void persist({ payments: { live: !live } })}
+          />
+        </div>
+      </section>
+
+      <section className="mt-3 rounded-2xl bg-white/[0.05] px-4 py-4 text-sm text-white/80">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[13px] text-[#f4f1ea]">Mostrar Sistecrédito al pagar</p>
+            <p className="mt-1 text-[12px] leading-5 text-white/45">
+              {!sistecreditoReady
+                ? "Faltan las llaves de Sistecrédito en el servidor. El checkout no lo ofrece."
+                : sistecredito
+                  ? live
+                    ? "El checkout lo ofrece junto a Bold y Addi. Cobra a crédito con cédula."
+                    : "El checkout lo ofrece en pruebas: la pasarela simula el crédito aprobado."
+                  : "Oculto. El checkout solo muestra Bold y Addi."}
+            </p>
+          </div>
+          <Switch
+            on={sistecredito && sistecreditoReady}
+            disabled={busy || !sistecreditoReady}
+            onToggle={() => void persist({ payments: { sistecredito: !sistecredito } })}
           />
         </div>
       </section>

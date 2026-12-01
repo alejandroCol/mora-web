@@ -7,11 +7,14 @@ import {
   colombianMobile,
   createAddiSession,
   createBoldSession,
+  createSistecreditoSession,
   recreateAddiSession,
   recreateBoldSession,
+  recreateSistecreditoSession,
   resolveBoldEnvironment,
   type AddiCheckoutSession,
   type BoldCheckoutSession,
+  type SistecreditoCheckoutSession,
 } from "@/payments";
 
 function sessionInput(order: MoraOrder, origin: string, reference: string) {
@@ -86,4 +89,22 @@ export async function addiSessionRetry(
   previousReference: string,
 ): Promise<AddiCheckoutSession> {
   return recreateAddiSession({ order, origin, previousReference });
+}
+
+export async function sistecreditoSessionForOrder(
+  order: MoraOrder,
+  origin: string,
+  reference: string,
+  ipAddress?: string,
+): Promise<SistecreditoCheckoutSession> {
+  return createSistecreditoSession({ order, origin, reference, ipAddress });
+}
+
+export async function sistecreditoSessionRetry(
+  order: MoraOrder,
+  origin: string,
+  previousReference: string,
+  ipAddress?: string,
+): Promise<SistecreditoCheckoutSession> {
+  return recreateSistecreditoSession({ order, origin, previousReference, ipAddress });
 }

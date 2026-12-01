@@ -8,6 +8,7 @@ const REFUND_HOW: Partial<Record<PaymentMethod, string>> = {
   bold: "Hazla en el panel de Bold, sobre la misma transacción, y márcala abajo.",
   wompi: "Hazla en el panel de Bold, sobre la misma transacción, y márcala abajo.",
   addi: "Pide la anulación en el portal de aliados de Addi y márcala abajo.",
+  sistecredito: "Pide la anulación del crédito a Sistecrédito (portal de aliados) y márcala abajo.",
   datafono: "Anúlala en el datáfono o en su portal y márcala abajo.",
   transferencia: "Transfiérele la plata a su cuenta y márcala abajo.",
   efectivo: "Entrégale la plata y márcala abajo.",

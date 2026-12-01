@@ -114,6 +114,23 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # Sistecrédito. Los valores viven en Secret Manager, no en este archivo.
+  - variable: SISTECREDITO_SUBSCRIPTION_KEY
+    secret: SISTECREDITO_SUBSCRIPTION_KEY
+    availability:
+      - RUNTIME
+  - variable: SISTECREDITO_APPLICATION_KEY
+    secret: SISTECREDITO_APPLICATION_KEY
+    availability:
+      - RUNTIME
+  - variable: SISTECREDITO_APPLICATION_TOKEN
+    secret: SISTECREDITO_APPLICATION_TOKEN
+    availability:
+      - RUNTIME
+  - variable: SISTECREDITO_ORIGIN
+    value: Production
+    availability:
+      - RUNTIME
   # Heka Entrega. Los valores viven en Secret Manager, no en este archivo.
   - variable: HEKA_API_KEY
     secret: HEKA_API_KEY

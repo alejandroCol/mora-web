@@ -1,4 +1,8 @@
-import { fulfillAddiPayment, fulfillBoldPayment } from "@/server/orders";
+import {
+  fulfillAddiPayment,
+  fulfillBoldPayment,
+  fulfillSistecreditoPayment,
+} from "@/server/orders";
 import {
   applyVoucherToIntent,
   createPaymentIntent,
@@ -7,6 +11,7 @@ import {
   PaymentAmountMismatch,
   publicIntentView,
   replacePaymentIntent,
+  setIntentProviderTransaction,
 } from "./intents";
 import { mapBoldStatus } from "./status";
 import type {
@@ -15,7 +20,21 @@ import type {
   BoldEnvironment,
   BoldWebhookEvent,
   CreateBoldSessionInput,
+  SistecreditoCheckoutSession,
+  SistecreditoTransaction,
 } from "./types";
+import {
+  createSistecreditoTransaction,
+  getSistecreditoTransaction,
+  isOwnSistecreditoTransaction,
+  isTerminalSistecreditoStatus,
+  readSistecreditoNotification,
+  resolveSistecreditoSandbox,
+  sistecreditoOrderStatus,
+  sistecreditoStatusOf,
+  verifySistecreditoSignature,
+  waitForSistecreditoRedirect,
+} from "./sistecredito";
 import {
   addiWebhookHeaders,
   createAddiApplication,
@@ -367,6 +386,207 @@ export async function handleAddiEvent(request: Request) {
   }
 
   return Response.json({ ok: true }, { headers: addiWebhookHeaders() });
+}
+
+function sistecreditoIntentInput(order: MoraOrder, reference: string) {
+  return {
+    purpose: "order" as const,
+    provider: "sistecredito" as const,
+    reference,
+    amountCop: order.totals.total,
+    redirectPath: `/pedido/${order.orderNumber}`,
+    metadata: { orderId: order.id, orderNumber: order.orderNumber },
+    customerEmail: order.customer.email,
+    expiresAt: order.expiresAt,
+  };
+}
+
+/** Espera corta a la URL; si no llega, el cliente sigue con `awaitSistecreditoRedirect`. */
+const SISTECREDITO_FIRST_WAIT_MS = 12_000;
+
+async function openSistecredito(input: {
+  order: MoraOrder;
+  reference: string;
+  origin: string;
+  ipAddress?: string;
+}): Promise<SistecreditoCheckoutSession> {
+  const session = await createSistecreditoTransaction(input);
+  await setIntentProviderTransaction(input.reference, session.transactionId);
+  if (session.redirectUrl) return session;
+  const ready = await waitForSistecreditoRedirect(session.transactionId, SISTECREDITO_FIRST_WAIT_MS);
+  if (ready.failure && ready.transaction) {
+    await applySistecreditoTransaction(ready.transaction, input.reference).catch(() => undefined);
+    throw new Error(ready.failure);
+  }
+  return { ...session, redirectUrl: ready.redirectUrl };
+}
+
+export async function createSistecreditoSession(input: {
+  order: MoraOrder;
+  origin: string;
+  reference?: string;
+  ipAddress?: string;
+}): Promise<SistecreditoCheckoutSession> {
+  const reference = input.reference?.trim() || newBoldReference("SC");
+  await createPaymentIntent(sistecreditoIntentInput(input.order, reference));
+  return openSistecredito({ ...input, reference });
+}
+
+export async function recreateSistecreditoSession(input: {
+  order: MoraOrder;
+  origin: string;
+  previousReference: string;
+  ipAddress?: string;
+}): Promise<SistecreditoCheckoutSession> {
+  const previous = await getPaymentIntent(input.previousReference);
+  if (previous?.status === "approved") {
+    throw new Error("Ese pago ya está aprobado.");
+  }
+  // La factura (`invoice`) no se puede repetir mientras siga activa: cada intento lleva la suya.
+  const reference = newBoldReference("SC");
+  await replacePaymentIntent(input.previousReference, sistecreditoIntentInput(input.order, reference));
+  return openSistecredito({ ...input, reference });
+}
+
+/** Sigue esperando la URL de una transacción ya creada. */
+export async function awaitSistecreditoRedirect(reference: string, timeoutMs = 20_000) {
+  const intent = await getPaymentIntent(reference);
+  if (!intent || intent.provider !== "sistecredito" || !intent.providerTransactionId) {
+    return { redirectUrl: "", failure: "No encontramos ese pago." };
+  }
+  if (intent.status === "approved") return { redirectUrl: "", approved: true };
+  const ready = await waitForSistecreditoRedirect(intent.providerTransactionId, timeoutMs);
+  if (ready.transaction && isTerminalSistecreditoStatus(ready.status)) {
+    await applySistecreditoTransaction(ready.transaction, reference).catch(() => undefined);
+  }
+  if (ready.status === "Approved") return { redirectUrl: "", approved: true };
+  return { redirectUrl: ready.redirectUrl, failure: ready.failure };
+}
+
+/**
+ * Aplica una transacción ya leída de `GetTransactionResponse`. Nunca con el cuerpo de la
+ * notificación: ese solo avisa que hay que volver a consultar.
+ */
+async function applySistecreditoTransaction(
+  tx: SistecreditoTransaction,
+  reference: string,
+): Promise<AppliedPayment | null> {
+  // Una aprobación simulada nunca paga un pedido mientras la pasarela cobra de verdad.
+  if (tx.sandbox?.isActive && (await resolveSistecreditoSandbox()) === null) {
+    console.error("[sistecredito] transacción sandbox ignorada en producción", tx._id);
+    const intent = await getPaymentIntent(reference);
+    return intent ? { intent, voucher: { reference_id: reference }, duplicate: false } : null;
+  }
+  const status = sistecreditoStatusOf(tx);
+  const voucher = {
+    reference_id: reference,
+    transaction_id: tx._id,
+    total: tx.value == null ? undefined : Math.round(tx.value),
+    payment_method: "sistecredito",
+    payment_status: status,
+  };
+  const applied = await applyVoucherToIntent(reference, voucher);
+  await fulfillSistecreditoPayment({
+    reference: applied?.intent.reference ?? reference,
+    transactionId: tx._id,
+    amountCop: voucher.total,
+    paymentType: "sistecredito",
+    status: sistecreditoOrderStatus(status),
+    providerStatus: status,
+    orderId: applied?.intent.metadata.orderId,
+  });
+
+  if (!applied) {
+    const fallback = await getPaymentIntent(reference);
+    if (!fallback) return null;
+    return { intent: fallback, voucher, duplicate: fallback.status === "approved" };
+  }
+  return { intent: applied.intent, voucher, duplicate: applied.duplicate };
+}
+
+export async function syncSistecreditoReference(reference: string) {
+  const intent = await getPaymentIntent(reference);
+  const pending = {
+    voucher: {
+      reference_id: reference,
+      payment_status: intent?.providerStatus ?? "PENDING",
+      transaction_id: intent?.providerTransactionId,
+      payment_method: "sistecredito",
+    },
+    applied: intent ? { intent, voucher: { reference_id: reference }, duplicate: false } : null,
+  };
+  if (!intent?.providerTransactionId) return pending;
+  const tx = await getSistecreditoTransaction(intent.providerTransactionId);
+  if (!tx || tx.invoice !== reference || !isOwnSistecreditoTransaction(tx)) return pending;
+  const status = sistecreditoStatusOf(tx);
+  const applied = await applySistecreditoTransaction(tx, reference);
+  return {
+    voucher: {
+      reference_id: reference,
+      payment_status: status,
+      transaction_id: tx._id,
+      payment_method: "sistecredito",
+    },
+    applied,
+  };
+}
+
+async function readNotificationPayload(request: Request): Promise<unknown> {
+  if (request.method === "GET") {
+    return Object.fromEntries(new URL(request.url).searchParams);
+  }
+  const raw = await request.text();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return Object.fromEntries(new URLSearchParams(raw));
+  }
+}
+
+/**
+ * `urlConfirmation`. La guía pide contrastar `_id`, `invoice` y estado con el GET: la
+ * notificación solo dispara la consulta y lo que se aplica es lo que devuelve la pasarela.
+ */
+export async function handleSistecreditoEvent(request: Request) {
+  const event = readSistecreditoNotification(await readNotificationPayload(request));
+  if (!event) return Response.json({ ok: true, ignored: "empty" });
+
+  const extra = event.extraData ?? {};
+  let reference =
+    event.invoice || (typeof extra.reference === "string" ? extra.reference.trim() : "");
+  if (!reference) {
+    reference = (await getPaymentIntentByTransactionId(event._id))?.reference ?? "";
+  }
+  if (!reference) return Response.json({ ok: true, ignored: "unknown" });
+  if (extra.signature != null && !verifySistecreditoSignature(reference, extra.signature)) {
+    return Response.json({ ok: false }, { status: 401 });
+  }
+
+  const intent = await getPaymentIntent(reference);
+  if (!intent || intent.provider !== "sistecredito") {
+    return Response.json({ ok: true, ignored: "unknown" });
+  }
+  if (intent.providerTransactionId && intent.providerTransactionId !== event._id) {
+    return Response.json({ ok: true, ignored: "transaction_mismatch" });
+  }
+
+  try {
+    const tx = await getSistecreditoTransaction(event._id);
+    if (!tx || tx.invoice !== reference || !isOwnSistecreditoTransaction(tx)) {
+      return Response.json({ ok: true, ignored: "not_confirmed" });
+    }
+    await applySistecreditoTransaction(tx, reference);
+  } catch (error) {
+    if (error instanceof PaymentAmountMismatch) {
+      console.error("[sistecredito] monto no coincide", error.message);
+      return Response.json({ ok: true, ignored: "amount_mismatch" });
+    }
+    console.error("[sistecredito] evento", error instanceof Error ? error.message : error);
+    return Response.json({ ok: false }, { status: 500 });
+  }
+
+  return Response.json({ ok: true });
 }
 
 export async function readPaymentStatus(input: {

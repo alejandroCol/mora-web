@@ -28,12 +28,22 @@ function copyFor(
       return { title: "Ya es tuyo.", detail: paidDetail(paidNote) };
     case "declined":
       return {
-        title: provider === "addi" ? "Addi no aprobó las cuotas" : "Pago rechazado",
+        title:
+          provider === "addi"
+            ? "Addi no aprobó las cuotas"
+            : provider === "sistecredito"
+              ? "Sistecrédito no aprobó el crédito"
+              : "Pago rechazado",
         detail: "No se pudo cobrar. Puedes intentarlo otra vez.",
       };
     case "voided":
       return {
-        title: provider === "addi" ? "Saliste de Addi" : "Pago anulado",
+        title:
+          provider === "addi"
+            ? "Saliste de Addi"
+            : provider === "sistecredito"
+              ? "Saliste de Sistecrédito"
+              : "Pago anulado",
         detail: "Puedes volver al pedido e intentarlo otra vez.",
       };
     case "error":
@@ -44,9 +54,13 @@ function copyFor(
         detail:
           provider === "addi"
             ? "Addi tarda un momento en confirmar las cuotas. No cierres esta pantalla."
-            : timedOut
-              ? "Aún no llega la confirmación. Si ya pagaste, espera un momento."
-              : "Nequi y PSE tardan un momento. No cierres esta pantalla.",
+            : provider === "sistecredito"
+              ? timedOut
+                ? "Sistecrédito puede tardar hasta 3 minutos en confirmar. Te avisamos por correo."
+                : "Sistecrédito tarda un momento en confirmar el crédito. No cierres esta pantalla."
+              : timedOut
+                ? "Aún no llega la confirmación. Si ya pagaste, espera un momento."
+                : "Nequi y PSE tardan un momento. No cierres esta pantalla.",
       };
     default:
       return {
@@ -98,7 +112,11 @@ function PaymentReturnInner() {
     status === "error" ||
     Boolean(watch.error && !watch.intent);
   const missingRef = !demo && storeReady && !reference;
-  const canRetry = Boolean(orderNumber || stored) && intent?.provider !== "addi";
+  // Addi y Sistecrédito se reintentan desde la página del pedido, con una solicitud nueva.
+  const canRetry =
+    Boolean(orderNumber || stored) &&
+    intent?.provider !== "addi" &&
+    intent?.provider !== "sistecredito";
 
   async function retry() {
     if (!canRetry) return;

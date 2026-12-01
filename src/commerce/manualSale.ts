@@ -11,7 +11,8 @@ import type {
  * Este archivo es el contrato entre el formulario y `/api/admin/orders`.
  */
 
-export type ManualPayMethod = Exclude<PaymentMethod, "wompi">;
+/** Sistecrédito solo se ofrece en el checkout de la tienda. */
+export type ManualPayMethod = Exclude<PaymentMethod, "wompi" | "sistecredito">;
 
 export const MANUAL_PAY_METHODS: ManualPayMethod[] = [
   "transferencia",

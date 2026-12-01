@@ -15,6 +15,9 @@ export type WatchedIntent = {
 
 const POLL_MS = 2500;
 const POLL_FOR_MS = 90_000;
+/** Sistecrédito puede tardar ~3 min en notificar: mientras tanto se consulta la pasarela. */
+const SISTECREDITO_RESYNC_MS = 10_000;
+const SISTECREDITO_POLL_FOR_MS = 200_000;
 
 export function usePaymentWatch(reference: string | null) {
   const [status, setStatus] = useState<PaymentIntentStatus | "waiting">("waiting");
@@ -29,6 +32,8 @@ export function usePaymentWatch(reference: string | null) {
 
     let cancelled = false;
     const started = Date.now();
+    let lastSync = started;
+    let pollFor = POLL_FOR_MS;
     synced.current = false;
     setTimedOut(false);
     setError("");
@@ -67,11 +72,19 @@ export function usePaymentWatch(reference: string | null) {
         setIntent(data.intent);
         setStatus(data.intent.status);
         if (isTerminalIntentStatus(data.intent.status)) return true;
+        if (data.intent.provider === "sistecredito") {
+          pollFor = SISTECREDITO_POLL_FOR_MS;
+          if (Date.now() - lastSync > SISTECREDITO_RESYNC_MS) {
+            lastSync = Date.now();
+            synced.current = false;
+            await syncOnce().catch(() => undefined);
+          }
+        }
       } else if (res.status === 404) {
         setError(data.error ?? "No encontramos ese pago.");
         return true;
       }
-      if (Date.now() - started > POLL_FOR_MS) {
+      if (Date.now() - started > pollFor) {
         setTimedOut(true);
         return true;
       }
@@ -89,7 +102,7 @@ export function usePaymentWatch(reference: string | null) {
         try {
           stop = await poll();
         } catch {
-          stop = Date.now() - started > POLL_FOR_MS;
+          stop = Date.now() - started > pollFor;
           if (stop) setTimedOut(true);
         }
         if (!stop) await new Promise((resolve) => setTimeout(resolve, POLL_MS));

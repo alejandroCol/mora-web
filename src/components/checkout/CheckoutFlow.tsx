@@ -17,19 +17,30 @@ import { cartCountLabel, cartHasRing, isRingLine, lineUnitPrice } from "@/commer
 import { formatMoney, isModelId, products } from "@/lib/catalog";
 import { useLivePromo, usePricing, useSales } from "@/components/sales/SalesProvider";
 import { useMoraStore } from "@/lib/store";
-import type { AddiCheckoutSession, BoldCheckoutSession, CheckoutPayMethod } from "@/payments/types";
+import type {
+  AddiCheckoutSession,
+  BoldCheckoutSession,
+  CheckoutPayMethod,
+  SistecreditoCheckoutSession,
+} from "@/payments/types";
 import { addiAmountAllowed, checkoutPrefersAddi } from "@/payments/public";
 import { loadPayMethods } from "@/payments/methodsClient";
 import { CaseOffer, noteCaseOfferPay } from "@/components/cart/CaseOffer";
 import { CartLineVisual } from "@/components/cart/CartLineVisual";
 import { FreeShipping } from "@/components/product/FreeShipping";
 import { AddiMark } from "@/components/payments/AddiMark";
+import { SistecreditoMark } from "@/components/payments/SistecreditoMark";
+import {
+  SistecreditoStillOpening,
+  sistecreditoRedirect,
+} from "@/components/payments/sistecreditoRedirect";
 import { CheckoutNotice } from "./CheckoutNotice";
 import { OfferBar } from "./OfferBar";
 import {
   addiPhoneIssue,
   noticeForValidation,
   parseCheckoutError,
+  sistecreditoPhoneIssue,
   type CheckoutFixField,
   type CheckoutNotice as CheckoutNoticeModel,
 } from "./checkoutNoticeModel";
@@ -47,14 +58,23 @@ import { loadBoldScript, useBoldCheckout } from "@/components/payments/useBoldCh
 
 type PreparedPay =
   | { method: "bold"; orderNumber: string; session: BoldCheckoutSession }
-  | { method: "addi"; orderNumber: string; session: AddiCheckoutSession };
+  | { method: "addi"; orderNumber: string; session: AddiCheckoutSession }
+  | { method: "sistecredito"; orderNumber: string; session: SistecreditoCheckoutSession };
 
 type GatewayAvailability = {
   bold: boolean;
   addi: boolean;
+  sistecredito: boolean;
   minCop: number;
   maxCop: number;
 };
+
+/** Addi y Sistecrédito piden celular colombiano; Bold no. */
+function phoneIssueFor(method: CheckoutPayMethod, phone: string) {
+  if (method === "addi") return addiPhoneIssue(phone);
+  if (method === "sistecredito") return sistecreditoPhoneIssue(phone);
+  return null;
+}
 
 const CHECKOUT_STEP_KEY = "mora-checkout-step";
 
@@ -156,6 +176,7 @@ export function CheckoutFlow() {
   const [gateways, setGateways] = useState<GatewayAvailability>({
     bold: true,
     addi: false,
+    sistecredito: false,
     minCop: 50_000,
     maxCop: 3_000_000,
   });
@@ -392,6 +413,7 @@ export function CheckoutFlow() {
       if (cancelled) return;
       setGateways(next);
       if ((hinted || !next.bold) && next.addi) setPayMethod("addi");
+      else if (!next.bold && next.sistecredito) setPayMethod("sistecredito");
     });
     return () => {
       cancelled = true;
@@ -429,6 +451,8 @@ export function CheckoutFlow() {
     gateways.addi &&
     (cart.some((line) => isRingLine(line)) ||
       addiAmountAllowed(shownTotal, gateways.minCop, gateways.maxCop));
+
+  const sistecreditoReady = gateways.sistecredito;
 
   useEffect(() => {
     if (payMethod !== "addi" || addiReady || !gateways.bold) return;
@@ -484,8 +508,8 @@ export function CheckoutFlow() {
       }
       if (!freeShip && !quote?.ok) return quote?.error ?? "Estamos cotizando el envío.";
     }
-    if (step === 2 && payMethod === "addi") {
-      const phoneIssue = addiPhoneIssue(draft.phone);
+    if (step === 2) {
+      const phoneIssue = phoneIssueFor(payMethod, draft.phone);
       if (phoneIssue) return phoneIssue.message;
     }
     return "";
@@ -525,12 +549,24 @@ export function CheckoutFlow() {
       error?: string;
       method?: CheckoutPayMethod;
       orderNumber?: string;
-      session?: BoldCheckoutSession | AddiCheckoutSession;
+      session?: BoldCheckoutSession | AddiCheckoutSession | SistecreditoCheckoutSession;
       redirectUrl?: string;
       reference?: string;
     };
     if (!data.ok || !data.orderNumber) {
       throw new Error(data.error ?? "No pudimos iniciar el pago.");
+    }
+    if (payMethod === "sistecredito") {
+      if (!data.session || !("transactionId" in data.session)) {
+        throw new Error(data.error ?? "Sistecrédito no abrió el crédito.");
+      }
+      const prepared: PreparedPay = {
+        method: "sistecredito",
+        orderNumber: data.orderNumber,
+        session: data.session,
+      };
+      pendingPay.current = prepared;
+      return prepared;
     }
     if (payMethod === "addi") {
       const redirectUrl =
@@ -566,12 +602,10 @@ export function CheckoutFlow() {
   }
 
   async function pay() {
-    if (payMethod === "addi") {
-      const phoneIssue = addiPhoneIssue(draft.phone);
-      if (phoneIssue) {
-        setNotice(phoneIssue);
-        return;
-      }
+    const phoneIssue = phoneIssueFor(payMethod, draft.phone);
+    if (phoneIssue) {
+      setNotice(phoneIssue);
+      return;
     }
     setBusy(true);
     setNotice(null);
@@ -580,6 +614,19 @@ export function CheckoutFlow() {
       if (prepared.method === "addi") {
         clearCart();
         window.location.assign(prepared.session.redirectUrl);
+        return;
+      }
+      if (prepared.method === "sistecredito") {
+        let url: string;
+        try {
+          url = await sistecreditoRedirect(prepared.session.reference, prepared.session.redirectUrl);
+        } catch (error) {
+          // Rechazo o error: el siguiente intento abre un pedido nuevo. Si solo tarda, se reintenta el mismo.
+          if (!(error instanceof SistecreditoStillOpening)) pendingPay.current = null;
+          throw error;
+        }
+        clearCart();
+        window.location.assign(url);
         return;
       }
       await bold.pay(prepared.session);
@@ -604,9 +651,8 @@ export function CheckoutFlow() {
     event.preventDefault();
     const message = validateStep();
     if (message) {
-      const addiPhone =
-        step === 2 && payMethod === "addi" ? addiPhoneIssue(draft.phone) : null;
-      setNotice(addiPhone ?? noticeForValidation(message, step));
+      const creditPhone = step === 2 ? phoneIssueFor(payMethod, draft.phone) : null;
+      setNotice(creditPhone ?? noticeForValidation(message, step));
       return;
     }
     setNotice(null);
@@ -643,6 +689,15 @@ export function CheckoutFlow() {
   const fullName = [draft.firstName, draft.lastName].filter(Boolean).join(" ");
   const payNote = payMethod === "addi" ? "" : sales.payNote;
   const viaAddi = step === 2 && payMethod === "addi" && addiReady;
+  const viaSistecredito = step === 2 && payMethod === "sistecredito" && sistecreditoReady;
+  const dockMark = viaAddi ? "addi" : viaSistecredito ? "sistecredito" : null;
+  const busyLabel =
+    payMethod === "addi"
+      ? "Abriendo Addi…"
+      : payMethod === "sistecredito"
+        ? "Abriendo Sistecrédito…"
+        : "Abriendo el pago…";
+  const dockAction = viaAddi ? "Continuar con Addi" : viaSistecredito ? "Continuar" : current.action;
 
   if (awaiting) {
     return <PaymentAwaiting pending={awaiting} onPending={setAwaiting} />;
@@ -945,7 +1000,7 @@ export function CheckoutFlow() {
                   offerCode={discountLabel}
                   total={shownTotal}
                 />
-                {addiReady ? (
+                {addiReady || sistecreditoReady ? (
                   <div className="mt-5">
                     <p className="text-[12px] tracking-[-0.01em] text-[#6e6e73]">Pago</p>
                     <div className="mt-2 space-y-2">
@@ -965,21 +1020,40 @@ export function CheckoutFlow() {
                           </span>
                         </button>
                       ) : null}
-                      <button
-                        type="button"
-                        onClick={() => setPayMethod("addi")}
-                        className={`check-ship ${payMethod === "addi" ? "check-ship-on" : ""}`}
-                      >
-                        <span>
-                          <span className="block text-[15px] tracking-[-0.016em] text-[#1d1d1f]">
-                            Pagar con Addi
+                      {addiReady ? (
+                        <button
+                          type="button"
+                          onClick={() => setPayMethod("addi")}
+                          className={`check-ship ${payMethod === "addi" ? "check-ship-on" : ""}`}
+                        >
+                          <span>
+                            <span className="block text-[15px] tracking-[-0.016em] text-[#1d1d1f]">
+                              Pagar con Addi
+                            </span>
+                            <span className="mt-0.5 block text-[12px] text-[#6e6e73]">
+                              En cuotas, con cédula. Sin tarjeta de crédito.
+                            </span>
                           </span>
-                          <span className="mt-0.5 block text-[12px] text-[#6e6e73]">
-                            En cuotas, con cédula. Sin tarjeta de crédito.
+                          <AddiMark />
+                        </button>
+                      ) : null}
+                      {sistecreditoReady ? (
+                        <button
+                          type="button"
+                          onClick={() => setPayMethod("sistecredito")}
+                          className={`check-ship ${payMethod === "sistecredito" ? "check-ship-on" : ""}`}
+                        >
+                          <span>
+                            <span className="block text-[15px] tracking-[-0.016em] text-[#1d1d1f]">
+                              Pagar con Sistecrédito
+                            </span>
+                            <span className="mt-0.5 block text-[12px] text-[#6e6e73]">
+                              Crédito con tu cédula. Apruebas por SMS.
+                            </span>
                           </span>
-                        </span>
-                        <AddiMark />
-                      </button>
+                          <SistecreditoMark />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}
@@ -1027,9 +1101,9 @@ export function CheckoutFlow() {
             <CheckoutDock
               className="check-dock check-dock-aside"
               busy={busy}
-              addi={viaAddi}
-              busyLabel={payMethod === "addi" ? "Abriendo Addi…" : "Abriendo el pago…"}
-              action={viaAddi ? "Continuar con Addi" : current.action}
+              mark={dockMark}
+              busyLabel={busyLabel}
+              action={dockAction}
               total={shownTotal}
               onBack={() => goTo(step - 1)}
             />
@@ -1050,9 +1124,9 @@ export function CheckoutFlow() {
       <CheckoutDock
         className={`check-dock ${step === 2 ? "lg:hidden" : ""}`}
         busy={busy}
-        addi={viaAddi}
-        busyLabel={payMethod === "addi" ? "Abriendo Addi…" : "Abriendo el pago…"}
-        action={viaAddi ? "Continuar con Addi" : current.action}
+        mark={dockMark}
+        busyLabel={busyLabel}
+        action={dockAction}
         total={shownTotal}
         onBack={step > 0 ? () => goTo(step - 1) : undefined}
       />
@@ -1063,7 +1137,7 @@ export function CheckoutFlow() {
 function CheckoutDock({
   className,
   busy,
-  addi,
+  mark,
   busyLabel,
   action,
   total,
@@ -1071,7 +1145,7 @@ function CheckoutDock({
 }: {
   className: string;
   busy: boolean;
-  addi: boolean;
+  mark: "addi" | "sistecredito" | null;
   busyLabel: string;
   action: string;
   total: number;
@@ -1092,7 +1166,11 @@ function CheckoutDock({
         <button type="submit" disabled={busy} className="elegir-cta min-w-0 flex-1">
           {busy ? busyLabel : action}
           {busy ? null : <span className="elegir-cta-note">{formatMoney(total)}</span>}
-          {busy || !addi ? null : <AddiMark className="addi-mark-on-dark" />}
+          {busy || !mark ? null : mark === "addi" ? (
+            <AddiMark className="addi-mark-on-dark" />
+          ) : (
+            <SistecreditoMark className="sistecredito-mark-on-dark" />
+          )}
         </button>
       </div>
     </div>

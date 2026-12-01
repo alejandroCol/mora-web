@@ -20,6 +20,7 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   bold: "Pago en línea",
   wompi: "Pago en línea",
   addi: "Addi",
+  sistecredito: "Sistecrédito",
   transferencia: "Transferencia",
   efectivo: "Efectivo",
   datafono: "Datáfono",

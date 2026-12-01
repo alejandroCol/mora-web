@@ -7,7 +7,16 @@ export type CatalogId = ModelId | AccessoryId;
 
 export type SizingMethod = "kit" | "self";
 
-export type PaymentMethod = "bold" | "wompi" | "addi" | "transferencia" | "efectivo" | "datafono";
+export type PaymentMethod =
+  | "bold"
+  | "wompi"
+  | "addi"
+  | "sistecredito"
+  | "transferencia"
+  | "efectivo"
+  | "datafono";
+/** Medios que el cliente paga solo, en una pasarela. */
+export type OnlinePaymentMethod = Extract<PaymentMethod, "bold" | "addi" | "sistecredito">;
 export type PaymentStatus =
   | "pending"
   | "approved"
@@ -115,6 +124,11 @@ export type PaymentSnapshot = {
   addiApplicationId?: string;
   addiReference?: string;
   addiStatus?: string;
+  /** `_id` de la pasarela de Sistecrédito (el `paymentRef` del regreso). */
+  sistecreditoTransactionId?: string;
+  /** `invoice` enviado a Sistecrédito: el id del intent. */
+  sistecreditoReference?: string;
+  sistecreditoStatus?: string;
   /** Venta manual: comprobante, número de aprobación o nota del pago. */
   reference?: string;
 };
@@ -388,6 +402,7 @@ export type DailyStats = {
 export const PAYMENT_METHODS: PaymentMethod[] = [
   "bold",
   "addi",
+  "sistecredito",
   "transferencia",
   "efectivo",
   "datafono",

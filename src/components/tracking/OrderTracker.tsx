@@ -10,7 +10,8 @@ import { trackingSteps } from "@/commerce/orderMachine";
 import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/commerce/labels";
 import type { CatalogId, OrderStatus, PaymentStatus } from "@/commerce/types";
 import { payWithBold } from "@/components/payments/useBoldCheckout";
-import type { BoldCheckoutSession } from "@/payments/types";
+import { sistecreditoRedirect } from "@/components/payments/sistecreditoRedirect";
+import type { BoldCheckoutSession, CheckoutPayMethod } from "@/payments/types";
 import { track } from "@/growth/track";
 import { gaEvent } from "@/insights/ga";
 import { orderNeedsSize, tallaPath } from "@/commerce/sizing";
@@ -250,16 +251,21 @@ export function OrderTracker({
       const data = (await res.json()) as {
         ok: boolean;
         error?: string;
-        method?: "bold" | "addi";
+        method?: CheckoutPayMethod;
         redirectUrl?: string;
+        reference?: string;
         session?: BoldCheckoutSession;
       };
       if (!data.ok || !data.session) {
         throw new Error(data.error ?? "No pudimos reabrir el pago.");
       }
-      // Addi cobra en su propia página.
+      // Addi y Sistecrédito cobran en su propia página.
       if (data.method === "addi" && data.redirectUrl) {
         window.location.assign(data.redirectUrl);
+        return;
+      }
+      if (data.method === "sistecredito" && data.reference) {
+        window.location.assign(await sistecreditoRedirect(data.reference, data.redirectUrl));
         return;
       }
       await payWithBold(data.session);

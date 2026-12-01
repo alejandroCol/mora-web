@@ -3,15 +3,20 @@
 export {
   applyAddiStatus,
   applyBoldVoucher,
+  awaitSistecreditoRedirect,
   createAddiSession,
   createBoldSession,
+  createSistecreditoSession,
   handleAddiEvent,
   handleBoldEvent,
+  handleSistecreditoEvent,
   readPaymentStatus,
   recreateAddiSession,
   recreateBoldSession,
+  recreateSistecreditoSession,
   syncAddiReference,
   syncBoldReference,
+  syncSistecreditoReference,
 } from "./apply";
 export { getPaymentIntent, PaymentAmountMismatch, publicIntentView } from "./intents";
 export { isTerminalIntentStatus, mapBoldStatus } from "./status";
@@ -23,6 +28,7 @@ export type {
   CreateBoldSessionInput,
   PaymentIntent,
   PaymentPurpose,
+  SistecreditoCheckoutSession,
 } from "./types";
 export {
   boldDocumentType,
@@ -41,3 +47,4 @@ export {
   addiWebhookHeaders,
   resolveAddiEnvironment,
 } from "./addi";
+export { sistecreditoAvailable, sistecreditoIsConfigured } from "./sistecredito";

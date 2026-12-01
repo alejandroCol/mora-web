@@ -21,7 +21,7 @@ import type {
   MoraOrder,
   OrderChannel,
   OrderStatus,
-  PaymentMethod,
+  OnlinePaymentMethod,
   PaymentStatus,
   ShippingSnapshot,
 } from "@/commerce/types";
@@ -193,9 +193,10 @@ export async function createPendingOrder(input: {
   customer: CustomerSnapshot;
   shipping: ShippingSnapshot;
   notes?: string;
-  paymentMethod?: Extract<PaymentMethod, "bold" | "addi">;
+  paymentMethod?: OnlinePaymentMethod;
   boldReference?: string;
   addiReference?: string;
+  sistecreditoReference?: string;
   attribution?: AttributionSnapshot;
   discountCop?: number;
   cartSessionId?: string;
@@ -237,6 +238,9 @@ export async function createPendingOrder(input: {
       status: "pending",
       ...(input.boldReference ? { boldReference: input.boldReference } : {}),
       ...(input.addiReference ? { addiReference: input.addiReference } : {}),
+      ...(input.sistecreditoReference
+        ? { sistecreditoReference: input.sistecreditoReference }
+        : {}),
     },
     customer: input.customer,
     shipping: input.shipping,
@@ -618,14 +622,28 @@ export async function fulfillAddiPayment(input: {
   return fulfillOnlinePayment({ ...input, method: "addi" });
 }
 
+/** `status` en el vocabulario de Bold; `providerStatus` es el de Sistecrédito, tal cual. */
+export async function fulfillSistecreditoPayment(input: {
+  reference: string;
+  transactionId?: string;
+  amountCop?: number;
+  paymentType?: string;
+  status: string;
+  providerStatus?: string;
+  orderId?: string;
+}) {
+  return fulfillOnlinePayment({ ...input, method: "sistecredito" });
+}
+
 async function fulfillOnlinePayment(input: {
   reference: string;
   transactionId?: string;
   amountCop?: number;
   paymentType?: string;
   status: string;
+  providerStatus?: string;
   orderId?: string;
-  method: Extract<PaymentMethod, "bold" | "addi">;
+  method: OnlinePaymentMethod;
 }) {
   const db = adminDb();
   if (input.orderId) {
@@ -633,9 +651,11 @@ async function fulfillOnlinePayment(input: {
     if (byMeta) return fulfillOrderDoc(byMeta, { ...input, reference: input.reference });
   }
   const fields =
-    input.method === "addi"
-      ? (["payment.addiReference", "payment.boldReference"] as const)
-      : (["payment.boldReference", "payment.wompiReference", "payment.addiReference"] as const);
+    input.method === "sistecredito"
+      ? (["payment.sistecreditoReference"] as const)
+      : input.method === "addi"
+        ? (["payment.addiReference", "payment.boldReference"] as const)
+        : (["payment.boldReference", "payment.wompiReference", "payment.addiReference"] as const);
   for (const field of fields) {
     const snap = await db
       .collection(COLLECTIONS.orders)
@@ -658,7 +678,7 @@ export async function setOrderBoldReference(orderId: string, boldReference: stri
 
 export async function setOrderPaymentReference(
   orderId: string,
-  input: { method: Extract<PaymentMethod, "bold" | "addi">; reference: string },
+  input: { method: OnlinePaymentMethod; reference: string },
 ) {
   const db = adminDb();
   const ref = orderRef(db, orderId);
@@ -679,9 +699,11 @@ export async function setOrderPaymentReference(
           ...order.payment,
           method: input.method,
           status: "pending",
-          ...(input.method === "addi"
-            ? { addiReference: input.reference }
-            : { boldReference: input.reference }),
+          ...(input.method === "sistecredito"
+            ? { sistecreditoReference: input.reference }
+            : input.method === "addi"
+              ? { addiReference: input.reference }
+              : { boldReference: input.reference }),
         },
         updatedAt: Date.now(),
       },
@@ -697,7 +719,8 @@ async function fulfillOrderDoc(
     amountCop?: number;
     paymentType?: string;
     status: string;
-    method?: Extract<PaymentMethod, "bold" | "addi">;
+    providerStatus?: string;
+    method?: OnlinePaymentMethod;
     reference?: string;
   },
 ) {
@@ -732,17 +755,28 @@ async function fulfillOrderDoc(
             : status === "FAILED" || status === "ERROR"
               ? "error"
               : "pending";
-      // Addi rechazado es definitivo: la pieza vuelve a la venta. Bold suele reintentar en
-      // el mismo widget, así que conserva el apartado hasta que venza.
-      const release = method === "addi" && paymentStatus !== "pending" && holdsStock(current);
+      // Addi o Sistecrédito rechazado es definitivo: la pieza vuelve a la venta. Bold suele
+      // reintentar en el mismo widget, así que conserva el apartado hasta que venza.
+      const release =
+        (method === "addi" || method === "sistecredito") &&
+        paymentStatus !== "pending" &&
+        holdsStock(current);
       const next: MoraOrder = {
         ...current,
-        payment: {
-          ...current.payment,
-          status: paymentStatus,
-          boldTransactionId: input.transactionId,
-          boldPaymentType: input.paymentType,
-        },
+        payment:
+          method === "sistecredito"
+            ? {
+                ...current.payment,
+                status: paymentStatus,
+                sistecreditoTransactionId: input.transactionId,
+                sistecreditoStatus: input.providerStatus ?? input.status,
+              }
+            : {
+                ...current.payment,
+                status: paymentStatus,
+                boldTransactionId: input.transactionId,
+                boldPaymentType: input.paymentType,
+              },
         ...(release
           ? { meta: { ...current.meta, stockHeld: false, holdUntil: undefined } }
           : {}),
@@ -773,29 +807,46 @@ async function fulfillOrderDoc(
     delete base.meta!.holdUntil;
     if (stock.short) base.meta!.oversold = true;
     const note = [
-      method === "addi" ? "Pago con Addi" : "Pago en línea",
+      method === "addi"
+        ? "Pago con Addi"
+        : method === "sistecredito"
+          ? "Pago con Sistecrédito"
+          : "Pago en línea",
       late ? "llegó después de que el checkout venciera" : "",
       stock.short ? "no había stock libre: reponer la pieza o reembolsar" : "",
     ]
       .filter(Boolean)
       .join(" · ");
+    const paidPayment: MoraOrder["payment"] =
+      method === "sistecredito"
+        ? {
+            ...current.payment,
+            method: "sistecredito",
+            status: "approved",
+            sistecreditoTransactionId: input.transactionId,
+            sistecreditoReference: current.payment.sistecreditoReference ?? input.reference,
+            sistecreditoStatus: input.providerStatus ?? input.status,
+          }
+        : {
+            ...current.payment,
+            method: method === "addi" ? "addi" : "bold",
+            status: "approved",
+            boldTransactionId:
+              method === "addi" ? current.payment.boldTransactionId : input.transactionId,
+            boldReference: current.payment.boldReference ?? current.payment.wompiReference,
+            boldPaymentType: method === "addi" ? current.payment.boldPaymentType : input.paymentType,
+            addiApplicationId:
+              method === "addi" ? input.transactionId : current.payment.addiApplicationId,
+            addiReference:
+              method === "addi"
+                ? (current.payment.addiReference ?? input.reference)
+                : current.payment.addiReference,
+            addiStatus: method === "addi" ? input.status : current.payment.addiStatus,
+          };
     const paid: MoraOrder = {
       ...base,
       status: "paid",
-      payment: {
-        ...current.payment,
-        method: method === "addi" ? "addi" : "bold",
-        status: "approved",
-        boldTransactionId: method === "addi" ? current.payment.boldTransactionId : input.transactionId,
-        boldReference: current.payment.boldReference ?? current.payment.wompiReference,
-        boldPaymentType: method === "addi" ? current.payment.boldPaymentType : input.paymentType,
-        addiApplicationId: method === "addi" ? input.transactionId : current.payment.addiApplicationId,
-        addiReference:
-          method === "addi"
-            ? (current.payment.addiReference ?? input.reference)
-            : current.payment.addiReference,
-        addiStatus: method === "addi" ? input.status : current.payment.addiStatus,
-      },
+      payment: paidPayment,
       paidAt: now,
       updatedAt: now,
       timeline: [...current.timeline, { status: "paid", at: now, note }],

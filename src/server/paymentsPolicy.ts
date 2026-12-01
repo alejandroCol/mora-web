@@ -6,6 +6,7 @@ import { adminDb } from "@/lib/firebaseAdmin";
 function asPolicy(data: Partial<PaymentPolicy> | undefined): PaymentPolicy {
   return {
     live: data?.live !== false,
+    sistecredito: data?.sistecredito === true,
     updatedAt: typeof data?.updatedAt === "number" ? data.updatedAt : 0,
   };
 }
@@ -27,10 +28,20 @@ export async function isPaymentsLive() {
   return (await loadPaymentPolicy()).live;
 }
 
-export async function savePaymentPolicy(patch: { live?: unknown }): Promise<PaymentPolicy> {
+/** El super admin la encendió. Las llaves se revisan aparte (`sistecreditoIsConfigured`). */
+export async function isSistecreditoShown() {
+  return (await loadPaymentPolicy()).sistecredito;
+}
+
+export async function savePaymentPolicy(patch: {
+  live?: unknown;
+  sistecredito?: unknown;
+}): Promise<PaymentPolicy> {
   const current = await fetchFreshPaymentPolicy();
   const next: PaymentPolicy = {
     live: typeof patch.live === "boolean" ? patch.live : current.live,
+    sistecredito:
+      typeof patch.sistecredito === "boolean" ? patch.sistecredito : current.sistecredito,
     updatedAt: Date.now(),
   };
   await adminDb().doc(DOCS.payments).set(next, { merge: true });

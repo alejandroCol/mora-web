@@ -4,6 +4,7 @@ import {
   publicIntentView,
   syncAddiReference,
   syncBoldReference,
+  syncSistecreditoReference,
 } from "@/payments";
 import { getOrderByNumber, publicOrderView } from "@/server/orders";
 
@@ -25,7 +26,9 @@ export async function POST(request: Request) {
     const { voucher, applied } =
       existing?.provider === "addi"
         ? await syncAddiReference(reference)
-        : await syncBoldReference(reference);
+        : existing?.provider === "sistecredito"
+          ? await syncSistecreditoReference(reference)
+          : await syncBoldReference(reference);
     const orderNumber = applied?.intent.metadata.orderNumber;
     const order = orderNumber ? await getOrderByNumber(orderNumber) : null;
 

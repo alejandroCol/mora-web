@@ -75,6 +75,7 @@ export function GrowthStack() {
     if (
       pathname.startsWith("/circulo") ||
       pathname.startsWith("/superadmin") ||
+      pathname.startsWith("/guidelines") ||
       pathname.startsWith("/encuesta")
     )
       return;

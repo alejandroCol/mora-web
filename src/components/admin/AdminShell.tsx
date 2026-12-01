@@ -25,6 +25,7 @@ const NAV: NavItem[] = [
   { href: "/superadmin/anuncios", label: "Anuncios", permission: "growth", icon: <TargetIcon /> },
   { href: "/superadmin/campanas", label: "Campañas", permission: "growth", icon: <MegaphoneIcon /> },
   { href: "/superadmin/creadores", label: "Creadores", permission: "growth", icon: <SparkIcon /> },
+  { href: "/guidelines", label: "Guidelines", permission: "growth", icon: <SlidesIcon /> },
   { href: "/superadmin/estadisticas", label: "Estadísticas", permission: "stats", icon: <ChartIcon /> },
   { href: "/superadmin/analitica", label: "Analítica", permission: "insights", icon: <PulseIcon /> },
   { href: "/superadmin/inventario", label: "Inventario", permission: "inventory", icon: <BoxIcon /> },
@@ -39,7 +40,7 @@ const NAV: NavItem[] = [
 
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
   { label: "Casa", hrefs: ["/superadmin/ventas", "/superadmin/carritos", "/superadmin/presupuesto", "/superadmin/anillos"] },
-  { label: "Alcance", hrefs: ["/superadmin/crm", "/superadmin/automatizaciones", "/superadmin/anuncios", "/superadmin/campanas", "/superadmin/creadores", "/superadmin/estadisticas", "/superadmin/analitica"] },
+  { label: "Alcance", hrefs: ["/superadmin/crm", "/superadmin/automatizaciones", "/superadmin/anuncios", "/superadmin/campanas", "/superadmin/creadores", "/guidelines", "/superadmin/estadisticas", "/superadmin/analitica"] },
   { label: "Operación", hrefs: ["/superadmin/inventario", "/superadmin/descuentos", "/superadmin/promociones", "/superadmin/galeria", "/superadmin/envios", "/superadmin/ajustes", "/superadmin/equipo"] },
   { label: "Apps", hrefs: ["/superadmin/developer"] },
 ];
@@ -466,6 +467,15 @@ function SparkIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
       <circle cx="12" cy="12" r="3.1" />
       <path d="M12 3.2v2.3M12 18.5v2.3M3.2 12h2.3M18.5 12h2.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SlidesIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+      <rect x="3.5" y="5" width="17" height="11" rx="2" />
+      <path d="M12 16v3.5M8.5 20h7" strokeLinecap="round" />
     </svg>
   );
 }

@@ -13,6 +13,7 @@ export function WhatsAppDock() {
 
   if (
     pathname.startsWith("/superadmin") ||
+    pathname.startsWith("/guidelines") ||
     pathname.startsWith("/acceso") ||
     pathname.startsWith("/circulo") ||
     pathname.startsWith("/encuesta") ||

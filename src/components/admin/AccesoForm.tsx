@@ -20,7 +20,8 @@ export function AccesoForm() {
     try {
       const cred = await signInWithEmailAndPassword(getFirebaseAuth(), email, password);
       await cred.user.getIdToken(true);
-      router.replace("/superadmin/ventas");
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.replace(next?.startsWith("/") && !next.startsWith("//") ? next : "/superadmin/ventas");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No pudimos entrar.");
     } finally {

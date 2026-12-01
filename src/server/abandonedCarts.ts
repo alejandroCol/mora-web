@@ -251,14 +251,10 @@ export async function remindAbandonedCart(sessionId: string, sentBy: string) {
   return { ...cart, reminder };
 }
 
+/** Anota el acompañamiento ya enviado (`server/cartFollowUp`). */
 export async function markCartFollowUp(sessionId: string, sentBy: string) {
   const cart = await getAbandonedCart(sessionId);
   if (!cart) throw new Error("Carrito no encontrado.");
-  if (cart.status === "recovered") throw new Error("Ese carrito ya se convirtió en pedido.");
-  if (cart.status === "dismissed") throw new Error("Ese carrito está archivado.");
-  if ((cart.customer.phone ?? "").replace(/\D/g, "").length < 10) {
-    throw new Error("Este carrito no tiene un WhatsApp válido.");
-  }
   const followUp = { sentAt: Date.now(), sentBy, count: (cart.followUp?.count ?? 0) + 1 };
   await carts().doc(cart.id).set({ followUp }, { merge: true });
   return { ...cart, followUp };

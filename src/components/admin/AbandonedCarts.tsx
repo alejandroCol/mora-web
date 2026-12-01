@@ -11,6 +11,7 @@ import {
   type CartOffer,
   type CartOfferKind,
 } from "@/commerce/types";
+import { CART_FOLLOW_UP_GAP_MS, CART_FOLLOW_UP_TEMPLATE } from "@/commerce/cartFollowUp";
 import { lineUnitPrice } from "@/commerce/lines";
 import { commerceLineLabel } from "@/commerce/sizing";
 import { formatMoney } from "@/lib/catalog";
@@ -22,9 +23,6 @@ type CartAction = "offer" | "dismiss" | "remind" | "follow";
 
 /** Mismo tope que el servidor: un recordatorio cada 12 h. */
 const REMINDER_GAP_MS = 12 * 60 * 60 * 1000;
-
-const FOLLOW_UP_TEMPLATE =
-  "¡Hola! 💜 Vimos que estabas a punto de llevarte tu Mora Ring y queríamos saber si podemos ayudarte con algo. ✨ ¿Tienes alguna duda sobre el producto, las tallas o el proceso de compra? ¡Estamos aquí para acompañarte! 🫶🏻";
 
 function ago(at: number) {
   const diff = Math.max(0, Date.now() - at);
@@ -72,11 +70,6 @@ function waLink(cart: AbandonedCart) {
     ? `Hola${cart.customer.firstName ? ` ${cart.customer.firstName}` : ""}, dejamos tu Mora con descuento. Código ${code}. Puedes terminar aquí: ${siteUrl(`/checkout?oferta=${code}`)}`
     : `Hola${cart.customer.firstName ? ` ${cart.customer.firstName}` : ""}, vi que dejaste tu Mora en el checkout. ¿Te ayudo a terminarlo?`;
   return `https://wa.me/${local}?text=${encodeURIComponent(text)}`;
-}
-
-function followUpLink(cart: AbandonedCart) {
-  const local = waNumber(cart);
-  return local ? `https://wa.me/${local}?text=${encodeURIComponent(FOLLOW_UP_TEMPLATE)}` : "";
 }
 
 function FollowUpTag({ count }: { count: number }) {
@@ -168,7 +161,7 @@ export function AbandonedCartsModule() {
         setNote(data.checkoutUrl ? `${sent} ${data.checkoutUrl}` : sent);
       }
       if (action === "remind") setNote("Recordatorio enviado.");
-      if (action === "follow") setNote("Marcado en seguimiento. Envía el mensaje en WhatsApp.");
+      if (action === "follow") setNote("Acompañamiento enviado desde el CRM. Si responde, el chat sigue en Ventas.");
       await load();
     } catch (error) {
       setNote(error instanceof Error ? error.message : "No se pudo aplicar.");
@@ -340,7 +333,8 @@ function CartDrawer({
   const [now] = useState(() => Date.now());
   const remindedRecently = Boolean(reminder && now - reminder.sentAt < REMINDER_GAP_MS);
   const crmHref = phone ? `/superadmin/crm?c=${phone.startsWith("57") ? phone : `57${phone}`}` : null;
-  const followHref = followUpLink(cart);
+  const canFollow = Boolean(waNumber(cart));
+  const followedRecently = Boolean(cart.followUp && now - cart.followUp.sentAt < CART_FOLLOW_UP_GAP_MS);
 
   return (
     <div className="admin-drawer-backdrop" onClick={onClose}>
@@ -386,35 +380,30 @@ function CartDrawer({
           </p>
         ) : null}
 
-        <section className="cart-follow" aria-label="Acompañamiento por WhatsApp">
+        <section className="cart-follow" aria-label="Acompañamiento desde el CRM">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[12px] font-medium">Plantilla de acompañamiento</p>
-            <span className="text-[11px] text-[var(--admin-muted)]">WhatsApp</span>
+            <span className="text-[11px] text-[var(--admin-muted)]">Meta · CRM</span>
           </div>
-          <p className="cart-follow-bubble">{FOLLOW_UP_TEMPLATE}</p>
-          {followHref ? (
-            <a
-              href={followHref}
-              target="_blank"
-              rel="noreferrer"
-              aria-disabled={busy}
-              onClick={(event) => {
-                if (busy) {
-                  event.preventDefault();
-                  return;
-                }
-                void onAct(cart.id, "follow");
-              }}
+          <p className="cart-follow-bubble">{CART_FOLLOW_UP_TEMPLATE.body}</p>
+          {canFollow ? (
+            <button
+              type="button"
+              disabled={busy || followedRecently}
+              onClick={() => void onAct(cart.id, "follow")}
               className="cart-follow-cta"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path
-                  fill="currentColor"
-                  d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"
+                  d="M4 12l16-8-6 16-2.5-6.5L4 12Z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
                 />
               </svg>
-              {cart.followUp ? "Volver a acompañar" : "Hacer acompañamiento"}
-            </a>
+              {busy ? "Enviando…" : cart.followUp ? "Reenviar acompañamiento" : "Hacer acompañamiento"}
+            </button>
           ) : (
             <p className="mt-3 text-[12px] text-[var(--admin-muted)]">
               Sin WhatsApp válido: no se puede enviar el acompañamiento.
@@ -422,8 +411,8 @@ function CartDrawer({
           )}
           <p className="mt-2 text-[12px] leading-5 text-[var(--admin-muted)]">
             {cart.followUp
-              ? `Último acompañamiento ${ago(cart.followUp.sentAt)}${cart.followUp.count > 1 ? ` · ${cart.followUp.count} enviados` : ""}.`
-              : "Abre WhatsApp con este mensaje y deja el carrito en seguimiento."}
+              ? `Último acompañamiento ${ago(cart.followUp.sentAt)}${cart.followUp.count > 1 ? ` · ${cart.followUp.count} enviados` : ""}.${followedRecently ? " Puedes reenviarlo 12 h después." : ""}`
+              : "Sale desde el WhatsApp del CRM y deja el carrito en seguimiento. Meta cobra ~COP 46."}
           </p>
         </section>
 

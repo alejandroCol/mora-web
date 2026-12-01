@@ -38,6 +38,14 @@ const TEMPLATES = [
       "Hola, soy Lina del equipo de Mora Ring. Vi tu mensaje, ¿deseas que continuemos con el proceso de compra?",
   },
   {
+    name: "acompanamiento_carrito",
+    label: "Acompañamiento",
+    desk: "sales",
+    category: "MARKETING",
+    body:
+      "¡Hola! 💜 Vimos que estabas a punto de llevarte tu Mora Ring y queríamos saber si podemos ayudarte con algo. ✨ ¿Tienes alguna duda sobre el producto, las tallas o el proceso de compra? ¡Estamos aquí para acompañarte! 🫶🏻",
+  },
+  {
     name: "talla_pendiente",
     label: "Talla pendiente",
     desk: "sales",
@@ -68,6 +76,23 @@ const TEMPLATES = [
     desk: "creators",
     category: "MARKETING",
     body: "¡Hola, {{1}}! 💜\n\nSoy Lina del equipo de Mora Ring, un gusto saludarte.",
+    examples: ["Ana"],
+  },
+  {
+    name: "buenos_dias_creadora",
+    label: "Buenos días",
+    desk: "creators",
+    category: "MARKETING",
+    body: "Hola {{1}}, buenos días 💜",
+    examples: ["Ana"],
+  },
+  {
+    name: "propuesta_creadora",
+    label: "¿Te interesa la propuesta?",
+    desk: "creators",
+    category: "MARKETING",
+    body:
+      "Hola {{1}}, ¿cómo estás? Soy Lina, del equipo Mora Ring 💜 Quería saber si estás interesada en nuestra propuesta ✨",
     examples: ["Ana"],
   },
   {

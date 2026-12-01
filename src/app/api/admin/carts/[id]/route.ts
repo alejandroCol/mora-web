@@ -2,10 +2,10 @@ import type { CartOfferKind } from "@/commerce/types";
 import { jsonError, requirePermission } from "@/server/adminAuth";
 import {
   dismissAbandonedCart,
-  markCartFollowUp,
   offerAbandonedDiscount,
   remindAbandonedCart,
 } from "@/server/abandonedCarts";
+import { sendCartFollowUp } from "@/server/cartFollowUp";
 import { abandonedCheckoutUrl, abandonedResumeUrl } from "@/server/email";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -32,8 +32,11 @@ export async function PATCH(request: Request, ctx: Ctx) {
     }
 
     if (body.action === "follow") {
-      const cart = await markCartFollowUp(id, staff.uid);
-      return Response.json({ ok: true, cart });
+      const { cart, conversationId } = await sendCartFollowUp(id, {
+        uid: staff.uid,
+        name: staff.name || staff.email,
+      });
+      return Response.json({ ok: true, cart, conversationId });
     }
 
     if (body.action !== "offer" || !body.kind || body.value == null) {

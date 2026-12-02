@@ -267,6 +267,23 @@ function ascii(value: string, max: number) {
     .slice(0, max);
 }
 
+/**
+ * `invoice` que se manda a Sistecrédito. Con `_` el medio de pago responde 709
+ * (ErrorRequestingTransactionToPaymentMethod) en producción, no 711: viaja con `-`.
+ */
+export function sistecreditoInvoice(reference: string) {
+  return reference.replace(/_/g, "-");
+}
+
+/** Referencia del intent a partir del `invoice` que devuelve Sistecrédito. */
+export function referenceFromSistecreditoInvoice(invoice: string) {
+  return invoice.trim().replace(/-/g, "_");
+}
+
+export function isSistecreditoInvoiceOf(invoice: string | undefined, reference: string) {
+  return Boolean(invoice) && referenceFromSistecreditoInvoice(invoice!) === reference;
+}
+
 function docType(value: string | undefined) {
   const normalized = (value ?? "CC").trim().toUpperCase();
   if (normalized === "PP" || normalized === "PASAPORTE") return "PA";
@@ -299,7 +316,7 @@ export async function createSistecreditoTransaction(input: {
   const tx = await call("/pay/create", {
     method: "POST",
     body: JSON.stringify({
-      invoice: reference,
+      invoice: sistecreditoInvoice(reference),
       description: ascii(`Mora Ring ${order.orderNumber}`, 60),
       paymentMethod: {
         paymentMethodId: paymentMethodId(),

@@ -27,8 +27,10 @@ import {
   createSistecreditoTransaction,
   getSistecreditoTransaction,
   isOwnSistecreditoTransaction,
+  isSistecreditoInvoiceOf,
   isTerminalSistecreditoStatus,
   readSistecreditoNotification,
+  referenceFromSistecreditoInvoice,
   resolveSistecreditoSandbox,
   sistecreditoOrderStatus,
   sistecreditoStatusOf,
@@ -517,7 +519,9 @@ export async function syncSistecreditoReference(reference: string) {
   };
   if (!intent?.providerTransactionId) return pending;
   const tx = await getSistecreditoTransaction(intent.providerTransactionId);
-  if (!tx || tx.invoice !== reference || !isOwnSistecreditoTransaction(tx)) return pending;
+  if (!tx || !isSistecreditoInvoiceOf(tx.invoice, reference) || !isOwnSistecreditoTransaction(tx)) {
+    return pending;
+  }
   const status = sistecreditoStatusOf(tx);
   const applied = await applySistecreditoTransaction(tx, reference);
   return {
@@ -553,8 +557,11 @@ export async function handleSistecreditoEvent(request: Request) {
   if (!event) return Response.json({ ok: true, ignored: "empty" });
 
   const extra = event.extraData ?? {};
-  let reference =
-    event.invoice || (typeof extra.reference === "string" ? extra.reference.trim() : "");
+  let reference = event.invoice
+    ? referenceFromSistecreditoInvoice(event.invoice)
+    : typeof extra.reference === "string"
+      ? extra.reference.trim()
+      : "";
   if (!reference) {
     reference = (await getPaymentIntentByTransactionId(event._id))?.reference ?? "";
   }
@@ -573,7 +580,7 @@ export async function handleSistecreditoEvent(request: Request) {
 
   try {
     const tx = await getSistecreditoTransaction(event._id);
-    if (!tx || tx.invoice !== reference || !isOwnSistecreditoTransaction(tx)) {
+    if (!tx || !isSistecreditoInvoiceOf(tx.invoice, reference) || !isOwnSistecreditoTransaction(tx)) {
       return Response.json({ ok: true, ignored: "not_confirmed" });
     }
     await applySistecreditoTransaction(tx, reference);

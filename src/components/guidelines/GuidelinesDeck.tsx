@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { isPrivilegedRole } from "@/commerce/roles";
 import { AdminAuthProvider, useAdminAuth } from "@/components/admin/AdminAuth";
 import { BrandLoader } from "@/components/brand/BrandLoader";
@@ -20,6 +27,25 @@ export function GuidelinesDeck() {
       <Gate />
     </AdminAuthProvider>
   );
+}
+
+const noop = () => () => {};
+
+/** Vista de quien entra con el enlace compartido: sin cuenta y sin volver al panel. */
+export function GuidelinesShared() {
+  const mounted = useSyncExternalStore(
+    noop,
+    () => true,
+    () => false,
+  );
+  if (!mounted) {
+    return (
+      <main className="gl-gate">
+        <BrandLoader label="Abriendo la guía" />
+      </main>
+    );
+  }
+  return <GuidelinesSlides shared />;
 }
 
 function Gate() {
@@ -70,7 +96,7 @@ function fit() {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-export function GuidelinesSlides() {
+export function GuidelinesSlides({ shared = false }: { shared?: boolean }) {
   const [index, setIndex] = useState(readHash);
   const [dir, setDir] = useState<"next" | "prev">("next");
   const [scale, setScale] = useState(fit);
@@ -259,9 +285,11 @@ export function GuidelinesSlides() {
             )}
           </svg>
         </button>
-        <Link href="/superadmin/creadores" className="gl-ctl gl-ctl-text">
-          Panel
-        </Link>
+        {shared ? null : (
+          <Link href="/superadmin/creadores" className="gl-ctl gl-ctl-text">
+            Panel
+          </Link>
+        )}
       </nav>
 
       <p className="gl-rotate">Gira el celular para verla grande.</p>

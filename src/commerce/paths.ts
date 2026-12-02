@@ -39,6 +39,8 @@ export const COLLECTIONS = {
   gifts: "gifts",
   /** Pedidos compartidos por enlace (`{código}`). Solo los productos. Solo Admin SDK. */
   sharedCarts: "sharedCarts",
+  /** Enlaces para ver /guidelines sin cuenta (`{código}`). Solo Admin SDK. */
+  guidelineShares: "guidelineShares",
 } as const;
 
 export const DOCS = {

@@ -6,6 +6,7 @@ import { foldSearch } from "@/crm/search";
 import { formatFollowers, type CreatorRecordView } from "@/lib/creatorApplication";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { useAdminAuth } from "./AdminAuth";
+import { GuidelinesShareCard } from "./GuidelinesShareCard";
 
 function when(value: string) {
   const date = new Date(value);
@@ -110,6 +111,7 @@ export function CreadoresView() {
       <p className="mt-2 text-[15px] text-[#6e6e73]">
         {error || (creators?.length ? `${creators.length} postulaciones` : "Todavía no hay registros.")}
       </p>
+      <GuidelinesShareCard />
       {creators?.length ? (
         <input
           value={query}

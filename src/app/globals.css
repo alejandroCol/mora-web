@@ -3162,10 +3162,6 @@ body {
   .look-hit {
     display: none;
   }
-
-  .look-ring canvas {
-    pointer-events: none;
-  }
 }
 
 .look-hit-prev {
@@ -3189,6 +3185,62 @@ body {
   display: grid;
   place-items: center;
   padding: calc(3.5rem + env(safe-area-inset-top)) 0 0;
+}
+
+/* La caja es la del lienzo 3D que reemplaza: el recorte va centrado y su alto es fracción del alto. */
+.ring-still {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  max-width: 34rem;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ring-still-crop {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: var(--ring-still-h);
+  aspect-ratio: var(--ring-still-aspect);
+  transform: translate(-50%, -50%);
+}
+
+.ring-still-float,
+.ring-still-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ring-still-float {
+  animation: ring-still-float var(--ring-float-half) cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+}
+
+.ring-still-float .ring-still-layer {
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+.ring-still-float .ring-still-layer.on {
+  opacity: 1;
+}
+
+@keyframes ring-still-float {
+  from {
+    transform: translateY(var(--ring-float));
+  }
+  to {
+    transform: translateY(calc(var(--ring-float) * -1));
+  }
+}
+
+@media (min-width: 1024px) {
+  .ring-still-crop {
+    transform: translate(-50%, -50%) scale(var(--ring-still-desktop));
+  }
 }
 
 .look-card {
@@ -3389,7 +3441,8 @@ body {
   .look-stage,
   .look-slide,
   .look-rail,
-  .look-thumb {
+  .look-thumb,
+  .ring-still-float {
     animation: none;
     transition: none;
   }

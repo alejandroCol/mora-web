@@ -13,6 +13,7 @@ import dynamic from "next/dynamic";
 import { Canvas } from "@react-three/fiber";
 import { gaException } from "@/insights/ga";
 import type { FinishId, ModelId } from "@/lib/catalog";
+import { DETAIL_CAMERA } from "./pose";
 import { RingIntro } from "./RingIntro";
 
 let webgl: boolean | null = null;
@@ -124,7 +125,7 @@ export function RingCanvas({
       <RingGuard onFail={onFail}>
         <Canvas
           frameloop={onScreen ? "always" : "never"}
-          camera={{ position: [0, floatOnly ? -0.06 : 0.12, 3.55], fov: 28 }}
+          camera={floatOnly ? DETAIL_CAMERA : { position: [0, 0.12, 3.55], fov: 28 }}
           dpr={[1, 1.8]}
           gl={{ antialias: true, alpha: true }}
           style={{ background: "transparent" }}

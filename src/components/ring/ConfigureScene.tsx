@@ -87,6 +87,8 @@ type ConfigureSceneProps = {
   modelId?: ModelId;
   scale?: number;
   floatOnly?: boolean;
+  /** Captura de las imágenes de la ficha (`/dev/ring-stills`): quieto, anillo y sombra por separado. */
+  still?: "ring" | "shadow";
 };
 
 export function ConfigureScene({
@@ -94,6 +96,7 @@ export function ConfigureScene({
   modelId = "aero",
   scale = 0.9,
   floatOnly = false,
+  still,
 }: ConfigureSceneProps) {
   const pose = floatOnly ? DETAIL_POSE : RING_POSE;
   const { scene } = useGLTF(MODEL_PATH);
@@ -138,6 +141,21 @@ export function ConfigureScene({
     });
     normals.current = shellNormals(cloned, shells);
     applyFinish(surface.current, normals.current, applied);
+
+    if (still === "shadow") {
+      // ContactShadows dibuja su pasada con su propio material: el anillo sigue haciendo sombra sin pintarse.
+      cloned.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const raw = child.material;
+        const hidden = (Array.isArray(raw) ? raw : [raw]).map((material) => {
+          const copy = material.clone();
+          copy.colorWrite = false;
+          copy.depthWrite = false;
+          return copy;
+        });
+        child.material = Array.isArray(raw) ? hidden : hidden[0];
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- cloned scene only
   }, [cloned]);
 
@@ -173,7 +191,7 @@ export function ConfigureScene({
   };
 
   useFrame((state, delta) => {
-    if (!group.current) return;
+    if (!group.current || still) return;
     if (pose.spin) group.current.rotation.y += delta * pose.spin;
     group.current.position.y =
       Math.sin(state.clock.elapsedTime * pose.floatSpeed) * pose.float;
@@ -216,14 +234,16 @@ export function ConfigureScene({
           </group>
         </Center>
       </group>
-      <ContactShadows
-        position={[0, -0.52 * (scale / 1.08), 0]}
-        opacity={0.14}
-        scale={4.2}
-        blur={3.4}
-        far={2.2}
-        color="#1c1830"
-      />
+      {still === "ring" ? null : (
+        <ContactShadows
+          position={[0, -0.52 * (scale / 1.08), 0]}
+          opacity={0.14}
+          scale={4.2}
+          blur={3.4}
+          far={2.2}
+          color="#1c1830"
+        />
+      )}
       <Environment preset="studio" environmentIntensity={light.environment} />
     </>
   );

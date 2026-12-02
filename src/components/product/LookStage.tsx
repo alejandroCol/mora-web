@@ -1,9 +1,9 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useHorizontalSwipe } from "@/lib/useHorizontalSwipe";
 import type { GalleryImage } from "@/commerce/types";
+import { RingStill } from "@/components/product/RingStill";
 import {
   defaultGalleryImages,
   finishLabel,
@@ -14,11 +14,6 @@ import {
 } from "@/lib/catalog";
 import { useInsightImage } from "@/insights/client";
 import { useMoraStore } from "@/lib/store";
-
-const RingCanvas = dynamic(
-  () => import("@/components/ring/RingCanvas").then((mod) => mod.RingCanvas),
-  { ssr: false },
-);
 
 type LookImage = { id: string; src: string; alt: string };
 type StageItem =
@@ -73,7 +68,6 @@ export function LookStage({
     setIndex(0);
     setPrev(null);
   }
-  const [desktop, setDesktop] = useState(false);
   const [railOut, setRailOut] = useState(false);
   const [fill, setFill] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -82,7 +76,7 @@ export function LookStage({
   const [ringFailed, setRingFailed] = useState(false);
   const images = asLooks(modelId, finishId, remote, galleryReady);
 
-  // Sin 3D (sin WebGL o sin modelo) la galería arranca en la primera foto: nadie se queda sin anillo.
+  // Si la imagen del anillo no carga, la galería arranca en la primera foto: nadie se queda sin anillo.
   const items: StageItem[] = [
     ...(ringFailed && images.length ? [] : [{ id: "ring", kind: "ring" } as const]),
     ...images.map((image) => ({ ...image, kind: "photo" as const })),
@@ -91,14 +85,6 @@ export function LookStage({
     setPrev(null);
     setIndex(0);
     setRingFailed(true);
-  }, []);
-
-  useEffect(() => {
-    const query = window.matchMedia("(min-width: 1024px)");
-    const sync = () => setDesktop(query.matches);
-    sync();
-    query.addEventListener("change", sync);
-    return () => query.removeEventListener("change", sync);
   }, []);
 
   useEffect(() => {
@@ -145,7 +131,7 @@ export function LookStage({
       return;
     }
 
-    const media = stage.querySelector<HTMLElement>(".look-photo, .look-ring canvas");
+    const media = stage.querySelector<HTMLElement>(".look-photo, .ring-still");
     const box = stage.getBoundingClientRect();
     const enter = 96;
     const leave = 72;
@@ -215,7 +201,7 @@ export function LookStage({
     const later = window.setTimeout(sync, 120);
     const observer = new ResizeObserver(sync);
     observer.observe(stage);
-    const media = stage.querySelector(".look-photo, .look-ring canvas");
+    const media = stage.querySelector(".look-photo, .ring-still");
     if (media) observer.observe(media);
     window.addEventListener("resize", sync);
     return () => {
@@ -265,13 +251,10 @@ export function LookStage({
 
         {current.kind === "ring" ? (
           <div className={`look-ring ${prev != null ? "look-fade-in" : ""}`}>
-            <RingCanvas
-              configure
-              floatOnly
+            <RingStill
               modelId={modelId}
               finishId={finishId}
-              scale={desktop ? 0.62 : 0.66}
-              className="h-full w-full max-w-[34rem]"
+              alt={`Mora ${model.name} ${finishLabel(modelId, finishId)}`}
               onFail={onRingFail}
             />
           </div>
@@ -296,7 +279,7 @@ export function LookStage({
                 type="button"
                 aria-label={
                   item.kind === "ring"
-                    ? `Mora ${model.name} en 3D`
+                    ? `Mora ${model.name} ${finishLabel(modelId, finishId)}`
                     : `${item.alt}, foto ${itemIndex + (items[0]?.kind === "ring" ? 0 : 1)}`
                 }
                 aria-current={on || undefined}

@@ -11,13 +11,16 @@ import {
 import { adminDb } from "@/lib/firebaseAdmin";
 import {
   CASE_OFFER_ACTIONS,
+  COMBO_OFFER_ACTIONS,
   FUNNEL_COPY,
   FUNNEL_STEPS,
   PROMO_ACTIONS,
   type CaseOfferAction,
+  type ComboOfferAction,
   type FunnelStep,
   type InsightAdvice,
   type InsightCaseOffer,
+  type InsightComboOffer,
   type InsightEvent,
   type InsightFunnelRow,
   type InsightImageKind,
@@ -48,6 +51,7 @@ type DailyDoc = {
   >;
   funnel?: Record<string, { events?: number; visitors?: number }>;
   caseOffer?: Record<string, { events?: number; visitors?: number }>;
+  comboOffer?: Record<string, { events?: number; visitors?: number }>;
 };
 
 function bogotaDay(ms = Date.now()) {
@@ -86,6 +90,10 @@ function isCaseOfferAction(value: unknown): value is CaseOfferAction {
   return CASE_OFFER_ACTIONS.includes(value as CaseOfferAction);
 }
 
+function isComboOfferAction(value: unknown): value is ComboOfferAction {
+  return COMBO_OFFER_ACTIONS.includes(value as ComboOfferAction);
+}
+
 function isPromoAction(value: unknown): value is PromoAction {
   return PROMO_ACTIONS.includes(value as PromoAction);
 }
@@ -97,6 +105,7 @@ function isModelId(value: string): value is ModelId {
 function productNameOf(id: string, fallback?: string) {
   if (isModelId(id)) return products[id].name;
   if (id === "case") return "Case";
+  if (id === "combo") return "Combo Regalo";
   return cleanText(fallback, 40) || id;
 }
 
@@ -119,6 +128,11 @@ function normalize(event: InsightEvent | undefined): InsightEvent | null {
   if (event.name === "case_offer") {
     return isCaseOfferAction(event.action)
       ? { name: "case_offer", action: event.action }
+      : null;
+  }
+  if (event.name === "combo_offer") {
+    return isComboOfferAction(event.action)
+      ? { name: "combo_offer", action: event.action }
       : null;
   }
   if (event.name === "promo") {
@@ -269,6 +283,14 @@ export async function ingestInsights(input: {
         );
         continue;
       }
+      if (event.name === "combo_offer") {
+        bump(
+          `comboOffer:${event.action}`,
+          `comboOffer.${event.action}.events`,
+          `comboOffer.${event.action}.visitors`,
+        );
+        continue;
+      }
       // Los toques de la promoción solo viven en el documento de su edición.
       if (event.name === "promo") continue;
 
@@ -330,7 +352,15 @@ export async function ingestInsights(input: {
     }
 
     if (!dailySnap.exists) {
-      tx.set(dailyRef, { date, visitors: 0, products: {}, images: {}, funnel: {}, caseOffer: {} });
+      tx.set(dailyRef, {
+        date,
+        visitors: 0,
+        products: {},
+        images: {},
+        funnel: {},
+        caseOffer: {},
+        comboOffer: {},
+      });
     }
     tx.update(dailyRef, patch);
     tx.set(
@@ -501,6 +531,23 @@ function adviceFor(report: Omit<InsightsReport, "advice">): InsightAdvice[] {
       text: `Vieron el Case y pocos siguieron a pagar (${offer.paid} de ${offer.shown}). Revisa si el aviso frena el último paso.`,
     });
   }
+  const combo = report.comboOffer;
+  if (combo.shown >= 10 && combo.openRate < 5) {
+    notes.push({
+      tone: "product",
+      text: `La franja del Combo Regalo casi no se abre (${combo.opened} de ${combo.shown}). Prueba otra foto o copy.`,
+    });
+  } else if (combo.noRing >= 3) {
+    notes.push({
+      tone: "product",
+      text: `${combo.noRing} personas quisieron el Combo Regalo antes de elegir anillo. Es una buena señal para empujarlo.`,
+    });
+  } else if (combo.shown >= 10 && combo.addRate >= 8) {
+    notes.push({
+      tone: "product",
+      text: `El Combo Regalo se está sumando: ${combo.added} de ${combo.shown} lo agregaron.`,
+    });
+  }
   if (!notes.length) {
     notes.push({
       tone: "drop",
@@ -531,6 +578,10 @@ export async function loadInsights(days = 30): Promise<InsightsReport> {
   const caseOfferMap = new Map<CaseOfferAction, { events: number; visitors: number }>();
   for (const action of CASE_OFFER_ACTIONS) {
     caseOfferMap.set(action, { events: 0, visitors: 0 });
+  }
+  const comboOfferMap = new Map<ComboOfferAction, { events: number; visitors: number }>();
+  for (const action of COMBO_OFFER_ACTIONS) {
+    comboOfferMap.set(action, { events: 0, visitors: 0 });
   }
   let visitors = 0;
 
@@ -575,6 +626,12 @@ export async function loadInsights(days = 30): Promise<InsightsReport> {
     for (const action of CASE_OFFER_ACTIONS) {
       const row = day.caseOffer?.[action];
       const current = caseOfferMap.get(action)!;
+      current.events += Number(row?.events ?? 0);
+      current.visitors += Number(row?.visitors ?? 0);
+    }
+    for (const action of COMBO_OFFER_ACTIONS) {
+      const row = day.comboOffer?.[action];
+      const current = comboOfferMap.get(action)!;
       current.events += Number(row?.events ?? 0);
       current.visitors += Number(row?.visitors ?? 0);
     }
@@ -627,6 +684,21 @@ export async function loadInsights(days = 30): Promise<InsightsReport> {
     dismissRate: pct(dismissed, shown),
     payRate: pct(offerPaid, shown),
   };
+  const combo = (action: ComboOfferAction) => comboOfferMap.get(action)!;
+  const comboShown = combo("shown").visitors;
+  const comboOffer: InsightComboOffer = {
+    shown: comboShown,
+    opened: combo("open").visitors,
+    pieces: combo("piece").events,
+    zooms: combo("zoom").events,
+    added: combo("add").visitors,
+    noRing: combo("no_ring").visitors,
+    removed: combo("remove").visitors,
+    paid: combo("pay").visitors,
+    openRate: pct(combo("open").visitors, comboShown),
+    addRate: pct(combo("add").visitors, comboShown),
+    payRate: pct(combo("pay").visitors, comboShown),
+  };
   const topProduct =
     productRows.find((row) => row.viewers > 0 || row.views > 0) ?? null;
   const topImage = imageRows[0] && imageRows[0].views > 0 ? imageRows[0] : null;
@@ -641,6 +713,7 @@ export async function loadInsights(days = 30): Promise<InsightsReport> {
     topProduct,
     topImage,
     caseOffer,
+    comboOffer,
   };
 
   return { ...draft, advice: adviceFor(draft) };

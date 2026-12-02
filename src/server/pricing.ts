@@ -11,6 +11,7 @@ import {
   PRICE_MAX_COP,
   PRICE_MIN_COP,
   PRICING_KEYS,
+  PRICING_LABEL,
   type Pricing,
   type PricingKey,
 } from "@/commerce/pricing";
@@ -56,7 +57,7 @@ function strictPrice(key: PricingKey, value: unknown) {
   if (price == null) {
     throw Object.assign(
       new Error(
-        `El precio de ${key === "case" ? "Mora Case" : key === "aero" ? "Mora Pro" : "Mora Ultra"} debe estar entre ${PRICE_MIN_COP.toLocaleString("es-CO")} y ${PRICE_MAX_COP.toLocaleString("es-CO")} COP.`,
+        `El precio de ${PRICING_LABEL[key].name} debe estar entre ${PRICE_MIN_COP.toLocaleString("es-CO")} y ${PRICE_MAX_COP.toLocaleString("es-CO")} COP.`,
       ),
       { status: 400 },
     );

@@ -1,9 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { isCaseLine, lineFinishTitle, lineName, linePhoto, lineSwatch } from "@/commerce/lines";
+import { isAccessoryLine, lineFinishTitle, lineName, linePhoto, lineSwatch } from "@/commerce/lines";
 import { isSizePending, sizeCopy } from "@/commerce/sizing";
-import type { CatalogId, SizingMethod } from "@/commerce/types";
+import type { CatalogId, LineKind, SizingMethod } from "@/commerce/types";
 import {
   finishLabel,
   finishes,
@@ -14,7 +14,7 @@ import {
 import { useLookPhoto } from "./useLookPhoto";
 
 type Line = {
-  kind?: "ring" | "case";
+  kind?: LineKind;
   modelId: CatalogId;
   finishId: string;
   size: number;
@@ -68,7 +68,7 @@ function LineThumb({
   line: Line;
   size?: "sm" | "md" | "lg";
 }) {
-  if (isCaseLine(line)) {
+  if (isAccessoryLine(line)) {
     const src = linePhoto(line);
     return (
       <span className={`ring-thumb ring-thumb-${size}`} aria-hidden>
@@ -105,7 +105,7 @@ export function CartLineVisual({
   /** Checkout: la talla con medidor va como etiqueta aparte, no en la línea de color. */
   kitTag?: boolean;
 }) {
-  const accessory = isCaseLine(line);
+  const accessory = isAccessoryLine(line);
   const kitPending = kitTag && !accessory && isSizePending(line);
   return (
     <div className={`cart-line ${compact ? "cart-line-compact" : ""}`}>

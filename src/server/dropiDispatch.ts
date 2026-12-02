@@ -1,3 +1,4 @@
+import { isAccessoryLine } from "@/commerce/lines";
 import type { MoraOrder } from "@/commerce/types";
 import {
   createDropiOrder,
@@ -42,7 +43,7 @@ function requireDropi() {
 
 function ringPieces(order: MoraOrder) {
   const rings = order.items
-    .filter((item) => item.kind !== "case" && item.modelId !== "case")
+    .filter((item) => !isAccessoryLine(item))
     .reduce((sum, item) => sum + Math.max(1, Math.round(item.qty)), 0);
   return Math.max(1, rings);
 }

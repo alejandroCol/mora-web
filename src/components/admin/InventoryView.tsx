@@ -13,10 +13,11 @@ import {
   type Pricing,
   type PricingKey,
 } from "@/commerce/pricing";
-import { availableUnits, caseSku, inventorySku } from "@/commerce/sku";
+import { availableUnits, caseSku, comboSku, inventorySku } from "@/commerce/sku";
 import { SCARCITY_MAX, leftLabel, type ScarcityNote } from "@/commerce/scarcity";
 import type { InventoryDoc } from "@/commerce/types";
 import { CASE_COLOR_LIST, type CaseColorId } from "@/lib/cases";
+import { COMBO_PIECES, COMBO_PRODUCT } from "@/lib/combo";
 import { catalog, finishLabel, formatMoney, productTitle, resolveFinish, type RingProduct } from "@/lib/catalog";
 import { useAdminAuth } from "./AdminAuth";
 
@@ -204,7 +205,7 @@ export function InventoryView() {
 
       <section>
         <SectionTitle title="Precios" hint="Lo que paga el cliente por unidad, antes de envío y descuentos." />
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {PRICING_KEYS.map((key) => (
             <PriceCard
               key={key}
@@ -367,6 +368,71 @@ export function InventoryView() {
             );
           })}
         </ul>
+      </section>
+
+      <section className="admin-sheet">
+        {(() => {
+          const sku = comboSku();
+          const row = bySku.get(sku);
+          const units = row?.units ?? 0;
+          const reserved = row?.reserved ?? 0;
+          const available = availableUnits(units, reserved);
+          return (
+            <>
+              <div className="flex flex-wrap items-end justify-between gap-3 px-4 pt-4 sm:px-5">
+                <div>
+                  <p className="text-[15px] font-medium">{COMBO_PRODUCT.name}</p>
+                  <p className="mt-0.5 text-[12px] text-[var(--admin-muted)]">
+                    {PRICING_LABEL.combo.line} · {pricing ? formatMoney(pricing.combo) : "…"} · una sola
+                    referencia, la caja ya armada
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-[var(--admin-muted)]">
+                    Las unidades son cajas listas para enviar. En 0, la tienda esconde el banner y la
+                    página dice que no hay.
+                  </p>
+                </div>
+                <StockPill available={available} reserved={reserved} />
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-4 px-3 pb-4 sm:px-4">
+                <div className="flex items-center gap-3 rounded-2xl bg-[var(--admin-field)] px-3 py-2.5">
+                  <span
+                    className="h-12 w-12 shrink-0 rounded-xl bg-contain bg-center bg-no-repeat"
+                    style={{ backgroundImage: `url(${COMBO_PRODUCT.hero.src})` }}
+                    aria-hidden
+                  />
+                  <span className="flex min-w-0 flex-col leading-tight">
+                    <span className="text-[13px]">Cajas listas</span>
+                    <span className="text-[11px] text-[var(--admin-muted)]">{available} disponibles</span>
+                  </span>
+                  <UnitsCell
+                    sku={sku}
+                    units={units}
+                    reserved={reserved}
+                    busy={saving === sku}
+                    label={`${COMBO_PRODUCT.name} unidades`}
+                    onSave={saveUnits}
+                    wide
+                  />
+                </div>
+                <ul className="flex flex-wrap gap-2">
+                  {COMBO_PIECES.map((piece) => (
+                    <li
+                      key={piece.id}
+                      className="flex items-center gap-2 rounded-full bg-[var(--admin-field)] py-1 pl-1 pr-3 text-[12px]"
+                    >
+                      <span
+                        className="h-6 w-6 rounded-full bg-cover bg-center"
+                        style={{ backgroundImage: `url(${piece.src})` }}
+                        aria-hidden
+                      />
+                      {piece.title}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </>
+          );
+        })()}
       </section>
 
       {toast ? (

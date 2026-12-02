@@ -199,7 +199,7 @@ export function BuySheet({
         </fieldset>
 
         {model.kind === "ring" ? (
-          <div ref={sizeRef} className="mt-5 sm:mt-6">
+          <div ref={sizeRef} data-size-pick className="mt-5 sm:mt-6">
             <SizeChoice
               sizing={sizing}
               onSizing={(method) => {
@@ -225,6 +225,7 @@ export function BuySheet({
         </div>
       </div>
 
+      {panel ? null : <div className="buy-bar-fade" aria-hidden />}
       <div ref={barRef} className="buy-bar">
         <div className="buy-dock">
           <button type="button" onClick={addToCart} className="buy-cart">

@@ -4,8 +4,20 @@ import { getAnalytics, isSupported, logEvent } from "firebase/analytics";
 import { useEffect } from "react";
 import { getFirebaseApp } from "@/lib/firebase";
 import { inPromoPreview } from "@/lib/promoPreview";
-import type { CaseOfferAction, InsightEvent, InsightImageKind, PromoAction } from "./types";
-import { CASE_OFFER_ACTIONS, FUNNEL_STEPS, PROMO_ACTIONS, type FunnelStep } from "./types";
+import type {
+  CaseOfferAction,
+  ComboOfferAction,
+  InsightEvent,
+  InsightImageKind,
+  PromoAction,
+} from "./types";
+import {
+  CASE_OFFER_ACTIONS,
+  COMBO_OFFER_ACTIONS,
+  FUNNEL_STEPS,
+  PROMO_ACTIONS,
+  type FunnelStep,
+} from "./types";
 
 const VISITOR_KEY = "mora-insight";
 const QUEUE_FLUSH_MS = 900;
@@ -106,6 +118,10 @@ function mirrorFirebase(event: InsightEvent) {
         logEvent(analytics, "case_offer", { action: event.action });
         return;
       }
+      if (event.name === "combo_offer") {
+        logEvent(analytics, "combo_offer", { action: event.action });
+        return;
+      }
       if (event.name === "promo") {
         logEvent(analytics, event.action === "cta" ? "select_promotion" : "view_promotion", {
           promotion_id: promoTag.key,
@@ -191,6 +207,13 @@ export function insightProductCheckout(productId: string, productName: string) {
 export function insightCaseOffer(action: CaseOfferAction) {
   if (!CASE_OFFER_ACTIONS.includes(action)) return;
   enqueue({ name: "case_offer", action }, `case_offer:${action}`);
+}
+
+/** `shown` y `pay` una vez por visita; el resto cada toque (las personas se cuentan en el servidor). */
+export function insightComboOffer(action: ComboOfferAction) {
+  if (!COMBO_OFFER_ACTIONS.includes(action)) return;
+  const unique = action === "shown" || action === "pay";
+  enqueue({ name: "combo_offer", action }, unique ? `combo_offer:${action}` : undefined);
 }
 
 export function insightPromo(action: PromoAction, promo: { key: string; label: string }) {

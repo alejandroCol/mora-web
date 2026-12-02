@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
+import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
 import {
   GIFT_MAX_PER_LINE,
   giftPieces,
@@ -26,7 +27,7 @@ import {
   type ModelId,
 } from "@/lib/catalog";
 
-type ProductPick = ModelId | "case";
+type ProductPick = ModelId | "case" | "combo";
 type Who = "chat" | "person";
 
 const LOW_STOCK = 3;
@@ -102,7 +103,8 @@ export function GiftForm({
   }, [authorizedFetch, reload]);
 
   const isCase = product === "case";
-  const model = isCase ? null : products[product];
+  const isCombo = product === "combo";
+  const model = isCase || isCombo ? null : products[product];
 
   /** Unidades libres de una referencia, descontando lo que ya va en este regalo. */
   function left(sku: string | null) {
@@ -122,12 +124,22 @@ export function GiftForm({
         sizing: "self",
         qty: 1,
       }
+    : isCombo
+      ? {
+          key: comboLineKey(),
+          kind: "combo",
+          modelId: "combo",
+          finishId: COMBO_PRODUCT.variant,
+          size: 0,
+          sizing: "self",
+          qty: 1,
+        }
     : size === null
       ? null
       : {
-          key: cartLineKey(product, finishId, size),
+          key: cartLineKey(product as ModelId, finishId, size),
           kind: "ring",
-          modelId: product,
+          modelId: product as ModelId,
           finishId,
           size,
           sizing: "self",
@@ -336,17 +348,33 @@ export function GiftForm({
           >
             Mora Case
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isCombo}
+            className={isCombo ? "is-on" : ""}
+            onClick={() => setProduct("combo")}
+          >
+            Combo Regalo
+          </button>
         </div>
 
-        <p className="sale-label">
+        {isCombo ? (
+          <p className="sale-label">
+            Una sola referencia · <strong>{COMBO_PRODUCT.contents}</strong>
+          </p>
+        ) : null}
+        <p className="sale-label" hidden={isCombo}>
           Color ·{" "}
           <strong>
             {isCase
               ? CASE_COLOR_LIST.find((item) => item.id === caseColorId)?.title
-              : finishLabel(product as ModelId, finishId)}
+              : isCombo
+                ? ""
+                : finishLabel(product as ModelId, finishId)}
           </strong>
         </p>
-        <div className="sale-swatches">
+        <div className="sale-swatches" hidden={isCombo}>
           {isCase
             ? CASE_COLOR_LIST.map((item) => {
                 const free = left(`case__${item.id}`);
@@ -364,7 +392,7 @@ export function GiftForm({
                   </button>
                 );
               })
-            : model!.finishes.map((id) => (
+            : (model?.finishes ?? []).map((id) => (
                 <button
                   key={id}
                   type="button"

@@ -1,5 +1,6 @@
 import type { AccessoryId, CaseColorId } from "@/lib/cases";
 import type { FinishId, ModelId } from "@/lib/catalog";
+import type { ComboVariantId } from "@/lib/combo";
 import type { InvoiceSnapshot } from "@/invoices/types";
 import type { OrderPromo } from "./promos";
 
@@ -34,9 +35,12 @@ export type OrderChannel = "online" | "manual" | "whatsapp" | "instagram";
 export type ShippingFuente = "heka" | "envia" | "estatico";
 export type EnviaCarrier = "coordinadora" | "servientrega" | "deprisa";
 
+/** Tipo de pieza en el carrito. Sin valor = anillo (líneas anteriores al campo). */
+export type LineKind = "ring" | "case" | "combo";
+
 export type CartLine = {
   key: string;
-  kind?: "ring" | "case";
+  kind?: LineKind;
   modelId: CatalogId;
   finishId: string;
   size: number;
@@ -340,9 +344,9 @@ export type MoraOrder = {
 
 export type InventoryDoc = {
   sku: string;
-  /** `aero` / `titan` con talla, o `case` por color (sin talla). */
+  /** `aero` / `titan` con talla, `case` por color (sin talla) o `combo` (una sola referencia). */
   modelId: CatalogId;
-  finishId: FinishId | CaseColorId;
+  finishId: FinishId | CaseColorId | ComboVariantId;
   size?: number;
   units: number;
   reserved: number;

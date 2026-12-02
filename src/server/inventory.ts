@@ -1,10 +1,12 @@
 import { FieldValue, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { CASE_PRODUCT } from "@/lib/cases";
 import { catalog } from "@/lib/catalog";
+import { COMBO_PRODUCT } from "@/lib/combo";
 import { COLLECTIONS } from "@/commerce/paths";
 import {
   availableUnits,
   caseSku,
+  comboSku,
   inventoryLabel,
   inventorySku,
   parseInventorySku,
@@ -14,6 +16,8 @@ import { adminDb } from "@/lib/firebaseAdmin";
 
 const DEFAULT_UNITS = 50;
 const DEFAULT_CASE_UNITS = 50;
+/** El combo se arma a mano: nace en 0 y el equipo pone las cajas que tenga listas. */
+const DEFAULT_COMBO_UNITS = 0;
 
 export function inventoryRef(db: Firestore, sku: string) {
   return db.collection(COLLECTIONS.inventory).doc(sku);
@@ -74,12 +78,29 @@ export async function seedInventoryIfNeeded(db: Firestore) {
     batch.set(inventoryRef(db, sku), data, { merge: true });
     writes += 1;
   }
+  {
+    const sku = comboSku();
+    const current = have.get(sku);
+    if (!current) {
+      const data: InventoryDoc = {
+        sku,
+        modelId: "combo",
+        finishId: COMBO_PRODUCT.variant,
+        units: DEFAULT_COMBO_UNITS,
+        reserved: 0,
+        updatedAt: now,
+        managed: false,
+      };
+      batch.set(inventoryRef(db, sku), data, { merge: true });
+      writes += 1;
+    }
+  }
   if (writes > 0) await batch.commit();
 }
 
 export async function setInventoryUnits(sku: string, units: number) {
   const parsed = parseInventorySku(sku);
-  if (!parsed || (parsed.modelId !== "case" && !parsed.size)) {
+  if (!parsed || (parsed.modelId !== "case" && parsed.modelId !== "combo" && !parsed.size)) {
     throw new Error("Esa referencia no existe.");
   }
   const db = adminDb();

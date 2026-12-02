@@ -2,10 +2,13 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { CASE_PRODUCT, casePath } from "@/lib/cases";
 import { PromoPrice } from "@/components/promo/PromoPrice";
 import { useCaseColors, usePricing } from "@/components/sales/SalesProvider";
+
+/** Altura de cada ficha, en %: un vaivén suave que se repite. */
+const TILE_Y = [-50, -54, -49, -51, -46, -52, -48, -53];
 
 export function CaseCollage() {
   const stage = useRef<HTMLDivElement>(null);
@@ -64,7 +67,16 @@ export function CaseCollage() {
           {colors.map((item, index) => (
             <span
               key={item.id}
-              className={`case-collage-tile case-collage-tile-${index}`}
+              className="case-collage-tile"
+              style={
+                {
+                  "--i": index,
+                  "--n": colors.length,
+                  "--y": `${TILE_Y[index % TILE_Y.length]}%`,
+                  // El del centro arriba; hacia los bordes van quedando detrás.
+                  zIndex: colors.length - Math.abs(index - Math.floor(colors.length / 2)),
+                } as CSSProperties
+              }
             >
               <span className="case-collage-tile-inner">
                 <Image

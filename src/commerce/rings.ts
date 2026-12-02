@@ -9,6 +9,7 @@ import {
   type FinancePurchaseOrder,
 } from "@/commerce/finance";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
+import { isAccessoryLine } from "@/commerce/lines";
 import type { MoraOrder, OrderStatus, PaymentMethod } from "@/commerce/types";
 import { catalog, products, type ModelId } from "@/lib/catalog";
 
@@ -306,7 +307,7 @@ export function filterSoldOrders(orders: MoraOrder[], month?: string) {
 
 export function soldUnitsOf(order: Pick<MoraOrder, "items">, modelId?: ModelId) {
   return order.items.reduce((sum, item) => {
-    if (item.kind === "case" || item.modelId === "case") return sum;
+    if (isAccessoryLine(item)) return sum;
     if (modelId && item.modelId !== modelId) return sum;
     return sum + Math.max(0, Math.round(item.qty || 0));
   }, 0);
@@ -314,7 +315,7 @@ export function soldUnitsOf(order: Pick<MoraOrder, "items">, modelId?: ModelId) 
 
 export function soldRevenueOf(order: Pick<MoraOrder, "items">, modelId?: ModelId) {
   return order.items.reduce((sum, item) => {
-    if (item.kind === "case" || item.modelId === "case") {
+    if (isAccessoryLine(item)) {
       return modelId ? sum : sum + asCop(item.unitPrice) * Math.max(0, Math.round(item.qty || 0));
     }
     if (modelId && item.modelId !== modelId) return sum;

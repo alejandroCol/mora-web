@@ -213,6 +213,7 @@ export function CartButton() {
       type="button"
       onClick={toggleCart}
       aria-label={count > 0 ? `Carrito, ${count}` : "Carrito"}
+      data-cart-button
       className="relative text-ink transition-opacity hover:opacity-55"
     >
       <IconCart className="h-[19px] w-[19px] sm:h-5 sm:w-5" />

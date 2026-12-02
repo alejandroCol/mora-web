@@ -2,6 +2,7 @@
 
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
+import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
 import { cartCount, discountOf, subtotalOf } from "@/commerce/cartMath";
 import { DOCUMENT_TYPES } from "@/commerce/labels";
 import { cartHasRing, isCaseLine, lineSwatch, lineUnitPrice } from "@/commerce/lines";
@@ -39,7 +40,7 @@ import { formatoDepartamentoEtiqueta } from "@/lib/colombiaGeo";
 import { siteUrl } from "@/lib/site";
 import { usePricing } from "@/components/sales/SalesProvider";
 
-type ProductPick = ModelId | "case";
+type ProductPick = ModelId | "case" | "combo";
 /** Talla elegida, «kit» = sale con medidor, null = aún sin elegir. */
 type SizePick = number | "kit" | null;
 
@@ -216,7 +217,8 @@ export function ManualSaleForm({
   }
 
   const isCase = product === "case";
-  const model = isCase ? null : products[product];
+  const isCombo = product === "combo";
+  const model = isCase || isCombo ? null : products[product];
   const finishHolds = model
     ? model.sizes.flatMap((item) =>
         (context?.holds?.[`${product}__${finishId}__${item}`] ?? []).map((hold) => ({ size: item, hold })),
@@ -240,22 +242,32 @@ export function ManualSaleForm({
         sizing: "self",
         qty: 1,
       }
+    : isCombo
+      ? {
+          key: comboLineKey(),
+          kind: "combo",
+          modelId: "combo",
+          finishId: COMBO_PRODUCT.variant,
+          size: 0,
+          sizing: "self",
+          qty: 1,
+        }
     : size === null
       ? null
       : size === "kit"
         ? {
-            key: cartLineKey(product, finishId, 0, "kit"),
+            key: cartLineKey(product as ModelId, finishId, 0, "kit"),
             kind: "ring",
-            modelId: product,
+            modelId: product as ModelId,
             finishId,
             size: 0,
             sizing: "kit",
             qty: 1,
           }
         : {
-            key: cartLineKey(product, finishId, size),
+            key: cartLineKey(product as ModelId, finishId, size),
             kind: "ring",
-            modelId: product,
+            modelId: product as ModelId,
             finishId,
             size,
             sizing: "self",
@@ -550,17 +562,34 @@ export function ManualSaleForm({
             Mora Case
             <small>{formatMoney(CASE_PRODUCT.price)}</small>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isCombo}
+            className={isCombo ? "is-on" : ""}
+            onClick={() => setProduct("combo")}
+          >
+            Combo Regalo
+            <small>{formatMoney(COMBO_PRODUCT.price)}</small>
+          </button>
         </div>
 
-        <p className="sale-label">
+        {isCombo ? (
+          <p className="sale-label">
+            Una sola referencia · <strong>{COMBO_PRODUCT.contents}</strong>
+          </p>
+        ) : null}
+        <p className="sale-label" hidden={isCombo}>
           Color ·{" "}
           <strong>
             {isCase
               ? CASE_COLOR_LIST.find((item) => item.id === caseColorId)?.title
-              : finishLabel(product as ModelId, finishId)}
+              : isCombo
+                ? ""
+                : finishLabel(product as ModelId, finishId)}
           </strong>
         </p>
-        <div className="sale-swatches">
+        <div className="sale-swatches" hidden={isCombo}>
           {isCase
             ? CASE_COLOR_LIST.filter(
                 (item) => !context || (context.stock[`case__${item.id}`] ?? 0) > 0,
@@ -580,7 +609,7 @@ export function ManualSaleForm({
                   </button>
                 );
               })
-            : model!.finishes.map((id) => (
+            : (model?.finishes ?? []).map((id) => (
                 <button
                   key={id}
                   type="button"

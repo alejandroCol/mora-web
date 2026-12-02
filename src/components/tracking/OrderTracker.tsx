@@ -8,7 +8,7 @@ import { BrandLogo } from "@/components/brand/BrandLogo";
 import { CartLineVisual } from "@/components/cart/CartLineVisual";
 import { trackingSteps } from "@/commerce/orderMachine";
 import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/commerce/labels";
-import type { CatalogId, OrderStatus, PaymentStatus } from "@/commerce/types";
+import type { CatalogId, LineKind, OrderStatus, PaymentStatus } from "@/commerce/types";
 import { payWithBold } from "@/components/payments/useBoldCheckout";
 import { sistecreditoRedirect } from "@/components/payments/sistecreditoRedirect";
 import type { BoldCheckoutSession, CheckoutPayMethod } from "@/payments/types";
@@ -32,7 +32,7 @@ type PublicOrder = {
   sizerTrackingNumber?: string | null;
   sizerStatus?: string | null;
   items: {
-    kind?: "ring" | "case";
+    kind?: LineKind;
     modelId: CatalogId;
     finishId: string;
     name: string;

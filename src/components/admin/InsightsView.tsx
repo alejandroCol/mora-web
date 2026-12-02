@@ -111,6 +111,7 @@ export function InsightsView() {
       ))}
 
       <CaseOfferReport offer={report.caseOffer} />
+      <ComboOfferReport offer={report.comboOffer} />
 
       <section className="rounded-[1.1rem] bg-white p-5 shadow-[0_0_0_1px_rgba(0,0,0,0.06)]">
         <h2 className="text-[15px] font-medium tracking-[-0.02em]">Dónde se cae la venta</h2>
@@ -267,6 +268,56 @@ function CaseOfferReport({
                   ? "Vieron el aviso y pocos siguieron a pagar."
                   : "Todavía es pronto para un veredicto. Mira si pagan después de verlo."}
           </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ComboOfferReport({
+  offer,
+}: {
+  offer: InsightsReport["comboOffer"] | undefined;
+}) {
+  const shown = offer?.shown ?? 0;
+  const opened = offer?.opened ?? 0;
+  const added = offer?.added ?? 0;
+  const paid = offer?.paid ?? 0;
+  const openRate = offer?.openRate ?? 0;
+  const addRate = offer?.addRate ?? 0;
+  const payRate = offer?.payRate ?? 0;
+
+  return (
+    <section className="rounded-[1.1rem] bg-white p-5 shadow-[0_0_0_1px_rgba(0,0,0,0.06)]">
+      <h2 className="text-[15px] font-medium tracking-[-0.02em]">Combo Regalo</h2>
+      <p className="mt-1 text-[13px] text-[var(--admin-muted)]">
+        Franja en la ficha del anillo. Cuántos la ven, la abren, miran las piezas y lo suman.
+      </p>
+      {shown === 0 ? (
+        <p className="mt-4 text-sm text-[var(--admin-muted)]">
+          Cuando alguien vea la franja con el combo en stock, aquí se ve si funciona.
+        </p>
+      ) : (
+        <>
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <MiniKpi label="Lo vieron" value={String(shown)} hint="Franja en la ficha" />
+            <MiniKpi label="Lo abrieron" value={`${openRate}%`} hint={`${opened} de ${shown}`} />
+            <MiniKpi label="Lo agregaron" value={`${addRate}%`} hint={`${added} de ${shown}`} />
+            <MiniKpi label="Pagaron con él" value={`${payRate}%`} hint={`${paid} de ${shown}`} />
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <MiniKpi label="Sin anillo" value={String(offer?.noRing ?? 0)} hint="Lo quisieron antes del anillo" />
+            <MiniKpi label="Piezas vistas" value={String(offer?.pieces ?? 0)} hint="Toques en «Qué trae»" />
+            <MiniKpi label="Fotos ampliadas" value={String(offer?.zooms ?? 0)} hint="Toques en la foto" />
+            <MiniKpi label="Lo quitaron" value={String(offer?.removed ?? 0)} hint="Desde la hoja" />
+          </div>
+          <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-[var(--admin-field)]">
+            <div
+              className="h-full rounded-full bg-[#6f61b8]"
+              style={{ width: `${Math.max(addRate, 2)}%` }}
+              title="Quién lo agregó"
+            />
+          </div>
         </>
       )}
     </section>

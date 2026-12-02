@@ -13,9 +13,10 @@ import {
   type ModelId,
 } from "./catalog";
 import { CASE_PRODUCT, caseLineKey, isCaseColorId, type CaseColorId } from "./cases";
+import { COMBO_PRODUCT, comboLineKey } from "./combo";
 import { cartLineKey } from "@/commerce/sku";
 import { cartCount, subtotalOf } from "@/commerce/cartMath";
-import { isCaseLine } from "@/commerce/lines";
+import { cartHasCombo, cartHasRing, fitCombos, isCaseLine, isComboLine } from "@/commerce/lines";
 import { PENDING_SIZE } from "@/commerce/sizing";
 import type { CartLine, CustomerSnapshot, SizingMethod } from "@/commerce/types";
 
@@ -48,6 +49,9 @@ type Store = {
   setDraft: (patch: Partial<CheckoutDraft>) => void;
   addSelectionToCart: (qty?: number) => void;
   addCaseToCart: (colorId: CaseColorId, qty?: number) => void;
+  /** El Combo Regalo va con un anillo: sin anillo en el carrito no entra y devuelve `false`. */
+  addCombo: () => boolean;
+  removeCombo: () => void;
   setQty: (key: string, qty: number) => void;
   removeLine: (key: string) => void;
   clearCart: () => void;
@@ -75,6 +79,26 @@ const emptyDraft: CheckoutDraft = {
   referencia: "",
   notes: "",
 };
+
+/** Suma un Combo Regalo si cabe (uno por anillo). */
+function withCombo(cart: CartLine[]): CartLine[] {
+  const key = comboLineKey();
+  const next = cartHasCombo(cart)
+    ? cart.map((line) => (isComboLine(line) ? { ...line, qty: line.qty + 1 } : line))
+    : [
+        ...cart,
+        {
+          key,
+          kind: "combo" as const,
+          modelId: "combo" as const,
+          finishId: COMBO_PRODUCT.variant,
+          size: 0,
+          sizing: "self" as const,
+          qty: 1,
+        },
+      ];
+  return fitCombos(next);
+}
 
 function defaultFinish(modelId: ModelId): FinishId {
   return products[modelId].finishes[0];
@@ -204,18 +228,26 @@ export const useMoraStore = create<Store>()(
           return { cart, cartOpen: false };
         });
       },
+      addCombo: () => {
+        if (!cartHasRing(get().cart)) return false;
+        set((state) => ({ cart: withCombo(state.cart) }));
+        return true;
+      },
+      removeCombo: () =>
+        set((state) => ({ cart: state.cart.filter((line) => !isComboLine(line)) })),
       setQty: (key, qty) =>
         set((state) => ({
-          cart:
+          cart: fitCombos(
             qty <= 0
               ? state.cart.filter((line) => line.key !== key)
               : state.cart.map((line) =>
                   line.key === key ? { ...line, qty } : line,
                 ),
+          ),
         })),
       removeLine: (key) =>
         set((state) => ({
-          cart: state.cart.filter((line) => line.key !== key),
+          cart: fitCombos(state.cart.filter((line) => line.key !== key)),
         })),
       clearCart: () =>
         set({ cart: [], cartSessionId: "", offerCode: "" }),
@@ -233,12 +265,12 @@ export const useMoraStore = create<Store>()(
         set({ cartSessionId: next });
         return next;
       },
-      restoreCart: (sessionId, lines) => set({ cart: lines, cartSessionId: sessionId }),
+      restoreCart: (sessionId, lines) => set({ cart: fitCombos(lines), cartSessionId: sessionId }),
       adoptSharedCart: (lines, mode) =>
         set((state) => {
           const incoming = lines.map((line) => ({ ...line }));
           if (mode === "replace") {
-            return { cart: incoming, cartSessionId: "", offerCode: "", cartOpen: true };
+            return { cart: fitCombos(incoming), cartSessionId: "", offerCode: "", cartOpen: true };
           }
           const cart = state.cart.map((line) => ({ ...line }));
           for (const line of incoming) {
@@ -246,7 +278,7 @@ export const useMoraStore = create<Store>()(
             if (found) found.qty = Math.min(5, found.qty + line.qty);
             else cart.push(line);
           }
-          return { cart, cartOpen: true };
+          return { cart: fitCombos(cart), cartOpen: true };
         }),
       setOfferCode: (code) => set({ offerCode: code.trim().toUpperCase() }),
       openCart: () => set({ cartOpen: true }),
@@ -312,7 +344,7 @@ export const useMoraStore = create<Store>()(
           data.selection.size = products[data.selection.modelId].sizes[0];
         }
         const cart = (data.cart ?? [])
-          .filter((line) => isCaseLine(line) || isModelId(line.modelId))
+          .filter((line) => isCaseLine(line) || isComboLine(line) || isModelId(line.modelId))
           .map((line) =>
             isCaseLine(line)
               ? {
@@ -322,6 +354,16 @@ export const useMoraStore = create<Store>()(
                   sizing: "self" as const,
                   size: 0,
                 }
+              : isComboLine(line)
+                ? {
+                    ...line,
+                    key: comboLineKey(),
+                    kind: "combo" as const,
+                    modelId: "combo" as const,
+                    finishId: COMBO_PRODUCT.variant,
+                    sizing: "self" as const,
+                    size: 0,
+                  }
               : retireUnavailableSize({
                   ...line,
                   kind: "ring" as const,
@@ -334,9 +376,10 @@ export const useMoraStore = create<Store>()(
             else items.push(line);
             return items;
           }, []);
+        const fitted = fitCombos(cart);
         return {
           selection: data.selection,
-          cart,
+          cart: fitted,
           draft: { ...emptyDraft, ...data.draft },
           cartSessionId: data.cartSessionId ?? "",
           offerCode: data.offerCode ?? "",
@@ -361,6 +404,13 @@ export function useCartCount() {
 
 export function useCartSubtotal() {
   return useMoraStore((state) => subtotalOf(state.cart));
+}
+
+/** Cuántos Combo Regalo van en el carrito. */
+export function useComboInCart() {
+  return useMoraStore((state) =>
+    state.cart.reduce((sum, line) => (isComboLine(line) ? sum + line.qty : sum), 0),
+  );
 }
 
 export { catalog, finishes, products };

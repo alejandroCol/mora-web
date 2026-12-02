@@ -27,6 +27,7 @@ import type {
 } from "@/commerce/types";
 import { isInstagramConversationId } from "@/crm/channel";
 import { isModelId, products, type FinishId } from "@/lib/catalog";
+import { isAccessoryLine } from "@/commerce/lines";
 import { adminDb } from "@/lib/firebaseAdmin";
 import {
   consumeInTransaction,
@@ -1167,7 +1168,7 @@ export async function confirmOrderSizes(input: {
   const items = order.items.map((item, index) => {
     const pick = input.sizes.find((entry) => entry.index === index);
     if (!pick) return item;
-    if (item.kind === "case" || item.modelId === "case") return item;
+    if (isAccessoryLine(item)) return item;
     const product = isModelId(item.modelId) ? products[item.modelId] : undefined;
     if (!product?.sizes.includes(pick.size)) {
       throw new Error("Hay una talla inválida.");

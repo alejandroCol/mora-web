@@ -1,7 +1,8 @@
 import { BRAND } from "@/brand";
-import { cartHasRing, isCaseLine, lineFinishTitle, lineName } from "@/commerce/lines";
+import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
 import { orderNeedsSize, sizeCopy, tallaPath } from "@/commerce/sizing";
 import { caseColor } from "@/lib/cases";
+import { COMBO_PRODUCT } from "@/lib/combo";
 import { offerDeadline } from "@/lib/offerDeadline";
 import { finishPhoto, formatMoney, isFinishId, isModelId } from "@/lib/catalog";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
@@ -61,6 +62,7 @@ async function linePhotos(lines: PhotoLine[]) {
   return Promise.all(
     lines.map((line) => {
       if (isCaseLine(line)) return Promise.resolve(absoluteUrl(caseColor(line.finishId).src));
+      if (isComboLine(line)) return Promise.resolve(absoluteUrl(COMBO_PRODUCT.hero.src));
       if (!isModelId(line.modelId) || !isFinishId(line.finishId)) return Promise.resolve("");
       const modelId = line.modelId;
       const finishId = line.finishId;
@@ -123,7 +125,7 @@ function itemRows(
     .map((item, index) => {
       const photo = photos[index];
       const finish = lineFinishTitle(item);
-      const meta = isCaseLine(item) ? finish : [finish, sizeCopy(item)].filter(Boolean).join(" · ");
+      const meta = isAccessoryLine(item) ? finish : [finish, sizeCopy(item)].filter(Boolean).join(" · ");
       const qty = item.qty > 1 ? ` <span style="color:${MUTED}">×${item.qty}</span>` : "";
       const border = index === 0 ? "" : `border-top:1px solid ${LINE};`;
       const price =

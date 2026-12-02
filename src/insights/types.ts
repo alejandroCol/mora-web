@@ -30,6 +30,23 @@ export type InsightImageKind = "photo" | "ring";
 export const CASE_OFFER_ACTIONS = ["shown", "add", "dismiss", "pay"] as const;
 export type CaseOfferAction = (typeof CASE_OFFER_ACTIONS)[number];
 
+/**
+ * Combo Regalo en la ficha del anillo: `shown` vio la franja, `open` abrió la hoja, `piece` tocó
+ * una pieza, `zoom` amplió la foto, `add` lo agregó, `no_ring` lo intentó sin anillo en el carrito,
+ * `remove` lo quitó desde la hoja, `pay` llegó a pagar con el combo en el carrito.
+ */
+export const COMBO_OFFER_ACTIONS = [
+  "shown",
+  "open",
+  "piece",
+  "zoom",
+  "add",
+  "no_ring",
+  "remove",
+  "pay",
+] as const;
+export type ComboOfferAction = (typeof COMBO_OFFER_ACTIONS)[number];
+
 /** Promoción con reloj: `view` = la vio en vivo, `cta` = tocó «Elegir» desde la franja o el escenario. */
 export const PROMO_ACTIONS = ["view", "cta"] as const;
 export type PromoAction = (typeof PROMO_ACTIONS)[number];
@@ -42,6 +59,7 @@ export type InsightEvent =
   | { name: "product_checkout"; productId: string; productName?: string }
   | { name: "product_buy"; productId: string; productName?: string }
   | { name: "case_offer"; action: CaseOfferAction }
+  | { name: "combo_offer"; action: ComboOfferAction }
   | {
       name: "image_view";
       productId: string;
@@ -106,6 +124,20 @@ export type InsightCaseOffer = {
   payRate: number;
 };
 
+export type InsightComboOffer = {
+  shown: number;
+  opened: number;
+  pieces: number;
+  zooms: number;
+  added: number;
+  noRing: number;
+  removed: number;
+  paid: number;
+  openRate: number;
+  addRate: number;
+  payRate: number;
+};
+
 export type InsightsReport = {
   days: number;
   visitors: number;
@@ -117,5 +149,6 @@ export type InsightsReport = {
   topProduct: InsightProductRow | null;
   topImage: InsightImageRow | null;
   caseOffer: InsightCaseOffer;
+  comboOffer: InsightComboOffer;
   advice: InsightAdvice[];
 };

@@ -27,6 +27,9 @@ export function Atelier() {
   const setModel = useMoraStore((state) => state.setModel);
   const scroller = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
+  const slide = useRef(0);
+  /** Destino de un toque en las pills: mientras desliza, el observer no cambia la pill. */
+  const target = useRef<number | null>(null);
   const [addiRange, setAddiRange] = useState<{ minCop: number; maxCop: number } | null>(null);
 
   useEffect(() => {
@@ -51,12 +54,22 @@ export function Atelier() {
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
         if (!visible) return;
         const index = cards.indexOf(visible.target as HTMLElement);
-        if (index >= 0) setActive(index);
+        if (index >= 0 && target.current == null) setActive(index);
       },
       { root, threshold: [0.45, 0.6, 0.75] },
     );
     cards.forEach((card) => observer.observe(card));
-    return () => observer.disconnect();
+    const release = () => {
+      window.cancelAnimationFrame(slide.current);
+      root.style.scrollSnapType = "";
+      target.current = null;
+    };
+    root.addEventListener("pointerdown", release, { passive: true });
+    return () => {
+      observer.disconnect();
+      release();
+      root.removeEventListener("pointerdown", release);
+    };
   }, []);
 
   useEffect(() => {
@@ -106,9 +119,44 @@ export function Atelier() {
     };
   }, []);
 
+  // iOS ignora `scrollIntoView`/`scrollTo` suave dentro de un carrusel con snap: se anima
+  // `scrollLeft` a mano con el snap apagado y se devuelve al terminar.
   function show(index: number) {
-    const card = scroller.current?.querySelectorAll<HTMLElement>("[data-world]")[index];
-    card?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
+    const root = scroller.current;
+    const card = root?.querySelectorAll<HTMLElement>("[data-world]")[index];
+    if (!root || !card) return;
+    window.cancelAnimationFrame(slide.current);
+    root.classList.remove("worlds-peek");
+    setActive(index);
+
+    const from = root.scrollLeft;
+    const to = Math.min(card.offsetLeft - root.offsetLeft, root.scrollWidth - root.clientWidth);
+    if (Math.abs(to - from) < 2) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      root.scrollLeft = to;
+      return;
+    }
+
+    target.current = index;
+    root.style.scrollSnapType = "none";
+    const duration = 520;
+    let start = -1;
+    const step = (now: number) => {
+      if (start < 0) start = now;
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      root.scrollLeft = from + (to - from) * eased;
+      if (t < 1) {
+        slide.current = window.requestAnimationFrame(step);
+        return;
+      }
+      root.style.scrollSnapType = "";
+      // El observer entrega su último aviso un frame después del scroll.
+      slide.current = window.requestAnimationFrame(() => {
+        target.current = null;
+      });
+    };
+    slide.current = window.requestAnimationFrame(step);
   }
 
   return (

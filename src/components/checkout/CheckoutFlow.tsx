@@ -13,7 +13,7 @@ import { cartCount, discountOf, subtotalOf } from "@/commerce/cartMath";
 import { promoDiscountOf } from "@/commerce/promos";
 import type { CartLine, ShippingQuoteOption } from "@/commerce/types";
 import { formatoDepartamentoEtiqueta } from "@/lib/colombiaGeo";
-import { cartCountLabel, cartHasRing, isRingLine, lineUnitPrice } from "@/commerce/lines";
+import { cartCountLabel, cartHasCombo, cartHasRing, isRingLine, lineUnitPrice } from "@/commerce/lines";
 import { formatMoney, isModelId, products } from "@/lib/catalog";
 import { useLivePromo, usePricing, useSales } from "@/components/sales/SalesProvider";
 import { useMoraStore } from "@/lib/store";
@@ -46,7 +46,7 @@ import {
 } from "./checkoutNoticeModel";
 import { ColombiaFields, useDebounced } from "./ColombiaFields";
 import { currentAttribution, track } from "@/growth/track";
-import { insightFunnel, insightProductCheckout } from "@/insights/client";
+import { insightComboOffer, insightFunnel, insightProductCheckout } from "@/insights/client";
 import { PaymentAwaiting } from "@/components/payments/PaymentAwaiting";
 import {
   clearPendingPay,
@@ -682,6 +682,7 @@ export function CheckoutFlow() {
     }
     insightFunnel("pay");
     noteCaseOfferPay();
+    if (cartHasCombo(cart)) insightComboOffer("pay");
     void pay();
   }
 

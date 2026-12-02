@@ -43,6 +43,8 @@ type PromoState = {
 const Ctx = createContext<SalesPresentation>(resolveSalesPresentation(DEFAULT_SALES_POLICY));
 const PricingCtx = createContext<Pricing>(DEFAULT_PRICING);
 const CaseOutCtx = createContext<CaseColorId[]>([]);
+/** null = todavía no se sabe (antes de /api/sales); true = sin cajas libres. */
+const ComboOutCtx = createContext<boolean | null>(null);
 const PromoCtx = createContext<PromoState>({ promo: null, offset: 0, loaded: false });
 
 const PROMO_POLL_MS = 60_000;
@@ -103,6 +105,18 @@ function buildPreview(now: number): PromoWindow[] | null {
   return null;
 }
 
+/** Solo en `next dev`: `/anillo/pro?combo=on` pinta el Combo Regalo aunque no haya cajas en inventario. */
+function previewCombo() {
+  if (process.env.NODE_ENV === "production") return false;
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get("combo");
+    if (fromUrl) window.sessionStorage.setItem("mora-combo-preview", fromUrl);
+    return window.sessionStorage.getItem("mora-combo-preview") === "on";
+  } catch {
+    return false;
+  }
+}
+
 export function SalesProvider({
   initial,
   children,
@@ -113,6 +127,7 @@ export function SalesProvider({
   const [sales, setSales] = useState(initial);
   const [pricing, setPricing] = useState<Pricing>(DEFAULT_PRICING);
   const [caseOut, setCaseOut] = useState<CaseColorId[]>([]);
+  const [comboOut, setComboOut] = useState<boolean | null>(null);
   const [feed, setFeed] = useState<{
     windows: PromoWindow[];
     offset: number;
@@ -138,6 +153,8 @@ export function SalesProvider({
 
     // La vista previa no espera al servidor: así no asoma antes la promoción real.
     if (previewWindows()) takePromos({ now: Date.now(), windows: [] });
+    // Se lee ya: la ficha reescribe la URL (color) antes de que conteste /api/sales.
+    const comboPreview = previewCombo();
 
     void fetch("/api/sales", { cache: "no-store" })
       .then((res) => res.json())
@@ -148,10 +165,12 @@ export function SalesProvider({
           pricing?: Record<string, unknown>;
           promos?: PromoFeed;
           caseOut?: CaseColorId[];
+          comboOut?: boolean;
         }) => {
           if (!alive || !data.ok) return;
           if (data.sales) setSales(data.sales);
           if (Array.isArray(data.caseOut)) setCaseOut(data.caseOut);
+          setComboOut(comboPreview ? false : data.comboOut === true);
           if (data.pricing) {
             const next = normalizePricing(data.pricing);
             // Primero el catálogo compartido, luego el render: quien lea products[x].price
@@ -218,7 +237,9 @@ export function SalesProvider({
     <Ctx.Provider value={sales}>
       <PricingCtx.Provider value={pricing}>
         <CaseOutCtx.Provider value={caseOut}>
-          <PromoCtx.Provider value={promoState}>{children}</PromoCtx.Provider>
+          <ComboOutCtx.Provider value={comboOut}>
+            <PromoCtx.Provider value={promoState}>{children}</PromoCtx.Provider>
+          </ComboOutCtx.Provider>
         </CaseOutCtx.Provider>
       </PricingCtx.Provider>
     </Ctx.Provider>
@@ -244,6 +265,15 @@ export function useCaseColors() {
     const open = CASE_COLOR_LIST.filter((item) => !out.includes(item.id));
     return open.length > 0 ? open : CASE_COLOR_LIST;
   }, [out]);
+}
+
+/**
+ * Si el Combo Regalo se puede vender ahora. `null` mientras llega /api/sales: la ficha no pinta
+ * el banner hasta saberlo, así no aparece y desaparece.
+ */
+export function useComboStock(): boolean | null {
+  const out = useContext(ComboOutCtx);
+  return out == null ? null : !out;
 }
 
 /** Black Friday / Hora Loca que manda ahora (anunciada o en vivo), o null. */

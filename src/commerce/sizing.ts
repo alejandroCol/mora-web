@@ -6,7 +6,7 @@ import {
   type FinishId,
   type ModelId,
 } from "@/lib/catalog";
-import { isCaseLine, lineFinishTitle, lineName } from "./lines";
+import { isAccessoryLine, lineFinishTitle, lineName } from "./lines";
 import type { SizingMethod } from "./types";
 
 export const PENDING_SIZE = 0;
@@ -41,14 +41,14 @@ export function tallaPath(orderNumber: string) {
 export function commerceLineLabel(item: {
   kind?: string;
   name?: string;
-  modelId?: ModelId | "case";
+  modelId?: ModelId | "case" | "combo";
   finishTitle?: string;
   finishId?: string;
   size: number;
   sizing?: SizingMethod;
   qty?: number;
 }) {
-  if (isCaseLine(item)) {
+  if (isAccessoryLine(item)) {
     const parts = [lineName(item), lineFinishTitle(item)].filter(Boolean);
     const qty = item.qty && item.qty > 1 ? ` ×${item.qty}` : "";
     return `${parts.join(" · ")}${qty}`;

@@ -12,7 +12,8 @@ import {
   type FinishId,
   type ModelId,
 } from "@/lib/catalog";
-import { isCaseLine, lineFinishTitle, lineName, lineUnitPrice } from "./lines";
+import { COMBO_PRODUCT, comboLineKey, comboTitle, isComboVariantId, type ComboVariantId } from "@/lib/combo";
+import { isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName, lineUnitPrice } from "./lines";
 import { isSizePending, PENDING_SIZE } from "./sizing";
 import type { CartLine, OrderItem, SizingMethod } from "./types";
 
@@ -25,9 +26,15 @@ export function caseSku(colorId: CaseColorId) {
   return `case__${colorId}`;
 }
 
+/** El Combo Regalo es una sola referencia: la caja ya armada. */
+export function comboSku(variant: ComboVariantId = COMBO_PRODUCT.variant) {
+  return `combo__${variant}`;
+}
+
 export type ParsedSku =
   | { modelId: ModelId; finishId: FinishId; size: number | null }
-  | { modelId: "case"; finishId: CaseColorId; size: null };
+  | { modelId: "case"; finishId: CaseColorId; size: null }
+  | { modelId: "combo"; finishId: ComboVariantId; size: null };
 
 export function parseInventorySku(sku: string): ParsedSku | null {
   const parts = sku.split("__");
@@ -35,6 +42,11 @@ export function parseInventorySku(sku: string): ParsedSku | null {
     const colorId = parts[1];
     if (parts.length !== 2 || !isCaseColorId(colorId)) return null;
     return { modelId: "case", finishId: colorId, size: null };
+  }
+  if (parts[0] === "combo") {
+    const variant = parts[1];
+    if (parts.length !== 2 || !isComboVariantId(variant)) return null;
+    return { modelId: "combo", finishId: variant, size: null };
   }
   const [modelId, finishId, sizeRaw] = parts as [ModelId, FinishId, string?];
   const product = products[modelId];
@@ -55,6 +67,9 @@ export function stockSku(line: {
   if (isCaseLine(line)) {
     return isCaseColorId(line.finishId) ? caseSku(line.finishId) : null;
   }
+  if (isComboLine(line)) {
+    return isComboVariantId(line.finishId) ? comboSku(line.finishId) : null;
+  }
   if (!isModelId(line.modelId)) return null;
   if (isSizePending(line)) return null;
   const product = products[line.modelId];
@@ -70,6 +85,7 @@ export function inventoryLabel(sku: string) {
   if (parsed.modelId === "case") {
     return `Mora ${CASE_PRODUCT.name} ${caseColor(parsed.finishId).title}`;
   }
+  if (parsed.modelId === "combo") return comboTitle();
   const name = `Mora ${products[parsed.modelId].name} ${finishLabel(parsed.modelId, parsed.finishId)}`;
   return parsed.size ? `${name} talla ${parsed.size}` : name;
 }
@@ -97,6 +113,17 @@ export function normalizeCartLine(line: CartLine): CartLine {
       qty: Math.max(1, Math.round(line.qty || 1)),
     };
   }
+  if (isComboLine(line)) {
+    return {
+      key: comboLineKey(),
+      kind: "combo",
+      modelId: "combo",
+      finishId: COMBO_PRODUCT.variant,
+      size: 0,
+      sizing: "self",
+      qty: Math.max(1, Math.round(line.qty || 1)),
+    };
+  }
   if (!isModelId(line.modelId)) {
     return normalizeCartLine({ ...line, kind: "case", modelId: "case" });
   }
@@ -119,6 +146,10 @@ export function cartLinesError(lines: CartLine[]): string | null {
       if (!isCaseColorId(line.finishId)) return "Hay un case inválido.";
       continue;
     }
+    if (isComboLine(line)) {
+      if (!isComboVariantId(line.finishId)) return "Hay un combo inválido.";
+      continue;
+    }
     if (!isModelId(line.modelId)) return "Hay un anillo inválido.";
     const product = products[line.modelId];
     if (!product || !product.finishes.includes(line.finishId as FinishId)) {
@@ -132,7 +163,7 @@ export function cartLinesError(lines: CartLine[]): string | null {
 
 export function lineToOrderItem(line: CartLine): OrderItem {
   const normalized = normalizeCartLine(line);
-  if (isCaseLine(normalized)) {
+  if (isAccessoryLine(normalized)) {
     return {
       ...normalized,
       sku: stockSku(normalized) ?? "",

@@ -15,7 +15,8 @@ import type {
 import { cartOfferExpired, cleanCartOfferHours } from "@/commerce/types";
 import { isCaseColorId } from "@/lib/cases";
 import { isModelId, products } from "@/lib/catalog";
-import { isCaseLine } from "@/commerce/lines";
+import { fitCombos, isCaseLine, isComboLine } from "@/commerce/lines";
+import { isComboVariantId } from "@/lib/combo";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { sendAbandonedOfferEmail, sendAbandonedReminderEmail } from "./email";
 import { upsertLead } from "./leads";
@@ -56,13 +57,19 @@ export function sanitizeItems(raw: CartLine[]) {
       items.push(normalizeCartLine({ ...line, qty }));
       continue;
     }
+    if (isComboLine(line)) {
+      if (!isComboVariantId(line.finishId)) continue;
+      const qty = Math.min(5, Math.max(1, Math.round(Number(line.qty) || 1)));
+      items.push(normalizeCartLine({ ...line, qty }));
+      continue;
+    }
     if (!isModelId(line.modelId)) continue;
     const product = products[line.modelId];
     if (!product || !product.finishes.includes(line.finishId as typeof product.finishes[number])) continue;
     const qty = Math.min(5, Math.max(1, Math.round(Number(line.qty) || 1)));
     items.push(normalizeCartLine({ ...line, qty }));
   }
-  return items;
+  return fitCombos(items);
 }
 
 function serialize(id: string, data: DocumentData): AbandonedCart {

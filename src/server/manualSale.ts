@@ -14,6 +14,7 @@ import {
 } from "@/commerce/manualSale";
 import { PROMO_PAY_GRACE_MS, type OrderPromo } from "@/commerce/promos";
 import { availableUnits, cartLinesError, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
+import { comboWithoutRingError } from "@/commerce/lines";
 import type { CartLine, CustomerSnapshot, MoraOrder, ShippingSnapshot } from "@/commerce/types";
 import { matiasIdentityDocumentId } from "@/invoices/identity";
 import { matiasIsConfigured } from "@/invoices";
@@ -50,7 +51,7 @@ function bad(message: string): never {
 function cleanItems(raw: CartLine[] | undefined) {
   const items = (raw ?? []).filter((item) => item && item.qty > 0).map(normalizeCartLine);
   if (items.length === 0) bad("Añade al menos un producto.");
-  const invalid = cartLinesError(items);
+  const invalid = cartLinesError(items) ?? comboWithoutRingError(items);
   if (invalid) bad(invalid);
   return items;
 }

@@ -9,7 +9,8 @@ import type {
 } from "@/commerce/types";
 import { isCaseColorId } from "@/lib/cases";
 import { isModelId, products } from "@/lib/catalog";
-import { cartHasRing, isCaseLine } from "@/commerce/lines";
+import { cartHasRing, comboWithoutRingError, isCaseLine, isComboLine } from "@/commerce/lines";
+import { isComboVariantId } from "@/lib/combo";
 import { PROMO_PAY_GRACE_MS, type OrderPromo } from "@/commerce/promos";
 import { resolveCheckoutDiscount, type CheckoutDiscount } from "@/server/discountCodes";
 import { livePromoNow } from "@/server/promos";
@@ -95,10 +96,20 @@ export async function POST(request: Request) {
     if (items.length === 0) {
       return Response.json({ ok: false, error: "El carrito está vacío." }, { status: 400 });
     }
+    const comboError = comboWithoutRingError(items);
+    if (comboError) {
+      return Response.json({ ok: false, error: comboError }, { status: 400 });
+    }
     for (const item of items) {
       if (isCaseLine(item)) {
         if (!isCaseColorId(item.finishId)) {
           return Response.json({ ok: false, error: "Hay un case inválido." }, { status: 400 });
+        }
+        continue;
+      }
+      if (isComboLine(item)) {
+        if (!isComboVariantId(item.finishId)) {
+          return Response.json({ ok: false, error: "Hay un combo inválido." }, { status: 400 });
         }
         continue;
       }

@@ -1,4 +1,5 @@
-export type AccessoryId = "case";
+/** Accesorios de la tienda: el Case (por color) y el Combo Regalo (una sola referencia). */
+export type AccessoryId = "case" | "combo";
 /** `ice` (Hielo) ya no se vende: sigue aquí solo para que los pedidos viejos muestren su nombre y su foto. */
 export type CaseColorId =
   | "white"
@@ -128,7 +129,7 @@ export const caseColors: Record<CaseColorId, CaseColor> = {
 export const CASE_COLOR_LIST = CASE_PRODUCT.colors.map((id) => caseColors[id]);
 
 export function isAccessoryId(value: unknown): value is AccessoryId {
-  return value === "case";
+  return value === "case" || value === "combo";
 }
 
 export function isCaseColorId(value: unknown): value is CaseColorId {

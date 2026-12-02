@@ -1,7 +1,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { DOCS, COLLECTIONS } from "@/commerce/paths";
 import { parseScarcityCount, sizeBadge, sizeIsOut, SCARCITY_MAX, type ScarcityNote } from "@/commerce/scarcity";
-import { availableUnits, inventorySku, parseInventorySku } from "@/commerce/sku";
+import { availableUnits, comboSku, inventorySku, parseInventorySku } from "@/commerce/sku";
 import type { InventoryDoc } from "@/commerce/types";
 import { isCaseColorId, type CaseColorId } from "@/lib/cases";
 import { products, type ModelId } from "@/lib/catalog";
@@ -27,7 +27,7 @@ function cleanNotes(raw: unknown): ScarcityNotes {
   const notes: ScarcityNotes = {};
   for (const [sku, value] of Object.entries(raw as Record<string, unknown>)) {
     const parsed = parseInventorySku(sku);
-    if (!parsed || parsed.modelId === "case" || !parsed.size) continue;
+    if (!parsed || !parsed.size) continue;
     const note = cleanNote(value);
     if (note) notes[sku] = note;
   }
@@ -47,7 +47,7 @@ export async function readScarcity(): Promise<ScarcityNotes> {
 
 export async function setScarcity(sku: string, note: ScarcityNote | null) {
   const parsed = parseInventorySku(sku);
-  if (!parsed || parsed.modelId === "case" || !parsed.size) {
+  if (!parsed || !parsed.size) {
     throw Object.assign(new Error("Elige un anillo, un color y una talla."), { status: 400 });
   }
   const ref = adminDb().doc(DOCS.scarcity);
@@ -131,6 +131,19 @@ export async function caseColorsOut(): Promise<CaseColorId[]> {
   } catch (error) {
     console.error("[case stock]", error);
     return [];
+  }
+}
+
+/** El Combo Regalo sin unidades libres: la ficha no muestra el banner y la página lo dice. */
+export async function comboIsOut(): Promise<boolean> {
+  try {
+    const snap = await adminDb().collection(COLLECTIONS.inventory).doc(comboSku()).get();
+    if (!snap.exists) return true;
+    const row = snap.data() as InventoryDoc;
+    return sizeIsOut(availableUnits(row.units ?? 0, row.reserved ?? 0));
+  } catch (error) {
+    console.error("[combo stock]", error);
+    return true;
   }
 }
 

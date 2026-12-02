@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect } from "react";
 import { BuySheet } from "@/components/product/BuySheet";
+import { ComboBar } from "@/components/product/ComboBar";
 import { FeatureRail } from "@/components/product/FeatureRail";
 import { LookStage } from "@/components/product/LookStage";
 import { ShareProduct } from "@/components/product/ShareProduct";
@@ -75,6 +76,7 @@ export function ProductExperience({
         <section className="relative h-[min(50svh,36rem)] min-h-[20rem] shrink-0 lg:h-auto lg:min-h-0 lg:min-w-0 lg:flex-1">
           <LookStage modelId={modelId} landing={opened} />
           <FeatureRail modelId={modelId} />
+          <ComboBar />
           <ShareProduct
             modelId={modelId}
             finishId={finishId}

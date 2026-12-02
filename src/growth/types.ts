@@ -1,3 +1,5 @@
+import type { WelcomeTestAssignment } from "@/crm/welcomeTest";
+
 export type AttributionSnapshot = {
   fbp?: string;
   fbc?: string;
@@ -155,6 +157,8 @@ export type WhatsAppConversation = {
   /** Hasta qué mensaje entrante se dejó de mostrar arriba. Uno más nuevo vuelve a subir. */
   replyIgnoredAt?: number;
   lostReason?: CrmLostReason;
+  /** Variante de la primera respuesta que recibió, si entró durante una prueba A/B. */
+  welcomeTest?: WelcomeTestAssignment;
 };
 
 export type WhatsAppBillingCategory = "marketing" | "utility" | "authentication" | "service";

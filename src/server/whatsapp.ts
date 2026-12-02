@@ -12,6 +12,7 @@ import { loadGrowthSettings } from "./growthSettings";
 import { upsertLead } from "./leads";
 import { normalizePhone, sendMetaEvent } from "./metaCapi";
 import { rememberWhatsAppAccount } from "./adsConversions";
+import { firstReplyFor, recordWelcomeReply, recordWelcomeSent } from "./welcomeTest";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 
@@ -807,12 +808,10 @@ export async function ingestWhatsAppWebhook(payload: unknown) {
           }
         }
 
-        if (isFirst && settings.whatsappWelcome.trim()) {
-          await sendWhatsAppText({
-            phone,
-            text: settings.whatsappWelcome,
-            by: "auto",
-          }).catch(() => undefined);
+        if (isFirst) {
+          await sendFirstReply(phone, settings.whatsappWelcome);
+        } else if (raw.type !== "reaction") {
+          await recordWelcomeReply(phone, prev?.welcomeTest, at).catch(() => undefined);
         }
 
         seen.push(phone);
@@ -821,6 +820,20 @@ export async function ingestWhatsAppWebhook(payload: unknown) {
   }
 
   return seen;
+}
+
+/** Solo cuenta para la prueba A/B si WhatsApp aceptó el mensaje. */
+async function sendFirstReply(phone: string, welcome: string) {
+  const reply = await firstReplyFor(phone, welcome);
+  if (!reply.text) return;
+  try {
+    await sendWhatsAppText({ phone, text: reply.text, by: "auto" });
+  } catch {
+    return;
+  }
+  if (reply.variant && reply.run) {
+    await recordWelcomeSent(phone, { run: reply.run, variant: reply.variant }).catch(() => undefined);
+  }
 }
 
 export function webhookUrl(origin: string) {

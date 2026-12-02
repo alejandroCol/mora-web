@@ -6,6 +6,7 @@ import type { CrmQuickReply, CrmQuickReplyMedia, CrmSettings, CrmTemplate } from
 import { OUTBOUND_MEDIA } from "@/crm/media";
 import { defaultCrmReplies } from "@/crm/replies";
 import type { ReplyUploadProgress } from "@/crm/uploadReplyMedia";
+import { CrmWelcomeTest } from "./CrmWelcomeTest";
 
 type UploadState = { name: string; progress?: ReplyUploadProgress; error?: string };
 
@@ -269,6 +270,7 @@ export function CrmSettingsPanel({
             placeholder="Hola, soy Mora…"
             className="mt-3 w-full rounded-2xl bg-white/8 p-3 text-[13px] outline-none"
           />
+          <CrmWelcomeTest />
         </section>
 
         <section className="mt-8">

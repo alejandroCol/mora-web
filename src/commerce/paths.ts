@@ -48,6 +48,8 @@ export const DOCS = {
   productCopy: `${COLLECTIONS.settings}/productCopy`,
   growth: `${COLLECTIONS.settings}/growth`,
   crm: `${COLLECTIONS.settings}/crm`,
+  /** Prueba A/B de la primera respuesta de WhatsApp. Solo super admin. */
+  welcomeTest: `${COLLECTIONS.settings}/welcomeTest`,
   sales: `${COLLECTIONS.settings}/sales`,
   payments: `${COLLECTIONS.settings}/payments`,
   rings: `${COLLECTIONS.settings}/rings`,

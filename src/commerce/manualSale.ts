@@ -11,8 +11,7 @@ import type {
  * Este archivo es el contrato entre el formulario y `/api/admin/orders`.
  */
 
-/** Sistecrédito solo se ofrece en el checkout de la tienda. */
-export type ManualPayMethod = Exclude<PaymentMethod, "wompi" | "sistecredito">;
+export type ManualPayMethod = Exclude<PaymentMethod, "wompi">;
 
 export const MANUAL_PAY_METHODS: ManualPayMethod[] = [
   "transferencia",
@@ -20,6 +19,7 @@ export const MANUAL_PAY_METHODS: ManualPayMethod[] = [
   "datafono",
   "bold",
   "addi",
+  "sistecredito",
 ];
 
 export const MANUAL_PAY_LABEL: Record<ManualPayMethod, string> = {
@@ -28,18 +28,24 @@ export const MANUAL_PAY_LABEL: Record<ManualPayMethod, string> = {
   datafono: "Datáfono",
   bold: "Link de pago",
   addi: "Addi",
+  sistecredito: "Sistecrédito",
 };
 
 /**
  * Cuánto vive una venta manual por cobrar. Por transferencia aparta el stock todo ese tiempo;
- * un enlace (Bold o Addi) solo lo aparta cuando el cliente va a pagar.
+ * un enlace (Bold, Addi o Sistecrédito) solo lo aparta cuando el cliente va a pagar.
  */
 export const MANUAL_PENDING_TTL_MS = 72 * 60 * 60 * 1000;
 export const MANUAL_PENDING_HOURS = 72;
 
 /** Medios que el cliente paga solo, desde un enlace. */
 export function isLinkMethod(method: PaymentMethod) {
-  return method === "bold" || method === "addi";
+  return method === "bold" || method === "addi" || method === "sistecredito";
+}
+
+/** Addi y Sistecrédito abren el crédito con la cédula y un celular colombiano. */
+export function isCreditMethod(method: PaymentMethod) {
+  return method === "addi" || method === "sistecredito";
 }
 
 /** El cliente paga desde la página de su pedido. */
@@ -99,6 +105,8 @@ export type ManualSaleContext = {
   /** El link de pago (Bold) está configurado. */
   bold: boolean;
   addi: boolean;
+  /** Configurado y con «Mostrar Sistecrédito al pagar» encendido en Ajustes. */
+  sistecredito: boolean;
   /** La facturación electrónica está configurada. */
   invoice: boolean;
   /** Black Friday / Hora Loca en vivo: la venta la descuenta sola, como la tienda. */

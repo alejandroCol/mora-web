@@ -385,9 +385,13 @@ function OrderStatusCard({
           {order.firstPay
             ? order.payMethod === "addi"
               ? "Tu pedido está apartado. Págalo a cuotas con Addi y lo alistamos."
-              : "Tu pedido está apartado. Págalo aquí y lo alistamos."
+              : order.payMethod === "sistecredito"
+                ? "Tu pedido está apartado. Págalo a crédito con Sistecrédito y lo alistamos."
+                : "Tu pedido está apartado. Págalo aquí y lo alistamos."
             : order.paymentStatus === "pending"
-            ? "Estamos confirmando tu pago. Nequi y PSE tardan un momento."
+            ? order.payMethod === "sistecredito"
+              ? "Estamos confirmando tu pago con Sistecrédito. Puede tardar hasta 3 minutos."
+              : "Estamos confirmando tu pago. Nequi y PSE tardan un momento."
             : order.paymentStatus
               ? `Pago ${PAYMENT_STATUS_LABEL[order.paymentStatus].toLowerCase()}.`
               : "Estamos esperando tu pago."}
@@ -404,7 +408,13 @@ function OrderStatusCard({
           {paying
             ? "Abriendo el pago…"
             : order.firstPay
-              ? `Pagar ${formatMoney(order.totals.total)}${order.payMethod === "addi" ? " con Addi" : ""}`
+              ? `Pagar ${formatMoney(order.totals.total)}${
+                  order.payMethod === "addi"
+                    ? " con Addi"
+                    : order.payMethod === "sistecredito"
+                      ? " con Sistecrédito"
+                      : ""
+                }`
               : "Pagar otra vez"}
         </button>
       ) : null}

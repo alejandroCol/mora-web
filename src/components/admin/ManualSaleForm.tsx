@@ -6,6 +6,7 @@ import { cartCount, discountOf, subtotalOf } from "@/commerce/cartMath";
 import { DOCUMENT_TYPES } from "@/commerce/labels";
 import { cartHasRing, isCaseLine, lineSwatch, lineUnitPrice } from "@/commerce/lines";
 import {
+  isCreditMethod,
   isLinkMethod,
   payLinkPath,
   looksLikeEmail,
@@ -193,7 +194,7 @@ export function ManualSaleForm({
     const who = hold.customer || "el cliente";
     const ok = window.confirm(
       `¿Cancelar ${hold.orderNumber} de ${who} y liberar la pieza?\n\n` +
-        `Si ${hold.method === "addi" ? "Addi" : "el pago"} lo aprueba de todas formas, el pedido vuelve como pagado ` +
+        `Si ${isCreditMethod(hold.method) ? MANUAL_PAY_LABEL[hold.method as ManualPayMethod] : "el pago"} lo aprueba de todas formas, el pedido vuelve como pagado ` +
         "y queda marcado para reponer la pieza o reembolsar.",
     );
     if (!ok) return;
@@ -330,11 +331,18 @@ export function ManualSaleForm({
 
   const link = !paid && isLinkMethod(method);
   const methodReady = (item: ManualPayMethod) =>
-    !context || (item === "bold" ? context.bold : item === "addi" ? context.addi : true);
+    !context ||
+    (item === "bold"
+      ? context.bold
+      : item === "addi"
+        ? context.addi
+        : item === "sistecredito"
+          ? context.sistecredito
+          : true);
 
   function pickMethod(next: ManualPayMethod) {
     setMethod(next);
-    // Lo normal: efectivo, datáfono y transferencia ya entraron; Bold y Addi van por enlace.
+    // Lo normal: efectivo, datáfono y transferencia ya entraron; Bold, Addi y Sistecrédito van por enlace.
     setPaid(!isLinkMethod(next));
   }
 
@@ -348,9 +356,10 @@ export function ManualSaleForm({
   }
   if (email.trim() && !looksLikeEmail(email)) missing.push("Revisa el correo.");
   if (link && !looksLikeEmail(email)) missing.push("Correo del cliente para el enlace de pago.");
-  if (link && method === "addi") {
-    if (!/^3\d{9}$/.test(digits(phone).slice(-10))) missing.push("Addi pide un celular de 10 dígitos.");
-    if (digits(documentNumber).length < 5) missing.push("Addi pide la cédula del cliente.");
+  if (link && isCreditMethod(method)) {
+    const label = MANUAL_PAY_LABEL[method];
+    if (!/^3\d{9}$/.test(digits(phone).slice(-10))) missing.push(`${label} pide un celular de 10 dígitos.`);
+    if (digits(documentNumber).length < 5) missing.push(`${label} pide la cédula del cliente.`);
   }
   if (invoice) {
     if (!digits(documentNumber)) missing.push("Documento para la factura.");
@@ -632,7 +641,9 @@ export function ManualSaleForm({
                   <li key={`${hold.orderId}-${heldSize}`}>
                     <span>
                       <strong>Talla {heldSize}</strong> · {hold.customer || "Cliente"} está pagando con{" "}
-                      {hold.method === "addi" ? "Addi" : "tarjeta o PSE"}
+                      {isCreditMethod(hold.method)
+                        ? MANUAL_PAY_LABEL[hold.method as ManualPayMethod]
+                        : "tarjeta o PSE"}
                       {hold.channel === "online" ? " en la tienda" : " por enlace"} · {hold.orderNumber}
                       {hold.until ? ` · se libera sola a las ${clock(hold.until)}` : ""}
                     </span>
@@ -724,7 +735,7 @@ export function ManualSaleForm({
               ))}
             </select>
           </Field>
-          <Field label={invoice || (link && method === "addi") ? "Número" : "Número (opcional)"}>
+          <Field label={invoice || (link && isCreditMethod(method)) ? "Número" : "Número (opcional)"}>
             <input
               value={documentNumber}
               onChange={(event) => setDocumentNumber(event.target.value)}
@@ -839,7 +850,13 @@ export function ManualSaleForm({
               onClick={() => pickMethod(item)}
               className={method === item ? "is-on" : ""}
               aria-pressed={method === item}
-              title={!methodReady(item) ? "Sin configurar" : undefined}
+              title={
+                methodReady(item)
+                  ? undefined
+                  : item === "sistecredito"
+                    ? "Enciéndelo en Ajustes › Mostrar Sistecrédito al pagar"
+                    : "Sin configurar"
+              }
             >
               {MANUAL_PAY_LABEL[item]}
             </button>
@@ -876,7 +893,9 @@ export function ManualSaleForm({
             : link
               ? method === "addi"
                 ? `Te damos un enlace para que pague a cuotas con Addi. Al pagar, el pedido se confirma solo. La pieza se aparta cuando el cliente abre el pago, no antes. El enlace dura ${MANUAL_PENDING_HOURS} h.`
-                : `Te damos un enlace para que pague con tarjeta, PSE o Nequi. Al pagar, el pedido se confirma solo. La pieza se aparta cuando el cliente abre el pago, no antes. El enlace dura ${MANUAL_PENDING_HOURS} h.`
+                : method === "sistecredito"
+                  ? `Te damos un enlace para que pague a crédito con Sistecrédito: aprueba con su cédula y un código por SMS. Al pagar, el pedido se confirma solo. La pieza se aparta cuando el cliente abre el pago, no antes. El enlace dura ${MANUAL_PENDING_HOURS} h.`
+                  : `Te damos un enlace para que pague con tarjeta, PSE o Nequi. Al pagar, el pedido se confirma solo. La pieza se aparta cuando el cliente abre el pago, no antes. El enlace dura ${MANUAL_PENDING_HOURS} h.`
               : `Queda en «Esperando pago» con el stock apartado ${MANUAL_PENDING_HOURS} h. Cuando entre el dinero, confírmalo en el pedido.`}
         </p>
 

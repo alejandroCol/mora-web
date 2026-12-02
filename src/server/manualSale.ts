@@ -24,6 +24,7 @@ import {
   newBoldReference,
   resolveAddiEnvironment,
   resolveBoldEnvironment,
+  sistecreditoAvailable,
 } from "@/payments";
 import { orderEligibleForAddi } from "@/payments/addi";
 import { boldSessionForOrder } from "./checkoutSession";
@@ -58,12 +59,13 @@ function cleanItems(raw: CartLine[] | undefined) {
 export async function manualSaleContext(): Promise<ManualSaleContext> {
   // Un apartado vencido no debe verse como «en checkout» hasta el próximo pedido.
   await releaseExpiredCheckouts().catch(() => undefined);
-  const [inventory, pending, boldEnv, addiEnv, live] = await Promise.all([
+  const [inventory, pending, boldEnv, addiEnv, live, sistecredito] = await Promise.all([
     listInventory(),
     listPendingOrders().catch(() => []),
     resolveBoldEnvironment(),
     resolveAddiEnvironment(),
     livePromoNow().catch(() => null),
+    sistecreditoAvailable().catch(() => false),
   ]);
   const stock: Record<string, number> = {};
   for (const row of inventory) {
@@ -89,6 +91,7 @@ export async function manualSaleContext(): Promise<ManualSaleContext> {
     holds,
     bold: boldIsConfigured(boldEnv),
     addi: addiIsConfigured(addiEnv),
+    sistecredito,
     invoice: matiasIsConfigured(),
     promo: live ? { label: live.label, percent: live.percent } : null,
   };
@@ -178,7 +181,7 @@ function withLegacyShape(body: ManualSaleRequest): ManualSaleRequest {
 
 export type ManualSaleResult = {
   order: MoraOrder;
-  /** Enlace para que el cliente pague (Link de pago o Addi pendientes). */
+  /** Enlace para que el cliente pague (Link de pago, Addi o Sistecrédito pendientes). */
   payUrl?: string;
 };
 
@@ -244,6 +247,11 @@ export async function createManualSale(
     if (payment.method === "bold") {
       if (!boldIsConfigured(await resolveBoldEnvironment())) bad("El link de pago aún no está configurado.");
       boldReference = newBoldReference("MORA");
+    } else if (payment.method === "sistecredito") {
+      // La solicitud se crea cuando el cliente abre el pago: dura ~15 min y el enlace, 72 h.
+      if (!(await sistecreditoAvailable())) bad("Sistecrédito está apagado en Ajustes o sin configurar.");
+      if (!/^3\d{9}$/.test(colombianMobile(phone))) bad("Sistecrédito pide un celular colombiano de 10 dígitos.");
+      if (documentNumber.length < 5) bad("Sistecrédito pide la cédula del cliente.");
     } else {
       if (!addiIsConfigured(await resolveAddiEnvironment())) bad("Addi aún no está configurado.");
       if (!/^3\d{9}$/.test(colombianMobile(phone))) bad("Addi pide un celular colombiano de 10 dígitos.");

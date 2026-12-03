@@ -4,9 +4,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CrmChannel, CrmDesk, CrmQuickReply, CrmSettings } from "@/growth/types";
 import { formatClock, formatDay } from "@/crm/labels";
 import { looksLikeVideo, photoForWhatsApp } from "@/crm/jpeg";
-import { OUTBOUND_MEDIA, type OutboundMediaKind } from "@/crm/media";
+import {
+  DOCUMENT_ACCEPT,
+  OUTBOUND_DOCUMENT,
+  OUTBOUND_MEDIA,
+  documentMimeOf,
+  documentTypeLabel,
+  formatFileSize,
+  type OutboundFileKind,
+} from "@/crm/media";
 import { quickSells } from "@/crm/sells";
-import { VIDEO_SOURCE_MAX_BYTES, VIDEO_TOO_BIG, type VideoUploadProgress } from "@/crm/videoUpload";
+import {
+  DOCUMENT_TOO_BIG,
+  VIDEO_SOURCE_MAX_BYTES,
+  VIDEO_TOO_BIG,
+  type VideoUploadProgress,
+} from "@/crm/videoUpload";
 import { useColorPitch } from "./CrmColorPitch";
 import { CrmStorePhotos } from "./CrmStorePhotos";
 
@@ -25,10 +38,17 @@ const EMOJI_GROUPS: { label: string; items: string[] }[] = [
   },
 ];
 
-type Attachment = { file: File; url: string; kind: OutboundMediaKind };
+type Attachment = { file: File; url: string; kind: OutboundFileKind; mimeType: string };
 
-/** Fotos en JPG/PNG para que Safari convierta las HEIC; cualquier video: el .mov del iPhone se pasa a MP4 al enviar. */
-const CHAT_ACCEPT = [...OUTBOUND_MEDIA.image.mime, "video/*"].join(",");
+/**
+ * Fotos en JPG/PNG para que Safari convierta las HEIC; cualquier video: el .mov del iPhone se pasa a MP4 al enviar.
+ * Documentos por extensión además de tipo: en iPhone el selector solo ofrece «Archivos» si los hay.
+ */
+const CHAT_ACCEPT = [...OUTBOUND_MEDIA.image.mime, "video/*", DOCUMENT_ACCEPT].join(",");
+
+function isPastable(file: File) {
+  return file.type.startsWith("image/") || file.type.startsWith("video/") || Boolean(documentMimeOf(file.name, file.type));
+}
 
 export function CrmComposer({
   desk,
@@ -142,7 +162,8 @@ export function CrmComposer({
   async function pickFile(file: File | null | undefined) {
     if (!file) return;
     let ready = file;
-    let kind: OutboundMediaKind = "image";
+    let kind: OutboundFileKind = "image";
+    const documentMime = looksLikeVideo(file) ? "" : documentMimeOf(file.name, file.type);
     if (looksLikeVideo(file)) {
       if (channel === "instagram") {
         setAttachError("Instagram no recibe videos desde el CRM.");
@@ -153,6 +174,23 @@ export function CrmComposer({
         return;
       }
       kind = "video";
+    } else if (documentMime) {
+      if (channel === "instagram") {
+        setAttachError("Instagram no recibe documentos desde el CRM.");
+        return;
+      }
+      if (file.size > OUTBOUND_DOCUMENT.maxBytes) {
+        setAttachError(DOCUMENT_TOO_BIG);
+        return;
+      }
+      kind = "document";
+    } else if (!file.type.startsWith("image/") && !/\.(heic|heif|webp)$/i.test(file.name)) {
+      setAttachError(
+        channel === "instagram"
+          ? "Instagram solo recibe fotos desde el CRM."
+          : `WhatsApp no recibe ese tipo de archivo. Envía fotos, videos o ${OUTBOUND_DOCUMENT.label}.`,
+      );
+      return;
     } else {
       try {
         ready = await photoForWhatsApp(file);
@@ -163,7 +201,12 @@ export function CrmComposer({
     }
     setAttachError("");
     setReplyMedia(null);
-    setAttachment({ file: ready, url: URL.createObjectURL(ready), kind });
+    setAttachment({
+      file: ready,
+      url: kind === "document" ? "" : URL.createObjectURL(ready),
+      kind,
+      mimeType: documentMime || ready.type,
+    });
     area.current?.focus();
   }
 
@@ -347,7 +390,11 @@ export function CrmComposer({
 
       {attachment ? (
         <div className="crm-attachment">
-          {attachment.kind === "video" ? (
+          {attachment.kind === "document" ? (
+            <span className="crm-attachment-thumb crm-attachment-doc" aria-hidden>
+              {documentTypeLabel(attachment.mimeType, attachment.file.name)}
+            </span>
+          ) : attachment.kind === "video" ? (
             <video src={attachment.url} muted playsInline preload="metadata" className="crm-attachment-thumb" />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
@@ -360,9 +407,11 @@ export function CrmComposer({
                 ? `Subiendo ${progress.percent} %`
                 : progress?.phase === "convert"
                   ? "Preparando para WhatsApp…"
-                  : `${(attachment.file.size / 1024 / 1024).toFixed(1)} MB · ${
-                      instagram ? "el texto sale como mensaje aparte" : "el texto va como pie"
-                    }`}
+                  : progress?.phase === "send"
+                    ? "Enviando a WhatsApp…"
+                    : `${formatFileSize(attachment.file.size)} · ${
+                        instagram ? "el texto sale como mensaje aparte" : "el texto va como pie"
+                      }`}
             </p>
           </div>
           <button
@@ -422,8 +471,8 @@ export function CrmComposer({
           type="button"
           onClick={() => picker.current?.click()}
           disabled={!windowOpen || hold}
-          aria-label="Adjuntar foto o video"
-          title={instagram ? "Adjuntar foto (JPG o PNG)" : "Adjuntar foto o video"}
+          aria-label={instagram ? "Adjuntar foto" : "Adjuntar foto, video o documento"}
+          title={instagram ? "Adjuntar foto (JPG o PNG)" : `Adjuntar foto, video o documento (${OUTBOUND_DOCUMENT.label})`}
           className="crm-composer-tool"
         >
           <ClipGlyph />
@@ -447,9 +496,7 @@ export function CrmComposer({
               grow(event.target);
             }}
             onPaste={(event) => {
-              const file = Array.from(event.clipboardData.files ?? []).find((item) =>
-                item.type.startsWith("image/") || item.type.startsWith("video/"),
-              );
+              const file = Array.from(event.clipboardData.files ?? []).find(isPastable);
               if (file && windowOpen) {
                 event.preventDefault();
                 void pickFile(file);

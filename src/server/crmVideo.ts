@@ -4,20 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ffmpegPath from "ffmpeg-static";
 import { OUTBOUND_MEDIA } from "@/crm/media";
-import { adminBucket } from "@/lib/firebaseAdmin";
+import { checkUploadParts, dropUploadParts, readUploadParts } from "./crmUploads";
+
+export { isUploadId } from "./crmUploads";
 
 /**
  * Videos de iPhone (.mov, HEVC, a menudo HDR) para el chat y las respuestas rápidas.
- * Meta solo reproduce MP4 H.264 + AAC hasta 16 MB, y Cloud Run corta peticiones de más de 32 MB:
- * el navegador sube el original por partes a Storage y aquí se arma, se convierte y se borra.
+ * Meta solo reproduce MP4 H.264 + AAC hasta 16 MB: el original llega por partes (`crmUploads`)
+ * y aquí se arma, se convierte y se borra.
  */
-const UPLOADS = "crm/uploads/";
-export const VIDEO_PART_BYTES = 8 * 1024 * 1024;
-/** /tmp de Cloud Run vive en la memoria de la instancia (1 GB, compartida con ffmpeg). */
-export const VIDEO_SOURCE_MAX_BYTES = 150 * 1024 * 1024;
 /** Con 1 CPU en Cloud Run, 2 minutos de HEVC caben con holgura en los 300 s de la petición. */
 const VIDEO_MAX_SECONDS = 120;
-const MAX_PARTS = Math.ceil(VIDEO_SOURCE_MAX_BYTES / VIDEO_PART_BYTES);
 const TARGET_BYTES = OUTBOUND_MEDIA.video.maxBytes - 1024 * 1024;
 const AUDIO_KBPS = 96;
 
@@ -25,30 +22,9 @@ function fail(message: string, status = 400): never {
   throw Object.assign(new Error(message), { status });
 }
 
-export function isUploadId(id: string) {
-  return /^[a-f0-9]{32}$/.test(id);
-}
-
 /** Nombre del archivo original sin extensión: el resultado siempre es `.mp4`. */
 export function videoBaseName(name: unknown) {
   return String(name ?? "video").replace(/\.[^.]+$/, "").slice(0, 100) || "video";
-}
-
-function partPath(id: string, part: number) {
-  return `${UPLOADS}${id}/${String(part).padStart(3, "0")}`;
-}
-
-export async function storeVideoPart(id: string, part: number, bytes: Buffer) {
-  if (!isUploadId(id)) fail("Subida inválida.");
-  if (!Number.isInteger(part) || part < 0 || part >= MAX_PARTS) fail("El video pesa más de 150 MB.");
-  if (bytes.byteLength === 0 || bytes.byteLength > VIDEO_PART_BYTES) fail("Parte inválida.");
-  await adminBucket().file(partPath(id, part)).save(bytes, { resumable: false });
-}
-
-async function dropParts(id: string) {
-  await adminBucket()
-    .deleteFiles({ prefix: `${UPLOADS}${id}/`, force: true })
-    .catch(() => undefined);
 }
 
 function run(args: string[], timeoutMs: number) {
@@ -127,20 +103,13 @@ function encodeArgs(source: string, target: string, info: Probe) {
 
 /** Arma las partes subidas y devuelve un MP4 que WhatsApp reproduce. */
 export async function finishVideoUpload(id: string, parts: number): Promise<Buffer> {
-  if (!isUploadId(id)) fail("Subida inválida.");
-  if (!Number.isInteger(parts) || parts < 1 || parts > MAX_PARTS) fail("Subida incompleta.");
+  checkUploadParts(id, parts);
   const dir = await mkdtemp(join(tmpdir(), "crm-video-"));
   const source = join(dir, "source");
   const target = join(dir, "out.mp4");
   try {
-    for (let part = 0; part < parts; part += 1) {
-      const [bytes] = await adminBucket()
-        .file(partPath(id, part))
-        .download()
-        .catch(() => fail("Se perdió una parte del video. Vuelve a subirlo."));
-      await appendFile(source, bytes);
-    }
-    await dropParts(id);
+    await readUploadParts(id, parts, (bytes) => appendFile(source, bytes));
+    await dropUploadParts(id);
 
     const info = await probe(source);
     if (info.seconds > VIDEO_MAX_SECONDS) fail("El video dura más de 2 minutos. Recórtalo y vuelve a subirlo.");
@@ -166,6 +135,6 @@ export async function finishVideoUpload(id: string, parts: number): Promise<Buff
     return bytes;
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-    await dropParts(id);
+    await dropUploadParts(id);
   }
 }

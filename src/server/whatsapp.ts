@@ -6,7 +6,13 @@ import type {
   WhatsAppReferral,
 } from "@/growth/types";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { outboundFileError, outboundKindOf, WHATSAPP_CAPTION_MAX } from "@/crm/media";
+import {
+  documentFileName,
+  outboundFileKindOf,
+  outboundSendError,
+  WHATSAPP_CAPTION_MAX,
+  type OutboundFileKind,
+} from "@/crm/media";
 import { quoteOf } from "@/crm/quote";
 import { loadGrowthSettings } from "./growthSettings";
 import { upsertLead } from "./leads";
@@ -290,21 +296,26 @@ async function whatsappCredentials() {
   return { phoneNumberId: settings.whatsappPhoneNumberId, token: settings.whatsappAccessToken };
 }
 
+const MEDIA_FAILED: Record<OutboundFileKind, { upload: string; send: string }> = {
+  image: { upload: "WhatsApp no recibió la imagen.", send: "WhatsApp no aceptó la imagen." },
+  video: { upload: "WhatsApp no recibió el video.", send: "WhatsApp no aceptó el video." },
+  document: { upload: "WhatsApp no recibió el archivo.", send: "WhatsApp no aceptó el archivo." },
+};
+
 /** Sube un archivo a Meta. El id sirve para enviarlo cuantas veces se quiera durante 30 días. */
 export async function uploadWhatsAppMedia(input: { bytes: Buffer; mimeType: string; fileName?: string }) {
-  const kind = outboundKindOf(input.mimeType);
-  const problem = outboundFileError(input.mimeType, input.bytes.byteLength);
+  const kind = outboundFileKindOf(input.mimeType);
+  const problem = outboundSendError(input.mimeType, input.bytes.byteLength);
   if (!kind || problem) throw Object.assign(new Error(problem), { status: 400 });
   const { phoneNumberId, token } = await whatsappCredentials();
   const form = new FormData();
   form.set("messaging_product", "whatsapp");
   form.set("type", input.mimeType);
-  const fallbackName = kind === "video" ? "video.mp4" : input.mimeType === "image/png" ? "foto.png" : "foto.jpg";
-  form.set(
-    "file",
-    new Blob([new Uint8Array(input.bytes)], { type: input.mimeType }),
-    input.fileName || fallbackName,
-  );
+  const name =
+    kind === "document"
+      ? documentFileName(input.fileName, input.mimeType)
+      : input.fileName || (kind === "video" ? "video.mp4" : input.mimeType === "image/png" ? "foto.png" : "foto.jpg");
+  form.set("file", new Blob([new Uint8Array(input.bytes)], { type: input.mimeType }), name);
   const upload = await fetch(`${GRAPH}/${phoneNumberId}/media`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
@@ -312,15 +323,12 @@ export async function uploadWhatsAppMedia(input: { bytes: Buffer; mimeType: stri
   });
   const uploaded = (await upload.json()) as { id?: string; error?: { message?: string } };
   if (!upload.ok || !uploaded.id) {
-    throw Object.assign(
-      new Error(uploaded.error?.message ?? (kind === "video" ? "WhatsApp no recibió el video." : "WhatsApp no recibió la imagen.")),
-      { status: 400 },
-    );
+    throw Object.assign(new Error(uploaded.error?.message ?? MEDIA_FAILED[kind].upload), { status: 400 });
   }
   return uploaded.id;
 }
 
-/** Sube y envía una foto o video con pie opcional. */
+/** Sube y envía una foto, video o documento con pie opcional. */
 export async function sendWhatsAppFile(input: {
   phone: string;
   bytes: Buffer;
@@ -340,16 +348,21 @@ export async function sendWhatsAppMedia(input: {
   phone: string;
   mediaId: string;
   mimeType: string;
+  /** Documentos: el nombre con el que le llega al cliente. */
+  fileName?: string;
   caption?: string;
   by?: string;
   byName?: string;
   claim?: boolean;
 }) {
-  const kind = outboundKindOf(input.mimeType);
-  if (!kind) throw Object.assign(new Error("Solo fotos JPG/PNG o videos MP4."), { status: 400 });
+  const kind = outboundFileKindOf(input.mimeType);
+  if (!kind) {
+    throw Object.assign(new Error("Solo fotos JPG/PNG, videos MP4 o documentos (PDF, Word, Excel…)."), { status: 400 });
+  }
   const { phoneNumberId, token } = await whatsappCredentials();
   const to = conversationIdFromPhone(input.phone);
   const caption = (input.caption?.trim() || "").slice(0, WHATSAPP_CAPTION_MAX);
+  const fileName = kind === "document" ? documentFileName(input.fileName, input.mimeType) : undefined;
   const res = await fetch(`${GRAPH}/${phoneNumberId}/messages`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -357,7 +370,7 @@ export async function sendWhatsAppMedia(input: {
       messaging_product: "whatsapp",
       ...recipientOf(to),
       type: kind,
-      [kind]: { id: input.mediaId, ...(caption ? { caption } : {}) },
+      [kind]: compact({ id: input.mediaId, caption: caption || undefined, filename: fileName }),
     }),
   });
   const data = (await res.json()) as {
@@ -365,13 +378,14 @@ export async function sendWhatsAppMedia(input: {
     error?: { message?: string };
   };
   if (!res.ok) {
-    throw Object.assign(
-      new Error(data.error?.message ?? (kind === "video" ? "WhatsApp no aceptó el video." : "WhatsApp no aceptó la imagen.")),
-      { status: 400 },
-    );
+    throw Object.assign(new Error(data.error?.message ?? MEDIA_FAILED[kind].send), { status: 400 });
   }
-  const icon = kind === "video" ? "🎬" : "📷";
-  const plain = kind === "video" ? "🎬 Video" : "📷 Foto";
+  const preview =
+    kind === "document"
+      ? `📎 ${fileName}`
+      : kind === "video"
+        ? caption ? `🎬 ${caption}` : "🎬 Video"
+        : caption ? `📷 ${caption}` : "📷 Foto";
 
   const waId = data.messages?.[0]?.id;
   const at = Date.now();
@@ -385,6 +399,7 @@ export async function sendWhatsAppMedia(input: {
     status: "sent",
     mediaId: input.mediaId,
     mimeType: input.mimeType,
+    fileName,
     billingCategory: "service",
     by: input.by,
   };
@@ -398,7 +413,7 @@ export async function sendWhatsAppMedia(input: {
     compact({
       id: to,
       phone: to,
-      lastMessage: caption ? `${icon} ${caption}` : plain,
+      lastMessage: preview,
       lastDirection: "out",
       lastAt: at,
       lastOutboundAt: at,

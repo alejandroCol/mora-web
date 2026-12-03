@@ -1,6 +1,6 @@
-import { OUTBOUND_MEDIA } from "./media";
+import { OUTBOUND_DOCUMENT, OUTBOUND_MEDIA } from "./media";
 
-export type VideoUploadProgress = { phase: "upload"; percent: number } | { phase: "convert" };
+export type VideoUploadProgress = { phase: "upload"; percent: number } | { phase: "convert" } | { phase: "send" };
 export type Fetcher = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
 /** Igual que `VIDEO_PART_BYTES` y `VIDEO_SOURCE_MAX_BYTES` del servidor. */
@@ -109,7 +109,26 @@ async function finishOnServer<T extends object>(
     }
     return readResult<T>(res);
   }
-  throw new Error("La conversión tardó demasiado. Vuelve a subir el video.");
+  throw new Error("El servidor tardó demasiado. Revisa el chat antes de volver a enviarlo.");
+}
+
+export const DOCUMENT_TOO_BIG = "El archivo pesa más de 100 MB.";
+
+/** Sube un documento por partes y lo envía en `url` (no se convierte: va tal cual a WhatsApp). */
+export function uploadDocument<T extends object>(
+  fetcher: Fetcher,
+  file: File,
+  mimeType: string,
+  url: string,
+  extra: Record<string, unknown>,
+  onProgress: (p: VideoUploadProgress) => void,
+) {
+  if (file.size > OUTBOUND_DOCUMENT.maxBytes) return Promise.reject(new Error(DOCUMENT_TOO_BIG));
+  return keepAwake(async () => {
+    const { id, parts } = await uploadParts(fetcher, file, onProgress);
+    onProgress({ phase: "send" });
+    return finishOnServer<T>(fetcher, url, { ...extra, id, parts, name: file.name, mimeType });
+  });
 }
 
 /** Sube un video por partes y lo cierra en `url` (convierte, y guarda o envía según la ruta). */

@@ -22,14 +22,14 @@ import type {
 import { CHANNEL_LABEL, channelOf, conversationHandle, conversationTitle } from "@/crm/channel";
 import { playMoraChime, unlockMoraChime } from "@/crm/chime";
 import { DESK_LABEL, isCrmDesk, isSnoozed, needsReply } from "@/crm/labels";
-import { WHATSAPP_CAPTION_MAX } from "@/crm/media";
+import { documentMimeOf, WHATSAPP_CAPTION_MAX } from "@/crm/media";
 import { orderDataFromChat, type OrderData } from "@/crm/orderData";
 import { referralKindLabel } from "@/crm/referral";
 import { CRM_SEARCH_MIN, foldSearch } from "@/crm/search";
 import { leavesGap, mergeMessages, THREAD_OLDER_PAGE, THREAD_PAGE } from "@/crm/thread";
 import { looksLikeVideo } from "@/crm/jpeg";
 import { uploadReplyMedia } from "@/crm/uploadReplyMedia";
-import { uploadVideo, videoNeedsServer, type VideoUploadProgress } from "@/crm/videoUpload";
+import { uploadDocument, uploadVideo, videoNeedsServer, type VideoUploadProgress } from "@/crm/videoUpload";
 import { useAdminAuth } from "../AdminAuth";
 import { GiftForm } from "../GiftForm";
 import { ManualSaleForm, type ManualSaleHandle } from "../ManualSaleForm";
@@ -585,18 +585,33 @@ export function CrmWorkspace() {
     setError("");
     // Un pie más largo que el tope de WhatsApp sale como mensaje aparte, después del archivo.
     const longText = caption.length > WHATSAPP_CAPTION_MAX ? caption : "";
-    if (looksLikeVideo(file) && videoNeedsServer(file)) {
+    const isVideo = looksLikeVideo(file);
+    const documentMime = isVideo ? "" : documentMimeOf(file.name, file.type);
+    if ((isVideo && videoNeedsServer(file)) || documentMime) {
+      const extra = { caption: longText ? "" : caption };
+      const progress = onProgress ?? (() => undefined);
       try {
-        const { message } = await uploadVideo<{ message: WhatsAppMessage }>(
-          authorizedFetch,
-          file,
-          `/api/admin/whatsapp/${chatId}/media/video`,
-          { caption: longText ? "" : caption },
-          onProgress ?? (() => undefined),
-        );
+        const { message } = documentMime
+          ? await uploadDocument<{ message: WhatsAppMessage }>(
+              authorizedFetch,
+              file,
+              documentMime,
+              `/api/admin/whatsapp/${chatId}/media/document`,
+              extra,
+              progress,
+            )
+          : await uploadVideo<{ message: WhatsAppMessage }>(
+              authorizedFetch,
+              file,
+              `/api/admin/whatsapp/${chatId}/media/video`,
+              extra,
+              progress,
+            );
         if (activeRef.current === chatId) addMessages([message]);
       } catch (problem) {
-        setError(problem instanceof Error ? problem.message : "No se pudo enviar el video.");
+        setError(
+          problem instanceof Error ? problem.message : documentMime ? "No se pudo enviar el archivo." : "No se pudo enviar el video.",
+        );
         return false;
       }
       if (longText) return send(longText);

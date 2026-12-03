@@ -22,7 +22,9 @@ import type { CrmLostReason, WhatsAppConversationStatus } from "@/growth/types";
 import { hasReferral, referralKindLabel, referralLink, referralTitle } from "@/crm/referral";
 import { parseOrderData, type OrderData } from "@/crm/orderData";
 import { quoteText } from "@/crm/quote";
+import { documentTypeLabel, formatFileSize } from "@/crm/media";
 import { CrmAdCard } from "./CrmAdCard";
+import { CrmFileViewer } from "./CrmFileViewer";
 import { CrmVoiceNote } from "./CrmVoiceNote";
 
 function initial(title: string) {
@@ -635,9 +637,9 @@ function MediaBubble({
   const [failed, setFailed] = useState(false);
   // Videos y documentos llegan a 100 MB y pasan por el servidor: se bajan solo si los van a abrir.
   const [wanted, setWanted] = useState(kind !== "video" && kind !== "document");
+  const [viewing, setViewing] = useState(false);
   // .MOV de iPhone en HEVC: Chrome no lo reproduce; queda la descarga.
   const [unplayable, setUnplayable] = useState(false);
-  const download = useRef<HTMLAnchorElement>(null);
   const name = fileName || (kind === "video" ? "video" : "archivo");
 
   useEffect(() => {
@@ -665,11 +667,6 @@ function MediaBubble({
     };
   }, [authorizedFetch, source, wanted]);
 
-  // El vendedor ya tocó «Descargar»: no hacerle tocar otra vez cuando termina de bajar.
-  useEffect(() => {
-    if (src && kind === "document") download.current?.click();
-  }, [src, kind]);
-
   const label =
     kind === "image" ? "Foto" : kind === "sticker" ? "Sticker" : kind === "video" ? "Video" : kind === "audio" ? "Audio" : "Archivo";
 
@@ -681,10 +678,10 @@ function MediaBubble({
     );
   }
   const detail = mimeType?.split("/")[1]?.replace(/^quicktime$/, "mov").toUpperCase() || "Descargar";
-  const fileCard = (body: ReactNode) => (
+  const fileCard = (body: ReactNode, icon: ReactNode = "⬇") => (
     <>
       <span className="crm-media-file-icon" aria-hidden>
-        ⬇
+        {icon}
       </span>
       <span className="min-w-0">
         <span className="block truncate">{name}</span>
@@ -692,11 +689,28 @@ function MediaBubble({
       </span>
     </>
   );
-  if (!wanted && kind === "document") {
+  if (kind === "document") {
+    const type = documentTypeLabel(mimeType, name);
     return (
-      <button type="button" onClick={() => setWanted(true)} className="crm-media-file text-left">
-        {fileCard(detail)}
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            setWanted(true);
+            setViewing(true);
+          }}
+          className="crm-media-file crm-media-doc text-left"
+          aria-label={`Ver ${name}`}
+        >
+          {fileCard(
+            blob ? `${type} · ${formatFileSize(blob.size)} · Ver o descargar` : wanted ? "Abriendo…" : `${type} · Toca para ver o descargar`,
+            <span className="crm-file-badge">{type}</span>,
+          )}
+        </button>
+        {viewing && blob ? (
+          <CrmFileViewer blob={blob} name={name} mimeType={mimeType} onClose={() => setViewing(false)} />
+        ) : null}
+      </>
     );
   }
   if (!wanted) {
@@ -707,7 +721,6 @@ function MediaBubble({
     );
   }
   if (!src) {
-    if (kind === "document") return <div className="crm-media-file">{fileCard("Descargando…")}</div>;
     return <div className={`crm-media-skeleton ${kind === "image" || kind === "sticker" ? "is-image" : ""}`}>{label}…</div>;
   }
 
@@ -741,7 +754,7 @@ function MediaBubble({
     return <CrmVoiceNote blob={blob} mimeType={mimeType} />;
   }
   return (
-    <a ref={download} href={src} download={name} target="_blank" rel="noreferrer" className="crm-media-file">
+    <a href={src} download={name} className="crm-media-file">
       {fileCard(unplayable ? `${detail} · el navegador no lo reproduce, descárgalo` : detail)}
     </a>
   );

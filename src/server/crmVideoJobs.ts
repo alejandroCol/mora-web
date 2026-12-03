@@ -1,8 +1,8 @@
 import { adminDb } from "@/lib/firebaseAdmin";
 
 /**
- * Conversión de un video subido por partes, con el resultado en Firestore: si Safari pasa a segundo plano
- * mientras se convierte, iOS corta la conexión («Load failed») aunque el servidor termine.
+ * Envío de un video o documento subido por partes, con el resultado en Firestore: si Safari pasa a segundo plano
+ * mientras se convierte o se envía, iOS corta la conexión («Load failed») aunque el servidor termine.
  * Al volver, el navegador lo consulta con `videoJobStatus`.
  */
 type Result = Record<string, unknown>;
@@ -13,7 +13,7 @@ function jobRef(id: string) {
 }
 
 function reply(job: Job | undefined) {
-  if (!job) return Response.json({ ok: false, error: "No encontré ese video. Vuelve a subirlo." }, { status: 404 });
+  if (!job) return Response.json({ ok: false, error: "No encontré ese archivo. Vuelve a subirlo." }, { status: 404 });
   if (job.status === "done") return Response.json({ ok: true, ...job.result });
   if (job.status === "error") return Response.json({ ok: false, error: job.error }, { status: 400 });
   return Response.json({ ok: true, pending: true }, { status: 202 });
@@ -32,7 +32,7 @@ export async function runVideoJob(id: string, work: () => Promise<Result>) {
     await ref.set({ status: "done", result, at: Date.now() } satisfies Job);
     return Response.json({ ok: true, ...result });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "No se pudo convertir el video.";
+    const message = error instanceof Error ? error.message : "No se pudo enviar el archivo.";
     await ref.set({ status: "error", error: message, at: Date.now() } satisfies Job).catch(() => undefined);
     throw error;
   }

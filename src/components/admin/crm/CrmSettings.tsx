@@ -22,20 +22,20 @@ type Connection = {
 };
 
 function UploadRow({ name, progress }: { name: string; progress: ReplyUploadProgress }) {
-  const converting = progress.phase === "convert";
+  const percent = progress.phase === "upload" ? progress.percent : null;
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3" role="status" aria-live="polite">
       <span className="truncate text-white/70">
-        {converting ? "Convirtiendo para WhatsApp…" : `Subiendo ${progress.percent} %`}
+        {percent === null ? "Convirtiendo para WhatsApp…" : `Subiendo ${percent} %`}
         <span className="text-white/35"> · {name}</span>
       </span>
       <span className="relative h-1 w-28 shrink-0 overflow-hidden rounded-full bg-white/10">
-        {converting ? (
+        {percent === null ? (
           <span className="crm-upload-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-white/60" />
         ) : (
           <span
             className="absolute inset-y-0 left-0 rounded-full bg-white/60 transition-[width] duration-300"
-            style={{ width: `${Math.max(4, progress.percent)}%` }}
+            style={{ width: `${Math.max(4, percent)}%` }}
           />
         )}
       </span>

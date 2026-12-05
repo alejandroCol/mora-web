@@ -8,44 +8,24 @@ import {
   SURVEY_NAME_SLOT,
   surveyMessage,
 } from "@/commerce/surveys";
-import { useAdminAuth } from "./AdminAuth";
-
 const SAMPLE_URL = "https://moraring.com/opina/k7m2p9x4qa";
 
-type Settings = { message: string; updatedAt?: number };
-
 /** El texto que el CRM escribe en el chat al tocar «Encuesta». */
-export function SurveyMessageCard({ onSaved }: { onSaved: (message: string) => void }) {
-  const { authorizedFetch } = useAdminAuth();
-  const [saved, setSaved] = useState<string | null>(null);
+export function SurveyMessageCard({
+  saved,
+  onSave,
+  onSaved,
+}: {
+  /** `null` mientras carga. */
+  saved: string | null;
+  onSave: (message: string) => Promise<void>;
+  onSaved: (toast: string) => void;
+}) {
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    let alive = true;
-    void authorizedFetch("/api/admin/surveys/settings")
-      .then(async (res) => {
-        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; settings?: Settings };
-        if (!res.ok || data.ok === false || !data.settings) throw new Error(data.error || "No se pudo leer el mensaje.");
-        return data.settings.message;
-      })
-      .then(
-        (message) => {
-          if (alive) setSaved(message);
-        },
-        (problem: unknown) => {
-          if (!alive) return;
-          setSaved(SURVEY_MESSAGE_DEFAULT);
-          setError(problem instanceof Error ? problem.message : "No se pudo leer el mensaje.");
-        },
-      );
-    return () => {
-      alive = false;
-    };
-  }, [authorizedFetch]);
 
   useEffect(() => {
     const el = area.current;
@@ -92,13 +72,7 @@ export function SurveyMessageCard({ onSaved }: { onSaved: (message: string) => v
     setSaving(true);
     setError("");
     try {
-      const res = await authorizedFetch("/api/admin/surveys/settings", {
-        method: "PUT",
-        body: JSON.stringify({ message: draft }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; settings?: Settings };
-      if (!res.ok || data.ok === false || !data.settings) throw new Error(data.error || "No se pudo guardar.");
-      setSaved(data.settings.message);
+      await onSave(draft);
       setEditing(false);
       onSaved("Mensaje guardado. Sale así desde el próximo enlace.");
     } catch (problem) {

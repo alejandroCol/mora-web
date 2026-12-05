@@ -15,6 +15,16 @@ export const SURVEY_INVITE_TTL_MS = 120 * 24 * 60 * 60 * 1000;
 
 export const SURVEY_INVITE_RE = /^[a-z0-9]{10}$/;
 
+/** Enlace común: el mismo para todos (historias, grupos). Pide el nombre porque no viene del chat. */
+export const SURVEY_OPEN_PATH = "/opina";
+export const SURVEY_NAME_MIN = 2;
+export const SURVEY_NAME_MAX = 60;
+/** Cada respuesta del enlace común es un cupón: tope por conexión y tope del día. */
+export const SURVEY_OPEN_PER_IP_DAY = 3;
+export const SURVEY_OPEN_PER_DAY = 150;
+
+export type SurveySource = "crm" | "open";
+
 /** `off` = no sale en la tienda. */
 export type SurveyPublish = "off" | "text" | "image";
 
@@ -22,6 +32,8 @@ export type SurveyPhoto = { path: string; mime: string };
 
 export type Survey = {
   id: string;
+  /** Sin campo = enlace del CRM (las respuestas de antes del enlace común). */
+  source?: SurveySource;
   inviteCode: string;
   conversationId?: string;
   phone?: string;
@@ -55,6 +67,14 @@ export type SurveyInviteView = {
   hasEmail: boolean;
   /** Ya respondió: se le vuelve a mostrar su cupón. */
   answered?: { coupon: string; stars: number; couponUsed: boolean; firstName: string };
+};
+
+export type SurveySettings = {
+  message: string;
+  /** Enlace común abierto. Si se apaga, `/opina` muestra que está en pausa. */
+  openEnabled: boolean;
+  updatedAt?: number;
+  updatedBy?: string;
 };
 
 /** Reseña publicada, tal como la ve la tienda. */

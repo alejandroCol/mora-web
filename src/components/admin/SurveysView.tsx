@@ -2,10 +2,17 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { reviewerName, type AdminSurvey, type SurveyPublish } from "@/commerce/surveys";
+import {
+  SURVEY_MESSAGE_DEFAULT,
+  reviewerName,
+  type AdminSurvey,
+  type SurveyPublish,
+  type SurveySettings,
+} from "@/commerce/surveys";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { useAdminAuth } from "./AdminAuth";
 import { SurveyMessageCard } from "./SurveyMessageCard";
+import { SurveyShareCard } from "./SurveyShareCard";
 
 type Filter = "all" | "pending" | "published";
 
@@ -36,6 +43,7 @@ export function SurveysView() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [viewing, setViewing] = useState<{ src: string; survey: AdminSurvey } | null>(null);
+  const [settings, setSettings] = useState<SurveySettings | null>(null);
   const toastTimer = useRef<number | null>(null);
 
   const flash = useCallback((message: string) => {
@@ -73,6 +81,40 @@ export function SurveysView() {
       alive = false;
     };
   }, [authorizedFetch]);
+
+  useEffect(() => {
+    let alive = true;
+    void authorizedFetch("/api/admin/surveys/settings")
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; settings?: SurveySettings };
+        if (!res.ok || data.ok === false || !data.settings) throw new Error("settings");
+        return data.settings;
+      })
+      .then(
+        (next) => {
+          if (alive) setSettings(next);
+        },
+        () => {
+          if (alive) setSettings({ message: SURVEY_MESSAGE_DEFAULT, openEnabled: true });
+        },
+      );
+    return () => {
+      alive = false;
+    };
+  }, [authorizedFetch]);
+
+  const saveSettings = useCallback(
+    async (patch: Partial<Pick<SurveySettings, "message" | "openEnabled">>) => {
+      const res = await authorizedFetch("/api/admin/surveys/settings", {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; settings?: SurveySettings };
+      if (!res.ok || data.ok === false || !data.settings) throw new Error(data.error || "No se pudo guardar.");
+      setSettings(data.settings);
+    },
+    [authorizedFetch],
+  );
 
   useEffect(() => {
     if (!viewing) return;
@@ -188,7 +230,18 @@ export function SurveysView() {
         </div>
       ) : null}
 
-      <SurveyMessageCard onSaved={flash} />
+      <div className="srv-cards">
+        <SurveyShareCard
+          enabled={settings ? settings.openEnabled : null}
+          onToggle={(openEnabled) => saveSettings({ openEnabled })}
+          onToast={flash}
+        />
+        <SurveyMessageCard
+          saved={settings ? settings.message : null}
+          onSave={(message) => saveSettings({ message })}
+          onSaved={flash}
+        />
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {filters.map((item) => (
@@ -293,7 +346,12 @@ function SurveyRow({
             ) : null}
           </div>
           <p className="mt-1 text-[12px] text-[var(--admin-muted)]">
-            {[survey.orderNumber ? `Pedido ${survey.orderNumber}` : "", ago(survey.createdAt), live ? `se ve como «${reviewerName(survey.name)}»` : ""]
+            {[
+              survey.source === "open" ? "Enlace común" : "",
+              survey.orderNumber ? `Pedido ${survey.orderNumber}` : "",
+              ago(survey.createdAt),
+              live ? `se ve como «${reviewerName(survey.name)}»` : "",
+            ]
               .filter(Boolean)
               .join(" · ")}
           </p>
@@ -305,7 +363,9 @@ function SurveyRow({
 
       <p className="mt-3 text-[11px] uppercase tracking-[0.08em] text-[var(--admin-muted)]">
         <span className="font-mono normal-case tracking-[0.04em] text-[var(--admin-ink)]">{survey.coupon}</span>
-        {` · ${coupon} · ${survey.emailSent ? "también por correo" : survey.email ? "correo no salió" : "solo en pantalla"}`}
+        {` · ${coupon} · ${
+          survey.emailSent ? "también por correo" : survey.email ? "correo no salió" : "entregado en pantalla"
+        }`}
       </p>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { BRAND } from "@/brand";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import {
@@ -9,6 +9,9 @@ import {
   SURVEY_COMMENT_MAX,
   SURVEY_COMMENT_MIN,
   SURVEY_COUPON_PERCENT,
+  SURVEY_NAME_MAX,
+  SURVEY_NAME_MIN,
+  reviewerName,
   type SurveyInviteView,
 } from "@/commerce/surveys";
 import { looksLikePhoto, preparePhoto } from "./preparePhoto";
@@ -17,7 +20,34 @@ type Done = { coupon: string; firstName: string; emailSent: boolean; couponUsed?
 
 type Reply = { ok?: boolean; error?: string; coupon?: string; firstName?: string; emailSent?: boolean; repeated?: boolean };
 
-export function SurveyFlow({ invite }: { invite: SurveyInviteView | null }) {
+export type SurveyMode = { kind: "invite"; invite: SurveyInviteView | null } | { kind: "open"; enabled: boolean };
+
+/** El enlace común no trae código: el cupón se recuerda en este teléfono para no perderlo al volver. */
+const OPEN_KEY = "mora-opina-cupon";
+
+function subscribeStorage(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+}
+
+function readOpenCoupon() {
+  try {
+    return window.localStorage.getItem(OPEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberOpenCoupon(done: Done) {
+  try {
+    window.localStorage.setItem(OPEN_KEY, JSON.stringify({ coupon: done.coupon, firstName: done.firstName }));
+  } catch {
+    /* modo privado de Safari */
+  }
+}
+
+export function SurveyFlow({ mode }: { mode: SurveyMode }) {
+  const invite = mode.kind === "invite" ? mode.invite : null;
   const [done, setDone] = useState<Done | null>(() =>
     invite?.answered
       ? {
@@ -29,6 +59,33 @@ export function SurveyFlow({ invite }: { invite: SurveyInviteView | null }) {
         }
       : null,
   );
+  const stored = useSyncExternalStore(subscribeStorage, readOpenCoupon, () => null);
+  const remembered = useMemo<Done | null>(() => {
+    if (mode.kind !== "open" || !stored) return null;
+    try {
+      const data = JSON.parse(stored) as { coupon?: string; firstName?: string };
+      return data.coupon ? { coupon: data.coupon, firstName: data.firstName ?? "", emailSent: false, again: true } : null;
+    } catch {
+      return null;
+    }
+  }, [mode.kind, stored]);
+  const shown = done ?? remembered;
+
+  let body;
+  if (shown) body = <Thanks done={shown} />;
+  else if (mode.kind === "open")
+    body = mode.enabled ? (
+      <SurveyForm
+        onDone={(result) => {
+          rememberOpenCoupon(result);
+          setDone(result);
+        }}
+      />
+    ) : (
+      <Closed title="Esta encuesta está en pausa." text="Escríbenos y con gusto te escuchamos." />
+    );
+  else if (mode.invite) body = <SurveyForm invite={mode.invite} onDone={setDone} />;
+  else body = <Closed title="Este enlace ya no está activo." text="Escríbenos y te enviamos uno nuevo." />;
 
   return (
     <main className="opn">
@@ -38,7 +95,7 @@ export function SurveyFlow({ invite }: { invite: SurveyInviteView | null }) {
           <BrandLogo variant="wordmark" className="h-6 w-auto" priority />
         </Link>
       </header>
-      {!invite ? <Expired /> : done ? <Thanks done={done} /> : <SurveyForm invite={invite} onDone={setDone} />}
+      {body}
     </main>
   );
 }
@@ -73,20 +130,25 @@ function tap() {
   }
 }
 
-function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (done: Done) => void }) {
+/** Sin `invite` es el enlace común: pide el nombre. */
+function SurveyForm({ invite, onDone }: { invite?: SurveyInviteView; onDone: (done: Done) => void }) {
+  const open = !invite;
   const [stars, setStars] = useState(0);
   const [comment, setComment] = useState("");
+  const [name, setName] = useState("");
+  const nameRef = useRef<HTMLInputElement>(null);
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
-  const [missing, setMissing] = useState<"stars" | "comment" | null>(null);
+  const [missing, setMissing] = useState<"stars" | "comment" | "name" | null>(null);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const starsRef = useRef<HTMLDivElement>(null);
   const inputId = useId();
-  const open = stars > 0;
+  const rated = stars > 0;
   const happy = stars >= 4;
+  const cleanName = name.trim().replace(/\s+/g, " ");
 
   useEffect(() => {
     const url = photo?.url;
@@ -155,6 +217,12 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
       commentRef.current?.focus();
       return;
     }
+    if (open && (cleanName.length < SURVEY_NAME_MIN || !/\p{L}/u.test(cleanName))) {
+      setError("¿Cómo te llamas? Así firmamos tu reseña.");
+      setMissing("name");
+      nameRef.current?.focus();
+      return;
+    }
     setSending(true);
     setProgress(0);
     setError("");
@@ -162,8 +230,10 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
       const form = new FormData();
       form.set("stars", String(stars));
       form.set("comment", comment.trim());
+      if (open) form.set("name", cleanName);
       if (photo) form.set("photo", photo.blob, photo.blob.type === "image/png" ? "foto.png" : "foto.jpg");
-      const data = await postSurvey(`/api/opina/${encodeURIComponent(invite.code)}`, form, setProgress);
+      const endpoint = invite ? `/api/opina/${encodeURIComponent(invite.code)}` : "/api/opina";
+      const data = await postSurvey(endpoint, form, setProgress);
       if (!data.ok || !data.coupon) {
         setError(data.error || "No pudimos enviar tu respuesta. Inténtalo de nuevo.");
         return;
@@ -172,7 +242,7 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
       window.scrollTo({ top: 0, behavior: "smooth" });
       onDone({
         coupon: data.coupon,
-        firstName: data.firstName || invite.firstName,
+        firstName: data.firstName || invite?.firstName || "",
         emailSent: Boolean(data.emailSent),
         again: data.repeated,
       });
@@ -195,12 +265,12 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
       }}
     >
       <div className="opn-body">
-        <p className="opn-kicker">{invite.firstName ? `Hola, ${invite.firstName}` : "Hola"}</p>
+        <p className="opn-kicker">{invite?.firstName ? `Hola, ${invite.firstName}` : "Hola"}</p>
         <h1 className="opn-title">¿Cómo te va con tu Mora Ring?</h1>
         <p className="opn-sub">
           Un minuto y te regalamos <strong>{SURVEY_COUPON_PERCENT} %</strong> para tu próxima compra.
         </p>
-        {invite.orderNumber ? <p className="opn-order">Pedido {invite.orderNumber}</p> : null}
+        {invite?.orderNumber ? <p className="opn-order">Pedido {invite.orderNumber}</p> : null}
 
         <div ref={starsRef} className={`opn-rate ${missing === "stars" ? "is-missing" : ""}`}>
           <StarPicker value={stars} onChange={rate} />
@@ -211,7 +281,7 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
           </p>
         </div>
 
-        <div className={`opn-reveal ${open ? "is-open" : ""}`} aria-hidden={!open} inert={!open}>
+        <div className={`opn-reveal ${rated ? "is-open" : ""}`} aria-hidden={!rated} inert={!rated}>
           <div className="opn-reveal-inner">
             <label className={`opn-field ${missing === "comment" ? "is-missing" : ""}`}>
               <span className="opn-label">{happy ? "¿Qué es lo que más te gusta?" : "¿Qué podemos mejorar?"}</span>
@@ -270,6 +340,31 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
                 event.target.value = "";
               }}
             />
+
+            {open ? (
+              <label className={`opn-field ${missing === "name" ? "is-missing" : ""}`}>
+                <span className="opn-label">Tu nombre</span>
+                <input
+                  ref={nameRef}
+                  value={name}
+                  maxLength={SURVEY_NAME_MAX}
+                  autoComplete="name"
+                  autoCapitalize="words"
+                  enterKeyHint="send"
+                  placeholder="Nombre y apellido"
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    if (error) setError("");
+                  }}
+                  className="opn-input"
+                />
+                <span className="opn-hint">
+                  {cleanName.length >= SURVEY_NAME_MIN
+                    ? `Si la publicamos, firma «${reviewerName(cleanName)}».`
+                    : "Así firmamos tu reseña si la publicamos."}
+                </span>
+              </label>
+            ) : null}
           </div>
         </div>
       </div>
@@ -278,7 +373,7 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
         <p className={`opn-error ${error ? "is-on" : ""}`} role="alert">
           {error}
         </p>
-        <button type="submit" className={`opn-cta ${open ? "" : "is-quiet"}`} disabled={sending || preparing}>
+        <button type="submit" className={`opn-cta ${rated ? "" : "is-quiet"}`} disabled={sending || preparing}>
           {sending ? (
             <>
               <span className="opn-spin is-light" aria-hidden /> {busyLabel}
@@ -287,7 +382,7 @@ function SurveyForm({ invite, onDone }: { invite: SurveyInviteView; onDone: (don
             `Enviar y recibir mi ${SURVEY_COUPON_PERCENT} %`
           )}
         </button>
-        <p className="opn-fine">Podemos mostrar tu comentario en la tienda con tu nombre.</p>
+        {open ? null : <p className="opn-fine">Podemos mostrar tu comentario en la tienda con tu nombre.</p>}
       </div>
     </form>
   );
@@ -427,12 +522,12 @@ function Thanks({ done }: { done: Done }) {
   );
 }
 
-function Expired() {
+function Closed({ title, text }: { title: string; text: string }) {
   return (
     <section className="opn-sheet opn-done opn-enter">
       <div className="opn-body">
-        <h1 className="opn-title">Este enlace ya no está activo.</h1>
-        <p className="opn-sub">Escríbenos y te enviamos uno nuevo.</p>
+        <h1 className="opn-title">{title}</h1>
+        <p className="opn-sub">{text}</p>
       </div>
       <div className="opn-dock">
         <a href={BRAND.contact.whatsapp} className="opn-cta">

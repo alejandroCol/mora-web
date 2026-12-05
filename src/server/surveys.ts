@@ -1,5 +1,5 @@
-import { randomBytes, randomUUID } from "node:crypto";
-import type { DocumentData } from "firebase-admin/firestore";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { FieldValue, type DocumentData, type WriteBatch } from "firebase-admin/firestore";
 import { getDiscountCode, createDiscountCode } from "./discountCodes";
 import { COLLECTIONS, DOCS } from "@/commerce/paths";
 import {
@@ -11,6 +11,10 @@ import {
   SURVEY_INVITE_TTL_MS,
   SURVEY_MESSAGE_DEFAULT,
   SURVEY_MESSAGE_MAX,
+  SURVEY_NAME_MAX,
+  SURVEY_NAME_MIN,
+  SURVEY_OPEN_PER_DAY,
+  SURVEY_OPEN_PER_IP_DAY,
   SURVEY_PHOTO_MAX_BYTES,
   SURVEY_PHOTO_MIME,
   firstNameOf,
@@ -23,6 +27,7 @@ import {
   type Survey,
   type SurveyInviteView,
   type SurveyPublish,
+  type SurveySettings,
 } from "@/commerce/surveys";
 import type { MoraOrder } from "@/commerce/types";
 import { adminBucket, adminDb } from "@/lib/firebaseAdmin";
@@ -97,6 +102,7 @@ function asSurvey(id: string, data: DocumentData | undefined): Survey {
   const publish = data?.publish === "text" || data?.publish === "image" ? data.publish : "off";
   return {
     id,
+    source: data?.source === "open" ? "open" : "crm",
     inviteCode: String(data?.inviteCode ?? ""),
     conversationId: data?.conversationId || undefined,
     phone: data?.phone || undefined,
@@ -115,26 +121,37 @@ function asSurvey(id: string, data: DocumentData | undefined): Survey {
   };
 }
 
-export type SurveySettings = { message: string; updatedAt?: number; updatedBy?: string };
-
 export async function getSurveySettings(): Promise<SurveySettings> {
   const snap = await adminDb().doc(DOCS.surveys).get();
   const data = snap.data();
   const message = typeof data?.message === "string" && data.message.trim() ? data.message : SURVEY_MESSAGE_DEFAULT;
   return {
     message,
+    openEnabled: data?.openEnabled !== false,
     updatedAt: typeof data?.updatedAt === "number" ? data.updatedAt : undefined,
     updatedBy: typeof data?.updatedBy === "string" ? data.updatedBy : undefined,
   };
 }
 
-export async function saveSurveySettings(input: { message: unknown; by: string }): Promise<SurveySettings> {
-  const message = text(input.message, SURVEY_MESSAGE_MAX + 1);
-  if (!message) fail("Escribe el mensaje.");
-  if (message.length > SURVEY_MESSAGE_MAX) fail(`El mensaje va hasta ${SURVEY_MESSAGE_MAX} caracteres.`);
-  const next = { message, updatedAt: Date.now(), updatedBy: input.by };
-  await adminDb().doc(DOCS.surveys).set(next);
-  return next;
+/** Cada campo es opcional: el mensaje y el interruptor del enlace común se guardan por separado. */
+export async function saveSurveySettings(input: {
+  message?: unknown;
+  openEnabled?: unknown;
+  by: string;
+}): Promise<SurveySettings> {
+  const patch: Record<string, unknown> = { updatedAt: Date.now(), updatedBy: input.by };
+  if (input.message !== undefined) {
+    const message = text(input.message, SURVEY_MESSAGE_MAX + 1);
+    if (!message) fail("Escribe el mensaje.");
+    if (message.length > SURVEY_MESSAGE_MAX) fail(`El mensaje va hasta ${SURVEY_MESSAGE_MAX} caracteres.`);
+    patch.message = message;
+  }
+  if (input.openEnabled !== undefined) {
+    if (typeof input.openEnabled !== "boolean") fail("Valor no válido.");
+    patch.openEnabled = input.openEnabled;
+  }
+  await adminDb().doc(DOCS.surveys).set(patch, { merge: true });
+  return getSurveySettings();
 }
 
 function expired(invite: SurveyInvite, now = Date.now()) {
@@ -275,26 +292,109 @@ export type SurveyAnswer = {
   photo?: Buffer | null;
 };
 
-/**
- * Guarda la respuesta y crea el cupón. Nombre y correo salen del chat y del pedido: el cliente
- * solo califica, comenta y, si quiere, sube una foto. Un enlace, una respuesta: si ya se
- * respondió, devuelve el mismo cupón en vez de crear otro.
- */
-export async function submitSurvey(raw: string, answer: SurveyAnswer) {
-  const code = raw.trim().toLowerCase();
-  if (!SURVEY_INVITE_RE.test(code)) fail("Este enlace no es válido.", 404);
+type CheckedAnswer = { stars: number; comment: string; photo: Buffer | null; photoMime: string };
 
+function checkAnswer(answer: SurveyAnswer): CheckedAnswer {
   const stars = Math.round(Number(answer.stars));
   if (!Number.isFinite(stars) || stars < 1 || stars > 5) fail("Elige de 1 a 5 estrellas.");
   const comment = text(answer.comment, SURVEY_COMMENT_MAX);
   if (comment.length < SURVEY_COMMENT_MIN) fail("Cuéntanos un poco más en el comentario.");
-
   let photoMime = "";
-  if (answer.photo && answer.photo.byteLength > 0) {
-    if (answer.photo.byteLength > SURVEY_PHOTO_MAX_BYTES) fail("La foto pesa demasiado. Prueba con otra.");
-    photoMime = sniffImage(answer.photo);
+  const photo = answer.photo && answer.photo.byteLength > 0 ? answer.photo : null;
+  if (photo) {
+    if (photo.byteLength > SURVEY_PHOTO_MAX_BYTES) fail("La foto pesa demasiado. Prueba con otra.");
+    photoMime = sniffImage(photo);
     if (!(SURVEY_PHOTO_MIME as readonly string[]).includes(photoMime)) fail("Esa foto no se pudo leer. Prueba un JPG o PNG.");
   }
+  return { stars, comment, photo, photoMime };
+}
+
+/**
+ * Foto, cupón y respuesta, igual para el enlace del CRM y el común. `link` suma escrituras al
+ * mismo batch (marcar el enlace del CRM como respondido). Si algo falla, borra la foto.
+ */
+async function storeSurvey(input: {
+  answer: CheckedAnswer;
+  name: string;
+  email: string;
+  origin: Pick<Survey, "source" | "inviteCode" | "conversationId" | "phone" | "orderNumber">;
+  link?: (batch: WriteBatch, id: string, now: number) => void;
+}) {
+  const { answer, name, email, origin } = input;
+  const now = Date.now();
+  const id = randomUUID().replace(/-/g, "");
+  let photoPath = "";
+  try {
+    if (answer.photo && answer.photoMime) {
+      photoPath = `${PHOTO_DIR}${id}.${photoExtension(answer.photoMime)}`;
+      await adminBucket()
+        .file(photoPath)
+        .save(answer.photo, {
+          resumable: false,
+          contentType: answer.photoMime,
+          metadata: { cacheControl: "private, max-age=0" },
+        });
+    }
+
+    let coupon = "";
+    for (let attempt = 0; attempt < 5 && !coupon; attempt += 1) {
+      const candidate = couponCode();
+      try {
+        await createDiscountCode({
+          code: candidate,
+          kind: "percent",
+          value: SURVEY_COUPON_PERCENT,
+          maxUses: 1,
+          note: `${origin.source === "open" ? "Encuesta (enlace común)" : "Encuesta"} · ${reviewerName(name)}${
+            origin.orderNumber ? ` · ${origin.orderNumber}` : ""
+          }`,
+          createdBy: "encuesta",
+        });
+        coupon = candidate;
+      } catch (error) {
+        if ((error as { status?: number }).status !== 409) throw error;
+      }
+    }
+    if (!coupon) fail("No se pudo crear tu cupón. Inténtalo de nuevo.", 500);
+
+    const survey: Omit<Survey, "id"> = {
+      ...origin,
+      name,
+      email,
+      stars: answer.stars,
+      comment: answer.comment,
+      photo: photoPath ? { path: photoPath, mime: answer.photoMime } : undefined,
+      coupon,
+      emailSent: false,
+      createdAt: now,
+      publish: "off",
+    };
+    const batch = adminDb().batch();
+    batch.set(surveys().doc(id), survey);
+    input.link?.(batch, id, now);
+    await batch.commit();
+
+    const sent = email
+      ? await sendSurveyCouponEmail({ email, firstName: firstNameOf(name), coupon }).catch(() => ({ ok: false as const }))
+      : { ok: false as const };
+    if (sent.ok) await surveys().doc(id).update({ emailSent: true }).catch(() => undefined);
+
+    return { coupon, firstName: firstNameOf(name), emailSent: sent.ok, repeated: false };
+  } catch (error) {
+    if (photoPath) await adminBucket().file(photoPath).delete().catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Enlace del CRM. Nombre y correo salen del chat y del pedido: el cliente solo califica, comenta
+ * y, si quiere, sube una foto. Un enlace, una respuesta: si ya se respondió, devuelve el mismo
+ * cupón en vez de crear otro.
+ */
+export async function submitSurvey(raw: string, input: SurveyAnswer) {
+  const code = raw.trim().toLowerCase();
+  if (!SURVEY_INVITE_RE.test(code)) fail("Este enlace no es válido.", 404);
+  const answer = checkAnswer(input);
 
   const ref = invites().doc(code);
   const now = Date.now();
@@ -318,68 +418,61 @@ export async function submitSurvey(raw: string, answer: SurveyAnswer) {
   }
 
   const invite = claim.invite;
-  const name = invite.name.trim();
-  const email = looksLikeEmail(invite.email) ? invite.email.trim().toLowerCase() : "";
-  const id = randomUUID().replace(/-/g, "");
-  let photoPath = "";
   try {
-    if (answer.photo && photoMime) {
-      photoPath = `${PHOTO_DIR}${id}.${photoExtension(photoMime)}`;
-      await adminBucket()
-        .file(photoPath)
-        .save(answer.photo, { resumable: false, contentType: photoMime, metadata: { cacheControl: "private, max-age=0" } });
-    }
-
-    let coupon = "";
-    for (let attempt = 0; attempt < 5 && !coupon; attempt += 1) {
-      const candidate = couponCode();
-      try {
-        await createDiscountCode({
-          code: candidate,
-          kind: "percent",
-          value: SURVEY_COUPON_PERCENT,
-          maxUses: 1,
-          note: `Encuesta · ${reviewerName(name)}${invite.orderNumber ? ` · ${invite.orderNumber}` : ""}`,
-          createdBy: "encuesta",
-        });
-        coupon = candidate;
-      } catch (error) {
-        if ((error as { status?: number }).status !== 409) throw error;
-      }
-    }
-    if (!coupon) fail("No se pudo crear tu cupón. Inténtalo de nuevo.", 500);
-
-    const survey: Omit<Survey, "id"> = {
-      inviteCode: code,
-      conversationId: invite.conversationId,
-      phone: invite.phone,
-      name,
-      email,
-      orderNumber: invite.orderNumber,
-      stars,
-      comment,
-      photo: photoPath ? { path: photoPath, mime: photoMime } : undefined,
-      coupon,
-      emailSent: false,
-      createdAt: now,
-      publish: "off",
-    };
-    const batch = adminDb().batch();
-    batch.set(surveys().doc(id), survey);
-    batch.update(ref, { surveyId: id, answeredAt: now, claimedAt: null });
-    await batch.commit();
-
-    const sent = email
-      ? await sendSurveyCouponEmail({ email, firstName: firstNameOf(name), coupon }).catch(() => ({ ok: false as const }))
-      : { ok: false as const };
-    if (sent.ok) await surveys().doc(id).update({ emailSent: true }).catch(() => undefined);
-
-    return { coupon, firstName: firstNameOf(name), emailSent: sent.ok, repeated: false };
+    return await storeSurvey({
+      answer,
+      name: invite.name.trim(),
+      email: looksLikeEmail(invite.email) ? invite.email.trim().toLowerCase() : "",
+      origin: {
+        source: "crm",
+        inviteCode: code,
+        conversationId: invite.conversationId,
+        phone: invite.phone,
+        orderNumber: invite.orderNumber,
+      },
+      link: (batch, id, at) => batch.update(ref, { surveyId: id, answeredAt: at, claimedAt: null }),
+    });
   } catch (error) {
     await ref.update({ claimedAt: null }).catch(() => undefined);
-    if (photoPath) await adminBucket().file(photoPath).delete().catch(() => undefined);
     throw error;
   }
+}
+
+function bogotaDay(now = Date.now()) {
+  return new Date(now - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Cupo del enlace común. La IP se guarda solo como hash del día: sirve para el tope y no para
+ * rastrear a nadie. Se descuenta antes de crear el cupón; un fallo después no lo devuelve.
+ */
+async function takeOpenSlot(ip: string) {
+  const day = bogotaDay();
+  const limits = adminDb().collection(COLLECTIONS.surveyOpenLimits);
+  const total = limits.doc(`day-${day}`);
+  const mine = ip ? limits.doc(`ip-${createHash("sha256").update(`${day}|${ip}`).digest("hex").slice(0, 32)}`) : null;
+  await adminDb().runTransaction(async (tx) => {
+    const [totalSnap, mineSnap] = await Promise.all([tx.get(total), mine ? tx.get(mine) : Promise.resolve(null)]);
+    if (Number(totalSnap.data()?.count ?? 0) >= SURVEY_OPEN_PER_DAY) {
+      fail("Hoy ya recibimos muchas respuestas. Vuelve mañana y con gusto te leemos.", 429);
+    }
+    if (mine && Number(mineSnap?.data()?.count ?? 0) >= SURVEY_OPEN_PER_IP_DAY) {
+      fail("Ya recibimos varias respuestas desde esta conexión hoy. Inténtalo mañana.", 429);
+    }
+    tx.set(total, { day, count: FieldValue.increment(1) }, { merge: true });
+    if (mine) tx.set(mine, { day, count: FieldValue.increment(1) }, { merge: true });
+  });
+}
+
+/** Enlace común (`/opina`): el mismo para todos, por eso pide el nombre. */
+export async function submitOpenSurvey(input: SurveyAnswer & { name: unknown; ip: string }) {
+  const settings = await getSurveySettings();
+  if (!settings.openEnabled) fail("Esta encuesta está en pausa por ahora.", 403);
+  const name = text(input.name, SURVEY_NAME_MAX).replace(/\s+/g, " ");
+  if (name.length < SURVEY_NAME_MIN || !/\p{L}/u.test(name)) fail("¿Cómo te llamas? Así firmamos tu reseña.");
+  const answer = checkAnswer(input);
+  await takeOpenSlot(input.ip);
+  return storeSurvey({ answer, name, email: "", origin: { source: "open", inviteCode: "" } });
 }
 
 export async function listSurveys(): Promise<AdminSurvey[]> {

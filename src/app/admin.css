@@ -2238,6 +2238,62 @@ a.crm-ad-card.is-compact:hover {
   padding: 0.85rem 0.9rem 0.55rem;
 }
 
+.crm-search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.crm-search-row .crm-search {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Actualizar todo: en escritorio es el botón; en táctil también tirar la lista hacia abajo. */
+.crm-refresh {
+  display: grid;
+  width: 2.4rem;
+  height: 2.4rem;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 999px;
+  background: #f5f5f7;
+  color: #1d1d1f;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.crm-refresh:disabled {
+  opacity: 0.55;
+}
+
+.crm-refresh.is-busy svg {
+  animation: crm-spin 0.9s linear infinite;
+}
+
+.crm-live-notice {
+  margin: 0.45rem 0.25rem 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #b45309;
+}
+
+.crm-rows {
+  overscroll-behavior-y: contain;
+}
+
+.crm-pull {
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  font-size: 11px;
+  color: rgba(29, 29, 31, 0.45);
+  transition: height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crm-pull.is-armed {
+  color: #5b21b6;
+}
+
 .crm-search {
   height: 2.65rem;
   width: 100%;
@@ -5080,6 +5136,83 @@ a.crm-ad-card.is-compact:hover {
 
 .srv-toast {
   animation: crm-fade 0.2s ease-out;
+}
+
+/* Enlace común y mensaje del enlace: lado a lado en pantallas anchas. */
+.srv-cards {
+  display: grid;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .srv-cards {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.srv-state {
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  background: var(--admin-field);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--admin-muted);
+}
+
+.srv-state.is-on {
+  background: rgba(31, 122, 56, 0.1);
+  color: #1f7a38;
+}
+
+.srv-share {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.85rem;
+  padding: 0.3rem 0.3rem 0.3rem 0.9rem;
+  border-radius: 999px;
+  background: var(--admin-field);
+  transition: opacity 0.2s ease;
+}
+
+.srv-share.is-off {
+  opacity: 0.5;
+}
+
+.srv-share-url {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--admin-ink);
+}
+
+.srv-share-url:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.srv-share-btn {
+  flex: none;
+  height: 2rem;
+  border-radius: 999px;
+  padding: 0 0.85rem;
+  background: #fff;
+  font-size: 12px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  transition: background 0.2s ease, color 0.2s ease, transform 0.15s ease;
+}
+
+.srv-share-btn:active {
+  transform: scale(0.96);
+}
+
+.srv-share-btn.is-done {
+  background: #1f7a38;
+  color: #fff;
 }
 
 /* Mensaje que acompaña al enlace de la encuesta. */

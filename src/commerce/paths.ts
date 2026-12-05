@@ -45,6 +45,7 @@ export const COLLECTIONS = {
   surveyInvites: "surveyInvites",
   /** Respuestas de la encuesta, con su cupón y si se publican como reseña. Solo Admin SDK. */
   surveys: "surveys",
+  surveyOpenLimits: "surveyOpenLimits",
 } as const;
 
 export const DOCS = {
@@ -65,6 +66,8 @@ export const DOCS = {
   scarcity: `${COLLECTIONS.settings}/scarcity`,
   /** Black Friday / Black Week y Hora Loca programadas. */
   promos: `${COLLECTIONS.settings}/promos`,
+  /** Último reporte del costo de WhatsApp del mes: calcularlo lee miles de mensajes. Solo Admin SDK. */
+  whatsappUsageCache: `${COLLECTIONS.settings}/whatsappUsageCache`,
   orderCounter: `${COLLECTIONS.counters}/orders`,
   matiasInvoice: `${COLLECTIONS.counters}/matiasInvoice`,
   matiasCreditNote: `${COLLECTIONS.counters}/matiasCreditNote`,

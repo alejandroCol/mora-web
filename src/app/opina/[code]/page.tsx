@@ -20,5 +20,5 @@ export const metadata: Metadata = {
 export default async function OpinaPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
   const invite = await getSurveyInvite(code).catch(() => null);
-  return <SurveyFlow invite={invite} />;
+  return <SurveyFlow mode={{ kind: "invite", invite }} />;
 }

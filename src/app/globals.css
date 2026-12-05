@@ -4463,12 +4463,21 @@ html[data-page-scrolled] .site-header {
   transform: none;
 }
 
+/* Recorta para la animación de apertura; el margen lateral deja ver el borde, el anillo de foco
+   y el empujón de error de los campos, que si no quedan cortados a los lados. */
 .opn-reveal-inner {
   position: relative;
   display: grid;
   gap: 0.75rem;
   min-height: 0;
+  margin-inline: -0.6rem;
+  padding-inline: 0.6rem;
   overflow: hidden;
+}
+
+/* El hueco del gap bajo el último campo: el anillo de foco tampoco se corta abajo. */
+.opn-reveal-inner::after {
+  content: "";
 }
 
 .opn-reveal-inner > :first-child {

@@ -807,6 +807,31 @@ export async function sendAbandonedReminderEmail(cart: AbandonedCart) {
   return sendResend(email, `Guardamos tu pedido · ${EMAIL_BRAND}`, html);
 }
 
+/** Sale al enviar la encuesta de reseña: el cupón de un solo uso que se ganó. */
+export async function sendSurveyCouponEmail(input: { email: string; firstName: string; coupon: string }) {
+  const name = escapeHtml(input.firstName.trim());
+  const code = escapeHtml(input.coupon);
+  const couponBox = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${PAPER};border:1px dashed #cfc8ea;border-radius:18px">
+    <tr><td align="center" style="padding:26px 20px 24px;font-family:${FONT}">
+      <div style="font-size:12px;letter-spacing:0.1em;text-transform:uppercase;color:${MUTED}">Tu cupón · 10 %</div>
+      <div style="margin-top:10px;font-size:26px;letter-spacing:0.14em;font-weight:500;color:${INK}">${code}</div>
+      <div style="margin-top:12px;font-size:13px;color:${SOFT}">Un solo uso &nbsp;·&nbsp; <a href="${escapeHtml(`${siteUrl()}/cupon?c=${encodeURIComponent(input.coupon)}`)}" style="color:${ACCENT};text-decoration:underline">Copiar código</a></div>
+    </td></tr>
+  </table>`;
+  const html = shell({
+    preheader: `Gracias por contarnos. Tu cupón ${input.coupon} te da 10 % en tu próxima compra.`,
+    kicker: "Gracias por contarnos",
+    kickerTone: "plain",
+    title: "Tu 10 % ya es tuyo.",
+    pad: 24,
+    intro: `${name ? `Hola, ${name}. ` : "Hola. "}Gracias por tomarte un momento para contarnos cómo te va con tu Mora Ring. Aquí tienes tu cupón para la próxima compra, para ti o para regalar.`,
+    body: `${couponBox}
+      <p style="margin:20px 0 0;font-family:${FONT};font-size:14px;line-height:1.6;color:${SOFT}">Escríbelo en «¿Tienes un código de descuento?» al pagar. Aplica sobre el subtotal y sirve una sola vez.</p>`,
+    cta: button(siteUrl(), "Ir a la tienda"),
+  });
+  return sendResend(input.email, `Tu cupón de 10 % · ${EMAIL_BRAND}`, html);
+}
+
 const CREATOR_LILAC = "#6f61b8";
 const CREATOR_MIST = "#f4f3f8";
 const CREATOR_INK = "#3d3852";

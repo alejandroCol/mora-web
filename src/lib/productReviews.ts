@@ -1,6 +1,6 @@
 /**
- * Reseñas de la ficha. Todo lo que el comprador lee como «dicho por un cliente» sale de aquí:
- * cambia el texto por las palabras reales de cada persona y la página se actualiza sola.
+ * Reseñas fijas de la ficha. Las que se publican desde Superadmin › Encuestas llegan por
+ * `/api/resenas` y se pintan antes que estas.
  */
 
 export type ProductReview = {
@@ -8,8 +8,10 @@ export type ProductReview = {
   name: string;
   /** De 1 a 5. */
   stars: number;
-  title: string;
+  title?: string;
   text: string;
+  /** Solo reseñas publicadas con imagen. */
+  photo?: string;
 };
 
 export const productReviews: ProductReview[] = [

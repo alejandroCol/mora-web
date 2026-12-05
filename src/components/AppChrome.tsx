@@ -17,6 +17,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
     pathname.startsWith("/circulo") ||
     pathname.startsWith("/vincular") ||
     pathname.startsWith("/encuesta") ||
+    pathname.startsWith("/opina") ||
     pathname.startsWith("/creadores") ||
     pathname.startsWith("/guidelines");
   const isGallery = pathname.startsWith("/galeria");

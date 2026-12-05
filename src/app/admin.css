@@ -4924,3 +4924,277 @@ a.crm-ad-card.is-compact:hover {
   border: 1px solid var(--admin-line);
   background: #fff;
 }
+
+/* Encuestas: respuestas del enlace del CRM y reseñas publicadas. */
+.srv-spread {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.95rem 1.1rem;
+}
+
+.srv-spread-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 12px;
+  color: var(--admin-muted);
+}
+
+.srv-spread-label {
+  width: 0.6rem;
+  text-align: right;
+  color: var(--admin-ink);
+}
+
+.srv-spread-star {
+  width: 11px;
+  height: 11px;
+  fill: #ff9f0a;
+}
+
+.srv-spread-track {
+  position: relative;
+  height: 6px;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--admin-field);
+}
+
+.srv-spread-track span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: #1d1d1f;
+  animation: srv-grow 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  transform-origin: left;
+}
+
+.srv-spread-count {
+  width: 1.8rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes srv-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.srv-row {
+  animation: crm-fade 0.25s ease-out;
+}
+
+.srv-row.is-live {
+  box-shadow:
+    var(--admin-shadow),
+    inset 3px 0 0 #6f61b8;
+}
+
+.srv-live {
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  background: rgba(111, 97, 184, 0.1);
+  font-size: 11px;
+  color: #5e52a4;
+}
+
+.srv-stars {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.srv-stars svg {
+  width: 13px;
+  height: 13px;
+  fill: #ff9f0a;
+}
+
+.srv-stars svg.is-off {
+  fill: #d1d1d6;
+}
+
+.srv-thumb {
+  position: relative;
+  flex: none;
+  width: 4rem;
+  height: 4rem;
+  overflow: hidden;
+  border-radius: 0.85rem;
+  background: var(--admin-field);
+  cursor: zoom-in;
+  transition: transform 0.15s ease;
+}
+
+.srv-thumb:not(:disabled):hover {
+  transform: scale(1.03);
+}
+
+.srv-thumb:disabled {
+  animation: srv-shimmer 1.2s ease-in-out infinite;
+}
+
+.srv-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: crm-fade 0.25s ease-out;
+}
+
+.srv-thumb.is-empty {
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  color: var(--admin-muted);
+  cursor: default;
+}
+
+@keyframes srv-shimmer {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.srv-zoom {
+  animation: srv-zoom 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes srv-zoom {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+.srv-toast {
+  animation: crm-fade 0.2s ease-out;
+}
+
+/* Mensaje que acompaña al enlace de la encuesta. */
+.srv-msg {
+  padding: 1rem 1.1rem 1.05rem;
+}
+
+.srv-msg-skeleton {
+  height: 4.5rem;
+  margin-top: 0.85rem;
+  border-radius: 1rem;
+  background: var(--admin-field);
+  animation: srv-shimmer 1.2s ease-in-out infinite;
+}
+
+.srv-msg-editor {
+  margin-top: 0.85rem;
+  animation: crm-fade 0.25s ease-out;
+}
+
+.srv-msg-input {
+  min-height: 6rem;
+  resize: none;
+  padding-top: 0.7rem;
+  padding-bottom: 0.7rem;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.srv-slot {
+  height: 1.75rem;
+  border-radius: 999px;
+  padding: 0 0.7rem;
+  background: rgba(111, 97, 184, 0.1);
+  font-size: 12px;
+  color: #5e52a4;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.srv-slot::before {
+  content: "+ ";
+  opacity: 0.6;
+}
+
+.srv-slot:hover {
+  background: rgba(111, 97, 184, 0.16);
+}
+
+.srv-slot:active {
+  transform: scale(0.96);
+}
+
+.srv-msg-preview {
+  margin-top: 0.85rem;
+  padding: 0.8rem 0.85rem 0.7rem;
+  border-radius: 1rem;
+  background: var(--admin-field);
+}
+
+.srv-msg-caption {
+  margin-bottom: 0.45rem;
+  font-size: 11px;
+  color: var(--admin-muted);
+}
+
+.srv-msg-bubble {
+  width: fit-content;
+  max-width: min(100%, 26rem);
+  margin-left: auto;
+  border-radius: 1rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.srv-msg-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  opacity: 0.85;
+}
+
+.srv-msg-note {
+  margin-top: 0.45rem;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--admin-muted);
+  text-align: right;
+}
+
+.srv-msg-note:empty {
+  display: none;
+}
+
+/* Botón «Encuesta» del compositor del CRM. */
+.crm-survey {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: rgba(255, 159, 10, 0.12);
+  color: #b45309;
+  transition: background 0.2s ease, opacity 0.2s ease;
+}
+
+.crm-survey svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.crm-survey:disabled {
+  opacity: 0.45;
+}
+
+.crm-survey.is-busy svg {
+  animation: srv-spin 0.9s linear infinite;
+}
+
+.crm-survey.is-ready {
+  background: #b45309;
+  color: #fff;
+}
+
+@keyframes srv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

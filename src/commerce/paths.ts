@@ -41,6 +41,10 @@ export const COLLECTIONS = {
   sharedCarts: "sharedCarts",
   /** Enlaces para ver /guidelines sin cuenta (`{código}`). Solo Admin SDK. */
   guidelineShares: "guidelineShares",
+  /** Enlaces de encuesta que salen del CRM (`{código}`): uno por envío, se responde una vez. Solo Admin SDK. */
+  surveyInvites: "surveyInvites",
+  /** Respuestas de la encuesta, con su cupón y si se publican como reseña. Solo Admin SDK. */
+  surveys: "surveys",
 } as const;
 
 export const DOCS = {
@@ -48,6 +52,8 @@ export const DOCS = {
   productCopy: `${COLLECTIONS.settings}/productCopy`,
   growth: `${COLLECTIONS.settings}/growth`,
   crm: `${COLLECTIONS.settings}/crm`,
+  /** Texto que acompaña el enlace de la encuesta en el CRM. Solo Admin SDK. */
+  surveys: `${COLLECTIONS.settings}/surveys`,
   /** Prueba A/B de la primera respuesta de WhatsApp. Solo super admin. */
   welcomeTest: `${COLLECTIONS.settings}/welcomeTest`,
   sales: `${COLLECTIONS.settings}/sales`,

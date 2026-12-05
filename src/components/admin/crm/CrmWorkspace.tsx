@@ -660,6 +660,20 @@ export function CrmWorkspace() {
     return true;
   }
 
+  async function surveyMessage() {
+    const chatId = activeId;
+    if (!chatId) throw new Error("Abre un chat primero.");
+    const res = await authorizedFetch("/api/admin/surveys/invite", {
+      method: "POST",
+      body: JSON.stringify({ conversationId: chatId }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; text?: string };
+    if (!data.ok || !data.text) throw new Error(data.error ?? "No se pudo crear el enlace.");
+    // El enlace lleva el nombre y el cupón de ese cliente: no puede caer en el borrador de otro chat.
+    if (activeRef.current !== chatId) throw new Error("Cambiaste de chat. Toca «Encuesta» otra vez.");
+    return data.text;
+  }
+
   async function sendTemplate(templateId: string) {
     if (!activeId) return;
     setError("");
@@ -886,6 +900,7 @@ export function CrmWorkspace() {
                   onSendFile={(file, caption, onProgress) => sendFile(file, caption, onProgress)}
                   onSendReply={(replyId, text) => sendReply(replyId, text)}
                   onTemplate={(id) => void sendTemplate(id)}
+                  onSurvey={surveyMessage}
                 />
               </>
             ) : (

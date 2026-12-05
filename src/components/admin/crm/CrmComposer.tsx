@@ -63,6 +63,7 @@ export function CrmComposer({
   onSendFile,
   onSendReply,
   onTemplate,
+  onSurvey,
 }: {
   desk: CrmDesk;
   /** Instagram no tiene plantillas: con la ventana cerrada solo queda esperar a que escriba. */
@@ -85,8 +86,11 @@ export function CrmComposer({
   /** Respuesta rápida con foto o video: el servidor reutiliza el archivo ya subido a Meta. */
   onSendReply: (replyId: string, text: string) => boolean | void | Promise<boolean | void>;
   onTemplate: (id: string) => void | Promise<void>;
+  /** Crea el enlace de la encuesta de este chat y devuelve el mensaje listo; lanza con el motivo si falla. */
+  onSurvey?: () => Promise<string>;
 }) {
   const [draft, setDraft] = useState("");
+  const [survey, setSurvey] = useState<"idle" | "busy" | "ready">("idle");
   const [busy, setBusy] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
@@ -268,6 +272,27 @@ export function CrmComposer({
     onSendFile,
   });
   const hold = busy || pitch.busy;
+
+  async function addSurvey() {
+    if (!onSurvey || survey === "busy") return;
+    setSurvey("busy");
+    setAttachError("");
+    try {
+      const text = await onSurvey();
+      setDraft((current) => (current.trim() ? `${current.trimEnd()}\n${text}` : text));
+      setSurvey("ready");
+      window.setTimeout(() => setSurvey("idle"), 1600);
+      requestAnimationFrame(() => {
+        const el = area.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    } catch (problem) {
+      setSurvey("idle");
+      setAttachError(problem instanceof Error ? problem.message : "No se pudo crear el enlace.");
+    }
+  }
   const canSend = windowOpen && !hold && (Boolean(attachment) || Boolean(replyMedia) || Boolean(draft.trim()));
 
   async function submit() {
@@ -345,6 +370,24 @@ export function CrmComposer({
           }
         }}
       >
+        {onSurvey && desk !== "creators" ? (
+          <button
+            type="button"
+            onClick={() => void addSurvey()}
+            disabled={!windowOpen || hold || survey === "busy"}
+            title={
+              windowOpen
+                ? "Enlace a la encuesta de este cliente (con su pedido si lo tiene). Gana 10 % al responder."
+                : "Ventana cerrada: la encuesta sale cuando vuelva a escribir."
+            }
+            className={`crm-sell crm-survey ${survey === "busy" ? "is-busy" : ""} ${survey === "ready" ? "is-ready" : ""}`}
+          >
+            <svg viewBox="0 0 12 12" aria-hidden>
+              <path d="M6 .9 7.5 4.2l3.6.4-2.7 2.4.8 3.5L6 8.7l-3.2 1.8.8-3.5L.9 4.6l3.6-.4Z" />
+            </svg>
+            {survey === "busy" ? "Creando enlace…" : survey === "ready" ? "Lista, revisa y envía" : "Encuesta"}
+          </button>
+        ) : null}
         {pitch.chip}
         {chips.map((item) => (
           <button

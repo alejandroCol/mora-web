@@ -24,6 +24,7 @@ const NAV: NavItem[] = [
   { href: "/superadmin/automatizaciones", label: "Automatizaciones", permission: "growth", icon: <BoltIcon /> },
   { href: "/superadmin/anuncios", label: "Anuncios", permission: "growth", icon: <TargetIcon /> },
   { href: "/superadmin/campanas", label: "Campañas", permission: "growth", icon: <MegaphoneIcon /> },
+  { href: "/superadmin/encuestas", label: "Encuestas", permission: "growth", icon: <StarIcon /> },
   { href: "/superadmin/creadores", label: "Creadores", permission: "growth", icon: <SparkIcon /> },
   { href: "/guidelines", label: "Guidelines", permission: "growth", icon: <SlidesIcon /> },
   { href: "/superadmin/estadisticas", label: "Estadísticas", permission: "stats", icon: <ChartIcon /> },
@@ -40,7 +41,7 @@ const NAV: NavItem[] = [
 
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
   { label: "Casa", hrefs: ["/superadmin/ventas", "/superadmin/carritos", "/superadmin/presupuesto", "/superadmin/anillos"] },
-  { label: "Alcance", hrefs: ["/superadmin/crm", "/superadmin/automatizaciones", "/superadmin/anuncios", "/superadmin/campanas", "/superadmin/creadores", "/guidelines", "/superadmin/estadisticas", "/superadmin/analitica"] },
+  { label: "Alcance", hrefs: ["/superadmin/crm", "/superadmin/automatizaciones", "/superadmin/anuncios", "/superadmin/campanas", "/superadmin/encuestas", "/superadmin/creadores", "/guidelines", "/superadmin/estadisticas", "/superadmin/analitica"] },
   { label: "Operación", hrefs: ["/superadmin/inventario", "/superadmin/descuentos", "/superadmin/promociones", "/superadmin/galeria", "/superadmin/envios", "/superadmin/ajustes", "/superadmin/equipo"] },
   { label: "Apps", hrefs: ["/superadmin/developer"] },
 ];
@@ -467,6 +468,14 @@ function SparkIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
       <circle cx="12" cy="12" r="3.1" />
       <path d="M12 3.2v2.3M12 18.5v2.3M3.2 12h2.3M18.5 12h2.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function StarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+      <path d="m12 3.6 2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.6-5 2.6 1-5.6-4.1-3.9 5.6-.8L12 3.6Z" strokeLinejoin="round" />
     </svg>
   );
 }

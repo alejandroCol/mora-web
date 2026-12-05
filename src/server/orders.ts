@@ -1196,10 +1196,11 @@ export async function confirmOrderSizes(input: {
   }
 
   const db = adminDb();
+  const paid = order.status === "paid" || order.status === "sizer_transit";
   if (order.status === "awaiting_payment" && holdsStock(order)) {
     if (take.size) await assertAndReserve(db, take);
     if (back.size) await releaseReservation(db, back);
-  } else if (order.status === "paid" || order.status === "sizer_transit") {
+  } else if (paid) {
     if (take.size) await consumeWithoutReservation(db, take);
     if (back.size) await restoreUnits(db, back);
   }
@@ -1219,8 +1220,15 @@ export async function confirmOrderSizes(input: {
         },
       ]
     : order.timeline;
-  await ref.set({ items, timeline, updatedAt: now }, { merge: true });
-  return { ...order, items, timeline, updatedAt: now };
+  // Con la talla, los anillos se alistan desde cero: las etiquetas del tramo anterior ya no aplican.
+  const resetTags = paid ? { alistar: FieldValue.delete(), enCurso: FieldValue.delete() } : {};
+  await ref.set({ items, timeline, updatedAt: now, ...resetTags }, { merge: true });
+  const next: MoraOrder = { ...order, items, timeline, updatedAt: now };
+  if (paid) {
+    delete next.alistar;
+    delete next.enCurso;
+  }
+  return next;
 }
 
 export function publicOrderView(order: MoraOrder) {

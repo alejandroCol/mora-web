@@ -31,7 +31,7 @@ import {
 import { orderJourney } from "@/commerce/orderJourney";
 import { orderGuides, type LegGuide } from "@/commerce/tracking";
 import { canFollowUp, followUpPreview } from "@/commerce/followUp";
-import { canAlistar, hasGuide } from "@/commerce/orderTags";
+import { canAlistar, canMarkEnCurso, daysSince, hasGuide } from "@/commerce/orderTags";
 import { payLinkPath } from "@/commerce/manualSale";
 import { formatMoney, isModelId, products, type ModelId } from "@/lib/catalog";
 import { useAdminAuth } from "./AdminAuth";
@@ -351,14 +351,13 @@ export function VentasBoard() {
     }
   }
 
-  async function toggleAlistar(order: MoraOrder) {
-    const on = !order.alistar;
-    setBusy(`${order.id}:alistar`);
+  async function setTag(order: MoraOrder, tag: "alistar" | "en_curso", on: boolean) {
+    setBusy(`${order.id}:${tag}`);
     setHekaError("");
     try {
       const res = await authorizedFetch(
-        `/api/admin/orders/${order.id}/tags${on ? "" : "?tag=alistar"}`,
-        { method: on ? "POST" : "DELETE", body: on ? JSON.stringify({ tag: "alistar" }) : undefined },
+        `/api/admin/orders/${order.id}/tags${on ? "" : `?tag=${tag}`}`,
+        { method: on ? "POST" : "DELETE", body: on ? JSON.stringify({ tag }) : undefined },
       );
       const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
       if (!data.ok || !data.order) throw new Error(data.error);
@@ -728,7 +727,8 @@ export function VentasBoard() {
                         }}
                         onCreate={() => void pickCarrier(order)}
                         onView={(leg) => void viewGuide(order, leg)}
-                        onAlistar={() => void toggleAlistar(order)}
+                        onAlistar={() => void setTag(order, "alistar", !order.alistar)}
+                        onEnCurso={() => void setTag(order, "en_curso", true)}
                         onEnCamino={() => {
                           const target = enCaminoTarget(order);
                           if (!target) return;
@@ -761,7 +761,8 @@ export function VentasBoard() {
                 }}
                 onCreate={() => void pickCarrier(order)}
                 onView={(leg) => void viewGuide(order, leg)}
-                onAlistar={() => void toggleAlistar(order)}
+                onAlistar={() => void setTag(order, "alistar", !order.alistar)}
+                onEnCurso={() => void setTag(order, "en_curso", true)}
                 onEnCamino={() => {
                   const target = enCaminoTarget(order);
                   if (!target) return;
@@ -796,7 +797,8 @@ export function VentasBoard() {
             void (action === "create" ? pickCarrier(selectedFresh) : refreshHeka(selectedFresh))
           }
           onView={(leg) => void viewGuide(selectedFresh, leg)}
-          onAlistar={() => void toggleAlistar(selectedFresh)}
+          onAlistar={() => void setTag(selectedFresh, "alistar", !selectedFresh.alistar)}
+          onEnCurso={() => void setTag(selectedFresh, "en_curso", true)}
           onEnCamino={() => {
             const target = enCaminoTarget(selectedFresh);
             if (!target) return;
@@ -1520,6 +1522,7 @@ function OrderCard({
   onCreate,
   onView,
   onAlistar,
+  onEnCurso,
   onEnCamino,
 }: {
   order: MoraOrder;
@@ -1528,10 +1531,13 @@ function OrderCard({
   onCreate: () => void;
   onView: (leg?: "sizer" | "rings") => void;
   onAlistar: () => void;
+  onEnCurso: () => void;
   onEnCamino: () => void;
 }) {
   const pendingSize = orderNeedsSize(order.items);
   const guideTag = hasGuide(order);
+  const enCursoOpen = canMarkEnCurso(order);
+  const enCurso = enCursoOpen ? order.enCurso : undefined;
   // Solo por despachar: con quién sale el paquete.
   const carrier = dispatchCarrierLabel(order);
   const guide = guideKindFor(order);
@@ -1571,11 +1577,12 @@ function OrderCard({
                 </>
               ) : null}
             </p>
-            {order.followUp || order.alistar || guideTag || carrier ? (
+            {order.followUp || order.alistar || guideTag || carrier || enCurso ? (
               <p className="mt-2 flex flex-wrap gap-1.5">
                 {carrier ? <CarrierTag label={carrier} /> : null}
                 {order.alistar ? <LogisticsTag kind="alistar" /> : null}
                 {guideTag ? <LogisticsTag kind="guide" /> : null}
+                {enCurso ? <EnCursoTag at={enCurso.at} /> : null}
                 {order.followUp ? <FollowUpTag /> : null}
               </p>
             ) : null}
@@ -1592,6 +1599,17 @@ function OrderCard({
               >
                 <Spin on={busy === `${order.id}:alistar`} />
                 Marcar alistado
+              </button>
+            ) : null}
+            {enCursoOpen && !(enCurso && daysSince(enCurso.at) === 0) ? (
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={onEnCurso}
+                className="h-9 rounded-full bg-[var(--admin-field)] px-4 text-[12px] disabled:opacity-40"
+              >
+                <Spin on={busy === `${order.id}:en_curso`} />
+                Sigue en curso
               </button>
             ) : null}
             {guide ? (
@@ -1721,6 +1739,21 @@ function LogisticsTag({ kind }: { kind: "alistar" | "guide" }) {
   );
 }
 
+function enCursoWhen(at: number) {
+  const days = daysSince(at);
+  return days === 0 ? "hoy" : days === 1 ? "ayer" : `hace ${days} d`;
+}
+
+/** Verde si se revisó hoy; gris desde ayer, para saber a cuál le falta seguimiento. */
+function EnCursoTag({ at }: { at: number }) {
+  const today = daysSince(at) === 0;
+  return (
+    <span className={`order-logistics-tag is-en-curso ${today ? "is-today" : ""}`}>
+      {today ? "Sigue en curso" : `Sigue en curso · ${enCursoWhen(at)}`}
+    </span>
+  );
+}
+
 /** Transportadora con la que sale el paquete que está por despachar. */
 function CarrierTag({ label }: { label: string }) {
   return (
@@ -1731,19 +1764,27 @@ function CarrierTag({ label }: { label: string }) {
   );
 }
 
-/** Etiquetas internas para logística. «Guía creada» y la transportadora salen solas; «Alistado» la pone el equipo. */
+/**
+ * Etiquetas internas para logística. «Guía creada» y la transportadora salen solas;
+ * «Alistado» y «Sigue en curso» las pone el equipo.
+ */
 function LogisticsCard({
   order,
   busy,
   onAlistar,
+  onEnCurso,
 }: {
   order: MoraOrder;
   busy: string;
   onAlistar: () => void;
+  onEnCurso: () => void;
 }) {
   const mark = order.alistar;
   const guideTag = hasGuide(order);
   const carrier = dispatchCarrierLabel(order);
+  const enCursoOpen = canMarkEnCurso(order);
+  const enCurso = enCursoOpen ? order.enCurso : undefined;
+  const enCursoToday = Boolean(enCurso && daysSince(enCurso.at) === 0);
   return (
     <section className="order-logistics">
       <div className="flex items-center justify-between gap-3">
@@ -1752,7 +1793,10 @@ function LogisticsCard({
           {carrier ? <CarrierTag label={carrier} /> : null}
           {mark ? <LogisticsTag kind="alistar" /> : null}
           {guideTag ? <LogisticsTag kind="guide" /> : null}
-          {!mark && !guideTag && !carrier ? <span className="order-follow-pending">Sin etiquetas</span> : null}
+          {enCurso ? <EnCursoTag at={enCurso.at} /> : null}
+          {!mark && !guideTag && !carrier && !enCurso ? (
+            <span className="order-follow-pending">Sin etiquetas</span>
+          ) : null}
         </div>
       </div>
       {mark ? (
@@ -1760,16 +1804,36 @@ function LogisticsCard({
           {["Alistado", formatWhen(mark.at), mark.byName].filter(Boolean).join(" · ")}
         </p>
       ) : null}
-      {mark || canAlistar(order) ? (
-        <button
-          type="button"
-          disabled={Boolean(busy)}
-          onClick={onAlistar}
-          className="order-manual-btn is-soft mt-3"
-        >
-          <Spin on={busy === `${order.id}:alistar`} />
-          {mark ? "Quitar alistado" : "Marcar alistado"}
-        </button>
+      {enCurso ? (
+        <p className="order-follow-body">
+          {["Sigue en curso", formatWhen(enCurso.at), enCurso.byName].filter(Boolean).join(" · ")}
+        </p>
+      ) : null}
+      {mark || canAlistar(order) || (enCursoOpen && !enCursoToday) ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {mark || canAlistar(order) ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={onAlistar}
+              className="order-manual-btn is-soft"
+            >
+              <Spin on={busy === `${order.id}:alistar`} />
+              {mark ? "Quitar alistado" : "Marcar alistado"}
+            </button>
+          ) : null}
+          {enCursoOpen && !enCursoToday ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={onEnCurso}
+              className="order-manual-btn is-soft"
+            >
+              <Spin on={busy === `${order.id}:en_curso`} />
+              {enCurso ? "Sigue en curso hoy" : "Marcar sigue en curso"}
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );
@@ -1946,6 +2010,7 @@ function OrderDrawer({
   onHeka,
   onView,
   onAlistar,
+  onEnCurso,
   onEnCamino,
   onSize,
 }: {
@@ -1964,6 +2029,7 @@ function OrderDrawer({
   onHeka: (action: "create" | "refresh") => void;
   onView: (leg?: "sizer" | "rings") => void;
   onAlistar: () => void;
+  onEnCurso: () => void;
   onEnCamino: () => void;
   onSize: (sizes: { index: number; size: number }[]) => void;
 }) {
@@ -2181,8 +2247,8 @@ function OrderDrawer({
           <RefundCard order={order} busy={busy} canRefund={canRefund} onRefund={onRefund} />
         ) : null}
 
-        {order.alistar || canAlistar(order) || hasGuide(order) ? (
-          <LogisticsCard order={order} busy={busy} onAlistar={onAlistar} />
+        {order.alistar || canAlistar(order) || hasGuide(order) || canMarkEnCurso(order) ? (
+          <LogisticsCard order={order} busy={busy} onAlistar={onAlistar} onEnCurso={onEnCurso} />
         ) : null}
 
         {guides.length > 0 ? (

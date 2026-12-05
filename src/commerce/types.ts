@@ -332,6 +332,8 @@ export type MoraOrder = {
   followUp?: OrderFollowUp;
   /** Logística: pedido pagado marcado como alistado (etiqueta «Alistado»). */
   alistar?: OrderTagMark;
+  /** Logística: último día que el equipo revisó que el envío sigue en curso (etiqueta «Sigue en curso»). */
+  enCurso?: OrderTagMark;
   createdAt: number;
   updatedAt: number;
   expiresAt?: number;

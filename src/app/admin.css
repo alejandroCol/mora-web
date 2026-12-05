@@ -2931,6 +2931,17 @@ a.crm-ad-card.is-compact:hover {
   color: #1f4f9a;
 }
 
+/* «Sigue en curso»: gris si la revisión no es de hoy. */
+.order-logistics-tag.is-en-curso {
+  background: #ececef;
+  color: #6e6e73;
+}
+
+.order-logistics-tag.is-en-curso.is-today {
+  background: #dff1e5;
+  color: #1d6b3a;
+}
+
 /* Transportadora del paquete por despachar. */
 .order-logistics-tag.is-carrier {
   gap: 0.3rem;

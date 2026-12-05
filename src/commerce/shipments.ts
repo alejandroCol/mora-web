@@ -28,18 +28,25 @@ function sizerLegUsed(order: MoraOrder) {
   );
 }
 
+/** La talla llegó después del pago (cliente en /talla o el equipo desde el admin). */
+function sizedAfterPaying(order: MoraOrder) {
+  return order.items.some((item) => item.sizedAt && item.sizedAt > (order.paidAt ?? 0));
+}
+
 /**
  * Transportadora del tramo que toca despachar (medidor o anillos). Manda la de su guía;
  * sin guía todavía, la que eligió el cliente al comprar.
- * Con la talla ya puesta tocan los anillos: la transportadora del medidor no se arrastra,
- * así que no hay etiqueta hasta que los anillos tengan su guía.
+ * Con la talla puesta después de pagar tocan los anillos desde cero: ni la transportadora
+ * del medidor ni la de la compra se arrastran, así que no hay etiqueta hasta que los
+ * anillos tengan su guía.
  * Vacío si el pedido no está por despachar o nadie ha elegido transportadora.
  */
 export function dispatchCarrierLabel(order: MoraOrder) {
   if (!awaitsDispatch(order)) return "";
   const fromOrder = order.shipping.carrierLabel?.trim() || "";
   if (sizerPending(order)) return order.shipments?.sizer?.carrierLabel?.trim() || fromOrder;
-  return order.shipments?.rings?.carrierLabel?.trim() || (sizerLegUsed(order) ? "" : fromOrder);
+  const stale = sizerLegUsed(order) || sizedAfterPaying(order);
+  return order.shipments?.rings?.carrierLabel?.trim() || (stale ? "" : fromOrder);
 }
 
 /**

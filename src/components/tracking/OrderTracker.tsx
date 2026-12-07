@@ -57,6 +57,9 @@ type PublicOrder = {
   gift?: boolean;
 };
 
+/** Compra del navegador solo en las primeras 24 h tras el pago; el servidor ya la envió. */
+const PURCHASE_TRACK_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 async function fetchOrder(n: string) {
   const res = await fetch(`/api/orders/track?n=${encodeURIComponent(n)}`);
   return (await res.json()) as { ok: boolean; error?: string; order?: PublicOrder };
@@ -198,9 +201,16 @@ export function OrderTracker({
 
   useEffect(() => {
     if (!order?.paidAt) return;
+    // Meta solo deduplica el mismo eventId durante 48 h: pasado eso, abrir el
+    // seguimiento (correo de envío, equipo en el panel) contaría otra venta.
+    if (Date.now() - order.paidAt > PURCHASE_TRACK_WINDOW_MS) return;
     const key = `mora-purchase-${order.orderNumber}`;
-    if (sessionStorage.getItem(key)) return;
-    sessionStorage.setItem(key, "1");
+    try {
+      if (localStorage.getItem(key) || sessionStorage.getItem(key)) return;
+      localStorage.setItem(key, "1");
+    } catch {
+      return;
+    }
     track(
       "Purchase",
       {

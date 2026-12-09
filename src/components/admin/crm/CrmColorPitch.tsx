@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { GalleryImage } from "@/commerce/types";
 import { promoPriceOf } from "@/commerce/promos";
-import { colorPitchClose, colorShots } from "@/crm/colorPitch";
+import { colorPitchAsk, colorPitchClose, colorShots } from "@/crm/colorPitch";
 import { toJpeg } from "@/crm/jpeg";
 import { useLivePromo, usePricing } from "@/components/sales/SalesProvider";
 import { catalog, formatMoney, productTitle, type ModelId } from "@/lib/catalog";
 
 type SendResult = boolean | void | Promise<boolean | void>;
+type PitchMode = "price" | "plain";
 
 async function galleryOf(modelId: ModelId) {
   const response = await fetch(`/api/gallery?model=${modelId}`);
@@ -36,27 +37,26 @@ export function useColorPitch({
 }) {
   const pricing = usePricing();
   const promo = useLivePromo();
-  const [open, setOpen] = useState(false);
+  const [picked, setOpen] = useState<PitchMode | null>(null);
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("");
   const [problem, setProblem] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
+  const plainChip = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!windowOpen) setOpen(false);
-  }, [windowOpen]);
+  const open = windowOpen ? picked : null;
 
   useEffect(() => {
     if (!open) return;
     function onDown(event: PointerEvent) {
       if (sending) return;
       const node = event.target as Node;
-      if (box.current?.contains(node) || chip.current?.contains(node)) return;
-      setOpen(false);
+      if (box.current?.contains(node) || chip.current?.contains(node) || plainChip.current?.contains(node)) return;
+      setOpen(null);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !sending) setOpen(false);
+      if (event.key === "Escape" && !sending) setOpen(null);
     }
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -71,7 +71,7 @@ export function useColorPitch({
     return { now: promoPriceOf(list, promo), list };
   }
 
-  async function send(modelId: ModelId) {
+  async function send(modelId: ModelId, mode: PitchMode) {
     if (sending || paused || !windowOpen) return;
     setSending(true);
     setProblem("");
@@ -93,14 +93,20 @@ export function useColorPitch({
         }
         sent += 1;
       }
-      setStatus("Enviando el precio…");
-      const { now, list } = quote(modelId);
-      const ok = await onSend(colorPitchClose(modelId, now, now < list ? list : undefined));
+      let ok: boolean | void;
+      if (mode === "price") {
+        setStatus("Enviando el precio…");
+        const { now, list } = quote(modelId);
+        ok = await onSend(colorPitchClose(modelId, now, now < list ? list : undefined));
+      } else {
+        setStatus("Enviando la pregunta…");
+        ok = await onSend(colorPitchAsk(modelId));
+      }
       if (ok === false) {
-        setProblem("Las fotos salieron. El precio no.");
+        setProblem(mode === "price" ? "Las fotos salieron. El precio no." : "Las fotos salieron. La pregunta no.");
         return;
       }
-      setOpen(false);
+      setOpen(null);
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo enviar.";
       setProblem(sent === 0 ? message : `${message} Lo anterior sí se envió.`);
@@ -111,20 +117,25 @@ export function useColorPitch({
   }
 
   const locked = !windowOpen || paused || sending;
+  const withPrice = open === "price";
 
   const panel = open ? (
-    <div className="crm-pitch" ref={box} role="region" aria-label="Colores y precio">
-      <p className="crm-pitch-title">Colores y precio</p>
-      <p>Una foto de alguien con el anillo, por color. El precio sale al final.</p>
+    <div className="crm-pitch" ref={box} role="region" aria-label={withPrice ? "Colores y precio" : "Colores"}>
+      <p className="crm-pitch-title">{withPrice ? "Colores y precio" : "Colores sin precio"}</p>
+      <p>
+        {withPrice
+          ? "Una foto de alguien con el anillo, por color. El precio y Addi salen al final."
+          : "Una foto de alguien con el anillo, por color. Al final pregunta cuál le gusta más."}
+      </p>
       {sending ? <p className="crm-pitch-status">{status}</p> : null}
       {problem ? <p className="crm-pitch-problem">{problem}</p> : null}
       <div className="crm-pitch-actions">
         {catalog.map((item) => {
           const { now } = quote(item.id);
           return (
-            <button key={item.id} type="button" disabled={locked} onClick={() => void send(item.id)}>
+            <button key={item.id} type="button" disabled={locked} onClick={() => void send(item.id, open)}>
               <strong>{productTitle(item.id)}</strong>
-              <span>{formatMoney(now)}</span>
+              {withPrice ? <span>{formatMoney(now)}</span> : null}
             </button>
           );
         })}
@@ -132,21 +143,36 @@ export function useColorPitch({
     </div>
   ) : null;
 
+  function toggle(mode: PitchMode) {
+    setProblem("");
+    setOpen(open === mode ? null : mode);
+  }
+
   const trigger = (
-    <button
-      ref={chip}
-      type="button"
-      disabled={locked}
-      aria-expanded={open}
-      title="Una foto de alguien con el anillo, por color, y el precio al final"
-      onClick={() => {
-        setProblem("");
-        setOpen((value) => !value);
-      }}
-      className={`crm-sell ${open ? "is-on" : ""}`}
-    >
-      Colores $
-    </button>
+    <>
+      <button
+        ref={chip}
+        type="button"
+        disabled={locked}
+        aria-expanded={open === "price"}
+        title="Una foto de alguien con el anillo, por color, y el precio al final"
+        onClick={() => toggle("price")}
+        className={`crm-sell ${open === "price" ? "is-on" : ""}`}
+      >
+        Colores $
+      </button>
+      <button
+        ref={plainChip}
+        type="button"
+        disabled={locked}
+        aria-expanded={open === "plain"}
+        title="Una foto de alguien con el anillo, por color, sin precio"
+        onClick={() => toggle("plain")}
+        className={`crm-sell ${open === "plain" ? "is-on" : ""}`}
+      >
+        Colores
+      </button>
+    </>
   );
 
   return { busy: sending, panel, chip: trigger };

@@ -68,14 +68,19 @@ export function colorShots(modelId: ModelId, images: GalleryImage[]): ColorShot[
   });
 }
 
-/** Último mensaje del atajo: el precio, y una pregunta para que respondan. */
+/** Último mensaje del atajo: el precio, cuotas con Addi y una pregunta para que respondan. */
 export function colorPitchClose(modelId: ModelId, price: number, listPrice?: number) {
   const name = productTitle(modelId);
   const deal =
     listPrice != null && listPrice > price
       ? `${formatMoney(price)} (antes ${formatMoney(listPrice)})`
       : formatMoney(price);
-  return `${name}. El precio es ${deal}.\n¿Cuál te gusta?`;
+  return `${name}. El precio es ${deal}. Paga también a cuotas con Addi.\n¿Cuál color te gusta más? 💜`;
+}
+
+/** Último mensaje del atajo sin precio: solo la pregunta. */
+export function colorPitchAsk(modelId: ModelId) {
+  return `${productTitle(modelId)}. ¿Cuál color te gusta más? 💜`;
 }
 
 function jpegName(modelId: ModelId, finishId: FinishId) {

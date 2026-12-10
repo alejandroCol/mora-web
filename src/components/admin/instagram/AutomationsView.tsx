@@ -15,6 +15,7 @@ import {
 import { useAdminAuth } from "../AdminAuth";
 import { AutomationEditor } from "./AutomationEditor";
 import { InstagramConnectionCard } from "./InstagramConnectionCard";
+import { ResumePurchaseCard } from "./ResumePurchaseCard";
 
 type Payload = {
   ok?: boolean;
@@ -203,6 +204,7 @@ export function AutomationsView() {
     return (
       <div className="ventas-app">
         <Heading />
+        <ResumePurchaseCard />
         {error ? (
           <p className="text-[13px] text-[var(--admin-danger)]">{error}</p>
         ) : (
@@ -219,6 +221,8 @@ export function AutomationsView() {
   return (
     <div className="ventas-app">
       <Heading />
+
+      <ResumePurchaseCard />
 
       <InstagramConnectionCard
         status={status}

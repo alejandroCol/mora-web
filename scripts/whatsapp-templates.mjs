@@ -46,6 +46,23 @@ const TEMPLATES = [
       "¡Hola! 💜 Vimos que estabas a punto de llevarte tu Mora Ring y queríamos saber si podemos ayudarte con algo. ✨ ¿Tienes alguna duda sobre el producto, las tallas o el proceso de compra? ¡Estamos aquí para acompañarte! 🫶🏻",
   },
   {
+    name: "retomar_compra",
+    label: "Retomar compra",
+    desk: "sales",
+    category: "MARKETING",
+    body:
+      "Hola {{1}}, soy Lina de Mora Ring 💜\n\nHace unos días hablamos de tu Mora Ring y quería saber si aún te interesa. Te recuerdo que el envío y el medidor de talla son gratis, y puedes pagar a cuotas con Addi o Sistecrédito ✨\n\n¿Retomamos tu pedido?",
+    examples: ["Ana"],
+  },
+  {
+    name: "retomar_compra_general",
+    label: "Retomar compra (sin nombre)",
+    desk: "sales",
+    category: "MARKETING",
+    body:
+      "Hola, soy Lina de Mora Ring 💜\n\nHace unos días hablamos de tu Mora Ring y quería saber si aún te interesa. Te recuerdo que el envío y el medidor de talla son gratis, y puedes pagar a cuotas con Addi o Sistecrédito ✨\n\n¿Retomamos tu pedido?",
+  },
+  {
     name: "talla_pendiente",
     label: "Talla pendiente",
     desk: "sales",

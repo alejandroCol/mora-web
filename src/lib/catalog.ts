@@ -170,7 +170,7 @@ export const PRODUCT_HOME: Record<
   titan: {
     src: "/lifestyle/ultra-home.jpg",
     width: 2560,
-    height: 2338,
+    height: 2335,
     alt: "Mora Ultra en titanio, sobre piedra clara.",
   },
 };

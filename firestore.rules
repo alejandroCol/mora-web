@@ -22,6 +22,18 @@ service cloud.firestore {
       return isSuperadmin() || isFounder();
     }
 
+    function staffData() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
+    }
+
+    // El CRM lee los chats en vivo desde el navegador: solo equipo activo con permiso de
+    // WhatsApp (espejo de ROLE_PERMISSIONS["whatsapp"] en web/src/commerce/roles.ts).
+    function isCrmStaff() {
+      return isStaff()
+        && staffData().role in ['founder', 'superadmin', 'vendedor']
+        && (!('active' in staffData()) || staffData().active == true);
+    }
+
     match /staff/{uid} {
       allow read: if request.auth != null && (request.auth.uid == uid || isPrivileged());
       allow create: if request.auth != null && (
@@ -35,9 +47,11 @@ service cloud.firestore {
     }
 
     match /settings/{doc} {
-      allow read, write: if doc == "growth" || doc == "sales" || doc == "payments" || doc == "rings" || doc == "pricing"
-        ? isPrivileged()
-        : isStaff();
+      allow read, write: if doc == "whatsappUsageCache"
+        ? false
+        : doc == "growth" || doc == "sales" || doc == "payments" || doc == "rings" || doc == "pricing"
+          ? isPrivileged()
+          : isStaff();
     }
 
     // Códigos de descuento (Operación › Descuentos). Solo Admin SDK (web).
@@ -76,9 +90,9 @@ service cloud.firestore {
     }
 
     match /whatsappConversations/{id} {
-      allow read, write: if isStaff();
+      allow read, write: if isCrmStaff();
       match /messages/{mid} {
-        allow read, write: if isStaff();
+        allow read, write: if isCrmStaff();
       }
     }
 

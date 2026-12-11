@@ -2,6 +2,7 @@ import { ringsGuideId } from "@/commerce/shipments";
 import { jsonError, requirePermission } from "@/server/adminAuth";
 import { fetchDropiSticker } from "@/server/dropiClient";
 import { fetchHekaSticker } from "@/server/hekaClient";
+import { localLabelHtml, localLegOf } from "@/server/localDispatch";
 import { getOrder } from "@/server/orders";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -14,6 +15,12 @@ export async function GET(request: Request, ctx: Ctx) {
     const order = await getOrder(id);
     if (!order) {
       return Response.json({ ok: false, error: "Esta venta no tiene guía." }, { status: 404 });
+    }
+    const local = localLegOf(order, leg);
+    if (local) {
+      return new Response(await localLabelHtml(order, local), {
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+      });
     }
     const guideId =
       leg === "sizer"

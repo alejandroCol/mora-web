@@ -95,8 +95,8 @@ export type ShippingSnapshot = {
   dropiOrderId?: string;
 };
 
-/** Quién creó la guía. Sin valor = Heka (pedidos anteriores a Dropi). */
-export type GuideProvider = "heka" | "dropi";
+/** Quién creó la guía. Sin valor = Heka (pedidos anteriores a Dropi). `mora` = rótulo propio, domiciliario local. */
+export type GuideProvider = "heka" | "dropi" | "mora";
 
 export type ShipmentKind = "sizer" | "rings";
 export type ShipmentLegStatus = "pending" | "in_transit" | "delivered";

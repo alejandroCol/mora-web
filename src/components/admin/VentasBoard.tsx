@@ -24,9 +24,12 @@ import {
   enCaminoHasGuide,
   enCaminoTarget,
   guideKindFor,
+  isLocalDelivery,
+  isLocalLeg,
   ringsGuideId,
   ringsTrackingNumber,
   sizerSent,
+  trackedKind,
 } from "@/commerce/shipments";
 import { orderJourney } from "@/commerce/orderJourney";
 import { orderGuides, type LegGuide } from "@/commerce/tracking";
@@ -43,6 +46,47 @@ import { ManualSaleForm } from "./ManualSaleForm";
 type Tab = "pipeline" | "awaiting_payment" | "delivered" | "followup" | "cancelled" | "all" | "gifts";
 
 type FollowUpAction = "whatsapp" | "resend" | "manual" | "clear";
+
+type SortDir = "newest" | "oldest";
+type DateRange = "all" | "today" | "week" | "older";
+type FollowStatus = "all" | "delivered" | "in_transit";
+
+const DATE_RANGES: { id: DateRange; label: string }[] = [
+  { id: "all", label: "Cualquier fecha" },
+  { id: "today", label: "Hoy" },
+  { id: "week", label: "Últimos 7 días" },
+  { id: "older", label: "Hace más de 7 días" },
+];
+
+const FOLLOW_STATUSES: { id: FollowStatus; label: string }[] = [
+  { id: "all", label: "Todos" },
+  { id: "delivered", label: "Entregados" },
+  { id: "in_transit", label: "En camino" },
+];
+
+/** Fecha que importa en cada vista: la entrega para el seguimiento, la creación en general. */
+function orderDate(order: MoraOrder, tab: Tab) {
+  if (tab === "followup") return order.deliveredAt ?? order.dispatchedAt ?? order.updatedAt;
+  if (tab === "delivered") return order.deliveredAt ?? order.updatedAt;
+  if (tab === "cancelled") return order.cancelledAt ?? order.updatedAt;
+  return order.createdAt;
+}
+
+function orderDateLabel(order: MoraOrder, tab: Tab) {
+  const when = ago(orderDate(order, tab));
+  if (tab === "followup") return `${order.status === "delivered" ? "Entregado" : "Salió"} ${when}`;
+  if (tab === "delivered") return `Entregado ${when}`;
+  if (tab === "cancelled") return `Cancelado ${when}`;
+  return `Creado ${when}`;
+}
+
+function inRange(at: number, range: DateRange) {
+  if (range === "all") return true;
+  const days = daysSince(at);
+  if (range === "today") return days === 0;
+  if (range === "week") return days <= 7;
+  return days > 7;
+}
 
 /** Acciones que piden confirmación antes de tocar el pedido. */
 type AskKind = "deliver" | "cancel" | "refund";
@@ -75,7 +119,7 @@ type GuideQuote = {
   suggested: string;
   origin: string;
   sandbox: boolean;
-  provider?: "heka" | "dropi";
+  provider?: "heka" | "dropi" | "mora";
 };
 
 type PipelineColumn = "ready" | "transit";
@@ -180,6 +224,9 @@ export function VentasBoard() {
   const [giftOpen, setGiftOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("pipeline");
+  const [sortDir, setSortDir] = useState<SortDir>("newest");
+  const [dateRange, setDateRange] = useState<DateRange>("all");
+  const [followStatus, setFollowStatus] = useState<FollowStatus>("all");
   const [tracking, setTracking] = useState("");
   const [busy, setBusy] = useState("");
   const [hekaError, setHekaError] = useState("");
@@ -295,14 +342,19 @@ export function VentasBoard() {
     return { paid, transit, awaiting, revenue, needsSize, followUp, refunds };
   }, [orders]);
 
+  const sortable = tab !== "pipeline" && tab !== "gifts";
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return orders.filter((order) => {
+    const qDigits = q.replace(/\D/g, "");
+    const list = orders.filter((order) => {
       if (tab === "pipeline" && !["paid", "sizer_transit", "in_transit"].includes(order.status)) return false;
       if (tab === "awaiting_payment" && order.status !== "awaiting_payment") return false;
       if (tab === "delivered" && order.status !== "delivered") return false;
       if (tab === "followup" && !needsFollowUp(order)) return false;
       if (tab === "cancelled" && order.status !== "cancelled") return false;
+      if (tab === "followup" && followStatus !== "all" && order.status !== followStatus) return false;
+      if (sortable && !inRange(orderDate(order, tab), dateRange)) return false;
       if (!q) return true;
       return (
         order.orderNumber.toLowerCase().includes(q) ||
@@ -310,11 +362,15 @@ export function VentasBoard() {
         order.customer.lastName.toLowerCase().includes(q) ||
         order.customer.email.toLowerCase().includes(q) ||
         order.customer.phone.includes(q) ||
+        (qDigits.length >= 4 && (order.customer.documentNumber ?? "").replace(/\D/g, "").includes(qDigits)) ||
         (order.shipping.trackingNumber ?? "").toLowerCase().includes(q) ||
         orderGuides(order).some((guide) => guide.number.toLowerCase().includes(q))
       );
     });
-  }, [orders, query, tab]);
+    if (!sortable) return list;
+    const sign = sortDir === "newest" ? -1 : 1;
+    return list.sort((a, b) => sign * (orderDate(a, tab) - orderDate(b, tab)));
+  }, [orders, query, tab, sortable, sortDir, dateRange, followStatus]);
 
   // La respuesta de una acción puede ser más nueva que la lista mientras recarga.
   const selectedFresh = useMemo(() => {
@@ -688,9 +744,66 @@ export function VentasBoard() {
       <input
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder={tab === "gifts" ? "Buscar persona, pieza o nota" : "Buscar pedido, cliente, teléfono o guía"}
+        placeholder={tab === "gifts" ? "Buscar persona, pieza o nota" : "Buscar pedido, cliente, teléfono, cédula o guía"}
         className="h-11 w-full max-w-lg rounded-full bg-white/8 px-4 text-[13px] outline-none"
       />
+
+      {sortable ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={sortDir}
+            onChange={(event) => setSortDir(event.target.value as SortDir)}
+            aria-label="Ordenar por fecha"
+            className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white/80 outline-none"
+          >
+            <option value="newest">Más recientes primero</option>
+            <option value="oldest">Más antiguos primero</option>
+          </select>
+          <select
+            value={dateRange}
+            onChange={(event) => setDateRange(event.target.value as DateRange)}
+            aria-label="Filtrar por fecha"
+            className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white/80 outline-none"
+          >
+            {DATE_RANGES.map((range) => (
+              <option key={range.id} value={range.id}>
+                {range.label}
+              </option>
+            ))}
+          </select>
+          {tab === "followup"
+            ? FOLLOW_STATUSES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setFollowStatus(item.id)}
+                  aria-pressed={followStatus === item.id}
+                  className={`h-9 rounded-full px-3 text-[12px] ${
+                    followStatus === item.id ? "bg-white text-[#0e0d14]" : "bg-white/8 text-white/55"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))
+            : null}
+          <span className="text-[12px] text-white/40">
+            {filtered.length === 1 ? "1 pedido" : `${filtered.length} pedidos`}
+          </span>
+          {sortDir !== "newest" || dateRange !== "all" || followStatus !== "all" ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSortDir("newest");
+                setDateRange("all");
+                setFollowStatus("all");
+              }}
+              className="text-[12px] text-white/55 underline"
+            >
+              Quitar filtros
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {tab === "gifts" ? (
         <GiftsPanel gifts={gifts} query={query} onNew={() => setGiftOpen(true)} onVoid={voidGift} />
@@ -753,6 +866,7 @@ export function VentasBoard() {
               <OrderCard
                 key={order.id}
                 order={order}
+                when={orderDateLabel(order, tab)}
                 busy={busy}
                 onOpen={() => {
                   setSelected(order);
@@ -834,7 +948,9 @@ export function VentasBoard() {
           title="¿Marcar el pedido como entregado?"
           body={[
             ask.order.status === "in_transit"
-              ? "Úsalo cuando la transportadora confirme la entrega."
+              ? isLocalLeg(ask.order.shipments?.rings)
+                ? "Úsalo cuando el domiciliario confirme la entrega."
+                : "Úsalo cuando la transportadora confirme la entrega."
               : "No pasó por «en camino». Úsalo si lo entregaste en mano o la transportadora no avisó.",
             ask.order.customer.email.trim()
               ? "Le llega el correo de pedido entregado y queda listo para el seguimiento."
@@ -919,6 +1035,47 @@ function CarrierPicker({
   const [pickup, setPickup] = useState(true);
   const dropi = quote.provider === "dropi";
   const chosen = quote.options.find((option) => option.carrier === carrier);
+  if (quote.provider === "mora") {
+    return (
+      <Sheet busy={false} onClose={onClose}>
+        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
+          {order.orderNumber} · {quote.kind === "sizer" ? "Medidor" : "Anillos"}
+        </p>
+        <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">Entrega local en Cali</h2>
+        <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+          Sale con un domiciliario de Mora, sin transportadora y sin costo de guía. Se crea el rótulo
+          de Mora para pegar en la caja.
+        </p>
+        <section className="mt-4 rounded-2xl bg-[var(--admin-field)] px-4 py-3 text-[13px] leading-5">
+          <p className="font-medium">
+            {order.customer.firstName} {order.customer.lastName}
+          </p>
+          <p className="text-[var(--admin-muted)]">{order.shipping.direccion || "Sin dirección"}</p>
+          {order.shipping.referencia ? (
+            <p className="text-[var(--admin-muted)]">{order.shipping.referencia}</p>
+          ) : null}
+          <p className="text-[var(--admin-muted)]">{order.customer.phone || "Sin teléfono"}</p>
+        </section>
+        {error ? <p className="order-error">{error}</p> : null}
+        <button
+          type="button"
+          disabled={creating}
+          onClick={() => onConfirm({ carrier: quote.suggested, pickup: false })}
+          className="admin-cta mt-5 h-11 w-full disabled:opacity-40"
+        >
+          <Spin on={creating} />
+          {creating ? "Creando el rótulo…" : "Crear rótulo"}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)]"
+        >
+          Cancelar
+        </button>
+      </Sheet>
+    );
+  }
   return (
     <div
       className="fixed inset-0 z-50 grid place-items-end bg-black/40 sm:place-items-center sm:p-6"
@@ -1517,6 +1674,7 @@ function Kpi({
 
 function OrderCard({
   order,
+  when,
   busy,
   onOpen,
   onCreate,
@@ -1526,6 +1684,8 @@ function OrderCard({
   onEnCamino,
 }: {
   order: MoraOrder;
+  /** Fecha que importa en la vista; sin ella, la última actualización. */
+  when?: string;
   busy: string;
   onOpen: () => void;
   onCreate: () => void;
@@ -1541,6 +1701,7 @@ function OrderCard({
   // Solo por despachar: con quién sale el paquete.
   const carrier = dispatchCarrierLabel(order);
   const guide = guideKindFor(order);
+  const local = isLocalDelivery(order);
   // Sin guía del tramo, primero se crea; la guía a mano se escribe en el detalle.
   const camino = enCaminoHasGuide(order) ? enCaminoTarget(order) : null;
   const sizerGuide = order.shipments?.sizer?.hekaGuideId;
@@ -1561,7 +1722,7 @@ function OrderCard({
             <p className="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--admin-muted)]">
               <span>{order.meta?.gift ? "Regalo" : PAYMENT_METHOD_LABEL[order.payment.method]}</span>
               <span>·</span>
-              <span>{ago(order.updatedAt)}</span>
+              <span>{when ?? ago(order.updatedAt)}</span>
               {latestGuide ? (
                 <>
                   <span>·</span>
@@ -1620,11 +1781,17 @@ function OrderCard({
                 className="h-9 rounded-full bg-[#1d1d1f] px-4 text-[12px] text-white disabled:opacity-40"
               >
                 <Spin on={busy === `${order.id}:heka:create`} />
-                {guide === "sizer"
-                  ? "Guía del medidor"
-                  : orderHasSizer(order.items)
-                    ? "Guía de los anillos"
-                    : "Crear guía"}
+                {local
+                  ? guide === "sizer"
+                    ? "Rótulo del medidor"
+                    : orderHasSizer(order.items)
+                      ? "Rótulo de los anillos"
+                      : "Crear rótulo"
+                  : guide === "sizer"
+                    ? "Guía del medidor"
+                    : orderHasSizer(order.items)
+                      ? "Guía de los anillos"
+                      : "Crear guía"}
               </button>
             ) : null}
             {camino ? (
@@ -1646,7 +1813,7 @@ function OrderCard({
                 className="h-9 rounded-full bg-[var(--admin-field)] px-4 text-[12px] disabled:opacity-40"
               >
                 <Spin on={busy === `${order.id}:view:sizer`} />
-                Ver medidor
+                {isLocalLeg(order.shipments?.sizer) ? "Rótulo medidor" : "Ver medidor"}
               </button>
             ) : null}
             {ringsGuide ? (
@@ -1657,7 +1824,7 @@ function OrderCard({
                 className="h-9 rounded-full bg-[var(--admin-field)] px-4 text-[12px] disabled:opacity-40"
               >
                 <Spin on={busy === `${order.id}:view:rings`} />
-                Ver guía
+                {isLocalLeg(order.shipments?.rings) ? "Ver rótulo" : "Ver guía"}
               </button>
             ) : null}
           </div>
@@ -1836,6 +2003,29 @@ function LogisticsCard({
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** Cédula del cliente con copia en un toque (facturas, transportadora, domiciliario). */
+function DocumentLine({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  if (!value) return <p className="text-[var(--admin-muted)]">Sin cédula</p>;
+  return (
+    <p className="flex items-center gap-2 text-[var(--admin-muted)]">
+      <span>{value}</span>
+      <button
+        type="button"
+        onClick={() =>
+          void navigator.clipboard
+            ?.writeText(value.replace(/^\S+\s+/, ""))
+            .then(() => setCopied(true))
+            .catch(() => undefined)
+        }
+        className="text-[12px] text-[#1d1d1f] underline"
+      >
+        {copied ? "Copiada" : "Copiar"}
+      </button>
+    </p>
   );
 }
 
@@ -2066,8 +2256,14 @@ function OrderDrawer({
   // Los anillos primero: es la guía que el cliente pregunta.
   const guides = orderGuides(order).reverse();
   const caminoReady = enCaminoHasGuide(order) || Boolean(tracking.trim());
+  const sizerLocal = isLocalLeg(order.shipments?.sizer);
+  const ringsLocal = isLocalLeg(order.shipments?.rings);
+  const idDocument = order.customer.documentNumber?.trim()
+    ? `${order.customer.documentType?.trim() || "CC"} ${order.customer.documentNumber.trim()}`
+    : "";
   const canRefreshHeka =
     (order.status === "sizer_transit" || order.status === "in_transit") &&
+    !isLocalLeg(order.shipments?.[trackedKind(order)]) &&
     Boolean(
       order.shipments?.rings?.trackingNumber ||
         order.shipments?.sizer?.trackingNumber ||
@@ -2096,6 +2292,7 @@ function OrderDrawer({
           </p>
           <p className="mt-1 text-[var(--admin-muted)]">{order.customer.email || "Sin correo"}</p>
           <p className="text-[var(--admin-muted)]">{order.customer.phone || "Sin teléfono"}</p>
+          <DocumentLine value={idDocument} />
           <p className="mt-3">
             {order.shipping.direccion || "Sin dirección"}
             <br />
@@ -2189,7 +2386,7 @@ function OrderDrawer({
               className="admin-cta mt-4 h-11 w-full disabled:opacity-40"
             >
               <Spin on={busy === `${order.id}:view:${camino.kind}`} />
-              Imprimir la guía (PDF)
+              {(camino.kind === "sizer" ? sizerLocal : ringsLocal) ? "Imprimir el rótulo" : "Imprimir la guía (PDF)"}
             </button>
           ) : null}
 
@@ -2285,13 +2482,13 @@ function OrderDrawer({
                 {step.id === "sizer" && sizerGuide ? (
                   <button type="button" disabled={Boolean(busy)} onClick={() => onView("sizer")} className="order-step-link">
                     <Spin on={busy === `${order.id}:view:sizer`} />
-                    Ver guía del medidor
+                    {sizerLocal ? "Ver rótulo del medidor" : "Ver guía del medidor"}
                   </button>
                 ) : null}
                 {step.id === "rings" && ringsGuide ? (
                   <button type="button" disabled={Boolean(busy)} onClick={() => onView("rings")} className="order-step-link">
                     <Spin on={busy === `${order.id}:view:rings`} />
-                    Ver guía de los anillos
+                    {ringsLocal ? "Ver rótulo de los anillos" : "Ver guía de los anillos"}
                   </button>
                 ) : null}
               </div>

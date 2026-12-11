@@ -7,11 +7,20 @@ import {
   refreshOrderDropi,
 } from "@/server/dropiDispatch";
 import { dispatchOrderWithHeka, quoteOrderWithHeka, refreshOrderHeka } from "@/server/hekaDispatch";
+import {
+  dispatchOrderLocal,
+  orderGuideGoesLocal,
+  orderTrackedLocally,
+  quoteOrderLocal,
+} from "@/server/localDispatch";
 import { getOrder } from "@/server/orders";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** Guías de una venta. Medidor y anillos salen por Dropi si hay token; si no, por Heka. */
+/**
+ * Guías de una venta. Cali sale con rótulo de Mora y domiciliario; el resto, medidor y
+ * anillos por Dropi si hay token y si no por Heka.
+ */
 export async function POST(request: Request, ctx: Ctx) {
   try {
     const staff = await requirePermission(request, "sales");
@@ -26,10 +35,18 @@ export async function POST(request: Request, ctx: Ctx) {
     const carrier = typeof body.carrier === "string" ? body.carrier : undefined;
 
     if (body.action === "refresh") {
+      if (orderTrackedLocally(current)) {
+        throw new Error("Va con domiciliario de Mora: no hay rastreo. Márcalo entregado cuando lo entregue.");
+      }
       const order = orderTrackedByDropi(current)
         ? await refreshOrderDropi(id, staff.uid)
         : await refreshOrderHeka(id, staff.uid);
       return Response.json({ ok: true, order });
+    }
+
+    if (orderGuideGoesLocal(current)) {
+      if (body.action === "quote") return Response.json({ ok: true, quote: await quoteOrderLocal(id) });
+      return Response.json({ ok: true, order: await dispatchOrderLocal(id, staff.uid) });
     }
 
     const dropi = orderGuideGoesByDropi(current);

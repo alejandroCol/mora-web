@@ -1,5 +1,6 @@
 import { BRAND } from "@/brand";
 import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
+import { isLocalLeg } from "@/commerce/shipments";
 import { orderNeedsSize, sizeCopy, tallaPath } from "@/commerce/sizing";
 import { caseColor } from "@/lib/cases";
 import { COMBO_PRODUCT } from "@/lib/combo";
@@ -456,7 +457,7 @@ export async function sendPaidCustomerEmail(order: MoraOrder) {
 }
 
 export async function sendSizerDispatchedEmail(order: MoraOrder) {
-  const guia = order.shipments?.sizer?.trackingNumber?.trim() || "";
+  const guia = isLocalLeg(order.shipments?.sizer) ? "" : order.shipments?.sizer?.trackingNumber?.trim() || "";
   const carrier = order.shipments?.sizer?.carrierLabel || order.shipping.carrierLabel;
   const photos = await linePhotos(order.items);
   const name = firstNameOf(order);
@@ -595,7 +596,8 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
 }
 
 export async function sendDispatchedCustomerEmail(order: MoraOrder) {
-  const guia = order.shipments?.rings?.trackingNumber?.trim() || "";
+  const local = isLocalLeg(order.shipments?.rings);
+  const guia = local ? "" : order.shipments?.rings?.trackingNumber?.trim() || "";
   const carrier = order.shipments?.rings?.carrierLabel || order.shipping.carrierLabel;
   const photos = await linePhotos(order.items);
   const name = firstNameOf(order);
@@ -603,7 +605,11 @@ export async function sendDispatchedCustomerEmail(order: MoraOrder) {
     preheader: "Tu pedido ya salió y va hacia ti.",
     kicker: "En camino",
     title: "Tu anillo ya va en camino.",
-    intro: `${name ? `Hola, ${name}. ` : ""}Tu pedido ya salió y va hacia ${escapeHtml(order.shipping.ciudad)}. Muy pronto lo tienes en tus manos.`,
+    intro: `${name ? `Hola, ${name}. ` : ""}${
+      local
+        ? "Tu pedido ya salió con un domiciliario de Mora y va hacia tu dirección en Cali."
+        : `Tu pedido ya salió y va hacia ${escapeHtml(order.shipping.ciudad)}.`
+    } Muy pronto lo tienes en tus manos.`,
     body: `${guia ? guideBox("Tu guía", guia, carrier) : ""}
       ${sectionTitle("Tu pedido")}
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>

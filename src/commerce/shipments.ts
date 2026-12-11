@@ -1,6 +1,38 @@
 import type { MoraOrder, OrderStatus, ShipmentKind, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
 
+/** Envíos dentro de Cali: los lleva un domiciliario de Mora con nuestro rótulo, sin transportadora. */
+export const LOCAL_CARRIER = "mora_local";
+export const LOCAL_CARRIER_LABEL = "Domiciliario Mora";
+
+function placeKey(raw: string) {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isLocalDelivery(order: Pick<MoraOrder, "shipping">) {
+  const city = placeKey(order.shipping.ciudad.split(",")[0] ?? "");
+  if (city !== "cali" && city !== "santiago de cali") return false;
+  const dept = placeKey(order.shipping.departamento || "");
+  return !dept || dept.includes("valle");
+}
+
+/** El tramo salió (o sale) con rótulo de Mora y domiciliario. */
+export function isLocalLeg(leg: Pick<ShipmentLeg, "guideProvider"> | undefined) {
+  return leg?.guideProvider === "mora";
+}
+
+/** Tramo que se rastrea: los anillos si ya tienen guía; si no, el medidor mientras va en camino. */
+export function trackedKind(order: MoraOrder): ShipmentKind {
+  if (order.shipments?.rings?.hekaGuideId) return "rings";
+  return order.status === "sizer_transit" ? "sizer" : "rings";
+}
+
 export function sizerSent(order: MoraOrder) {
   const status = order.shipments?.sizer?.status;
   return status === "in_transit" || status === "delivered" || order.status === "sizer_transit" || order.status === "in_transit";
@@ -43,10 +75,10 @@ function sizedAfterPaying(order: MoraOrder) {
  */
 export function dispatchCarrierLabel(order: MoraOrder) {
   if (!awaitsDispatch(order)) return "";
-  const fromOrder = order.shipping.carrierLabel?.trim() || "";
+  const fromOrder = isLocalDelivery(order) ? LOCAL_CARRIER_LABEL : order.shipping.carrierLabel?.trim() || "";
   if (sizerPending(order)) return order.shipments?.sizer?.carrierLabel?.trim() || fromOrder;
   const stale = sizerLegUsed(order) || sizedAfterPaying(order);
-  return order.shipments?.rings?.carrierLabel?.trim() || (stale ? "" : fromOrder);
+  return order.shipments?.rings?.carrierLabel?.trim() || (stale && !isLocalDelivery(order) ? "" : fromOrder);
 }
 
 /**

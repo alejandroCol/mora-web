@@ -1,5 +1,5 @@
 import type { MoraOrder, ShipmentKind } from "./types";
-import { legFromShipping, ringsTrackingNumber } from "./shipments";
+import { LOCAL_CARRIER, legFromShipping, ringsTrackingNumber } from "./shipments";
 import { orderHasSizer } from "./sizing";
 
 export type CarrierTracking = {
@@ -49,7 +49,7 @@ function carrierKey(raw: string) {
 /** Dónde rastrear una guía. Sin transportadora conocida, busca la guía en Google. */
 export function carrierTracking(guide: string, carrier?: string, carrierLabel?: string): CarrierTracking | null {
   const number = guide.trim();
-  if (!number) return null;
+  if (!number || carrier === LOCAL_CARRIER) return null;
   for (const raw of [carrier, carrierLabel]) {
     const page = raw ? CARRIER_PAGES[carrierKey(raw)] : undefined;
     if (page) return { url: page.url(number), prefilled: page.prefilled };
@@ -76,7 +76,7 @@ export function orderGuides(order: MoraOrder): LegGuide[] {
     const leg = order.shipments!.sizer!;
     guides.push({
       kind: "sizer",
-      title: "Guía del medidor",
+      title: leg.guideProvider === "mora" ? "Rótulo del medidor" : "Guía del medidor",
       number: sizerNumber,
       carrierLabel: leg.carrierLabel,
       statusLabel: leg.hekaStatusLabel,
@@ -88,7 +88,14 @@ export function orderGuides(order: MoraOrder): LegGuide[] {
     const leg = legFromShipping(order, "rings", order.shipments?.rings?.status ?? "pending");
     guides.push({
       kind: "rings",
-      title: hasSizer ? "Guía de los anillos" : "Guía",
+      title:
+        leg.guideProvider === "mora"
+          ? hasSizer
+            ? "Rótulo de los anillos"
+            : "Rótulo Mora"
+          : hasSizer
+            ? "Guía de los anillos"
+            : "Guía",
       number: ringsNumber,
       carrierLabel: leg.carrierLabel,
       statusLabel: leg.hekaStatusLabel,

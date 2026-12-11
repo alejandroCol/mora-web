@@ -1,7 +1,7 @@
 import { formatMoney } from "@/lib/catalog";
 import type { MoraOrder, PaymentMethod, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
-import { legFromShipping, ringsGuideId, sizerSent } from "./shipments";
+import { isLocalDelivery, isLocalLeg, legFromShipping, ringsGuideId, sizerSent } from "./shipments";
 
 /** Dónde se hace la devolución: Mora no la ejecuta, solo la registra. */
 const REFUND_HOW: Partial<Record<PaymentMethod, string>> = {
@@ -77,6 +77,7 @@ function timelineAt(order: MoraOrder, status: MoraOrder["status"]) {
 export function orderJourney(order: MoraOrder): OrderJourney {
   const hasSizer = orderHasSizer(order.items);
   const needsSize = orderNeedsSize(order.items);
+  const local = isLocalDelivery(order);
   const cancelled = order.status === "cancelled";
   const delivered = order.status === "delivered";
   const paid = order.status !== "awaiting_payment" && !cancelled;
@@ -191,8 +192,10 @@ export function orderJourney(order: MoraOrder): OrderJourney {
   } else if (hasSizer && !sizerOut && needsSize) {
     next = sizerGuide
       ? {
-          title: "Entregar el medidor a la transportadora",
-          body: "La guía ya está creada. Imprímela, entrega el paquete y marca el medidor en camino.",
+          title: isLocalLeg(sizerLeg) ? "Entregar el medidor al domiciliario" : "Entregar el medidor a la transportadora",
+          body: isLocalLeg(sizerLeg)
+            ? "El rótulo ya está listo. Imprímelo, pégalo en la caja y marca el medidor en camino cuando salga."
+            : "La guía ya está creada. Imprímela, entrega el paquete y marca el medidor en camino.",
           action: "en_camino",
           actionLabel: "Medidor en camino",
           manualGuide: true,
@@ -200,9 +203,11 @@ export function orderJourney(order: MoraOrder): OrderJourney {
         }
       : {
           title: "Enviar el medidor",
-          body: "Primero va el medidor de talla. Crea la guía con Heka o escribe la guía si ya la tienes.",
+          body: local
+            ? "Primero va el medidor de talla. Es en Cali: crea el rótulo de Mora y sale con un domiciliario."
+            : "Primero va el medidor de talla. Crea la guía con Heka o escribe la guía si ya la tienes.",
           action: "heka_create",
-          actionLabel: "Crear guía del medidor",
+          actionLabel: local ? "Crear rótulo del medidor" : "Crear guía del medidor",
           manualGuide: true,
           tone: "neutral",
         };
@@ -216,10 +221,13 @@ export function orderJourney(order: MoraOrder): OrderJourney {
     };
   } else if (!ringsOut) {
     const what = hasSizer ? "los anillos" : "el pedido";
+    const ringsLocal = isLocalLeg(order.shipments?.rings);
     next = ringsGuide
       ? {
-          title: `Entregar ${what} a la transportadora`,
-          body: "La guía ya está creada. Imprímela, entrega el paquete y márcalo en camino.",
+          title: ringsLocal ? `Entregar ${what} al domiciliario` : `Entregar ${what} a la transportadora`,
+          body: ringsLocal
+            ? "El rótulo ya está listo. Imprímelo, pégalo en la caja y márcalo en camino cuando salga con el domiciliario."
+            : "La guía ya está creada. Imprímela, entrega el paquete y márcalo en camino.",
           action: "en_camino",
           actionLabel: hasSizer ? "Anillos en camino" : "En camino",
           manualGuide: true,
@@ -227,18 +235,28 @@ export function orderJourney(order: MoraOrder): OrderJourney {
         }
       : {
           title: hasSizer ? "Enviar los anillos" : "Enviar el pedido",
-          body: hasSizer
-            ? "La talla ya está confirmada. Crea la guía o escribe la guía si ya la tienes."
-            : "Crea la guía o escribe la guía si ya la tienes.",
+          body: local
+            ? `${hasSizer ? "La talla ya está confirmada. " : ""}Es en Cali: crea el rótulo de Mora y sale con un domiciliario, sin transportadora.`
+            : hasSizer
+              ? "La talla ya está confirmada. Crea la guía o escribe la guía si ya la tienes."
+              : "Crea la guía o escribe la guía si ya la tienes.",
           action: "heka_create",
-          actionLabel: hasSizer ? "Crear guía de los anillos" : "Crear guía",
+          actionLabel: local
+            ? hasSizer
+              ? "Crear rótulo de los anillos"
+              : "Crear rótulo"
+            : hasSizer
+              ? "Crear guía de los anillos"
+              : "Crear guía",
           manualGuide: true,
           tone: "neutral",
         };
   } else {
     next = {
       title: hasSizer ? "Anillos en camino" : "Pedido en camino",
-      body: "Cuando la transportadora confirme la entrega, márcalo entregado.",
+      body: isLocalLeg(order.shipments?.rings)
+        ? "Cuando el domiciliario lo entregue, márcalo entregado."
+        : "Cuando la transportadora confirme la entrega, márcalo entregado.",
       action: "deliver",
       actionLabel: "Marcar entregado",
       waiting: true,

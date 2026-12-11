@@ -1,4 +1,5 @@
 import { isAccessoryLine } from "@/commerce/lines";
+import { trackedKind } from "@/commerce/shipments";
 import type { MoraOrder } from "@/commerce/types";
 import {
   createDropiOrder,
@@ -25,12 +26,6 @@ export function orderGuideGoesByDropi(order: MoraOrder) {
   } catch {
     return false;
   }
-}
-
-/** Tramo que se consulta: los anillos si ya tienen guía; si no, el medidor mientras va en camino. */
-function trackedKind(order: MoraOrder): "sizer" | "rings" {
-  if (order.shipments?.rings?.hekaGuideId) return "rings";
-  return order.status === "sizer_transit" ? "sizer" : "rings";
 }
 
 export function orderTrackedByDropi(order: MoraOrder) {

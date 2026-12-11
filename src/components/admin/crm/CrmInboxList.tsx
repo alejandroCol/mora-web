@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CrmChannel, WhatsAppConversation } from "@/growth/types";
 import { CHANNEL_LABEL, channelOf, conversationTitle } from "@/crm/channel";
 import { DESK_LABEL, INTEREST_LABEL, PIPELINE_LABEL, SUPPORT_STATUS_LABEL, followUpLabel, formatWhen, isSnoozed, needsReply } from "@/crm/labels";
@@ -32,9 +32,6 @@ export function CrmInboxList({
   serverHasMore,
   loadingMore,
   onLoadMore,
-  onRefresh,
-  refreshing,
-  notice,
   onQuery,
   onFilter,
   onChannel,
@@ -64,11 +61,6 @@ export function CrmInboxList({
   serverHasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
-  /** Refresco forzado de todo (botón ↻ y tirar hacia abajo en la lista). */
-  onRefresh?: () => void | Promise<void>;
-  refreshing?: boolean;
-  /** Estado de la conexión en vivo cuando no está bien («Sin conexión…»). */
-  notice?: string;
   onQuery: (value: string) => void;
   onFilter: (value: Filter) => void;
   onChannel: (value: ChannelFilter) => void;
@@ -76,39 +68,15 @@ export function CrmInboxList({
   onClaim: (id: string) => void;
   onIgnore: (id: string) => void;
 }) {
-  // Estable: los gestos táctiles de la lista se cuelgan de esta función. El doble disparo lo frena el padre.
-  const refresh = useCallback(() => {
-    void onRefresh?.();
-  }, [onRefresh]);
-
   return (
     <aside className={`crm-list ${hidden ? "" : "is-open"}`}>
       <div className="crm-list-head">
-        <div className="crm-search-row">
-          <input
-            value={query}
-            onChange={(event) => onQuery(event.target.value)}
-            placeholder={showChannels ? "Buscar en todos: nombre, teléfono, @usuario o mensaje" : "Buscar en todos: nombre, teléfono o mensaje"}
-            className="crm-search"
-          />
-          {onRefresh ? (
-            <button
-              type="button"
-              className={`crm-refresh ${refreshing ? "is-busy" : ""}`}
-              aria-label={refreshing ? "Actualizando" : "Actualizar todo"}
-              title="Actualizar todo"
-              disabled={refreshing}
-              onClick={refresh}
-            >
-              <RefreshGlyph />
-            </button>
-          ) : null}
-        </div>
-        {notice ? (
-          <p className="crm-live-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <input
+          value={query}
+          onChange={(event) => onQuery(event.target.value)}
+          placeholder={showChannels ? "Buscar en todos: nombre, teléfono, @usuario o mensaje" : "Buscar en todos: nombre, teléfono o mensaje"}
+          className="crm-search"
+        />
         <div className="crm-filters">
           {filters.map((item) => (
             <button
@@ -157,8 +125,6 @@ export function CrmInboxList({
           serverHasMore={Boolean(serverHasMore)}
           loadingMore={Boolean(loadingMore)}
           onLoadMore={onLoadMore}
-          onRefresh={onRefresh ? refresh : undefined}
-          refreshing={Boolean(refreshing)}
           onOpen={onOpen}
           onClaim={onClaim}
           onIgnore={onIgnore}
@@ -169,11 +135,6 @@ export function CrmInboxList({
 }
 
 const PAGE = 40;
-/** Tirar hacia abajo: desde aquí se suelta y se actualiza. */
-const PULL_THRESHOLD = 64;
-const PULL_MAX = 110;
-/** Alto del indicador mientras se actualiza. */
-const PULL_HOLD = 48;
 
 function CrmInboxRows({
   conversations,
@@ -184,8 +145,6 @@ function CrmInboxRows({
   serverHasMore,
   loadingMore,
   onLoadMore,
-  onRefresh,
-  refreshing,
   onOpen,
   onClaim,
   onIgnore,
@@ -198,8 +157,6 @@ function CrmInboxRows({
   serverHasMore: boolean;
   loadingMore: boolean;
   onLoadMore?: () => void;
-  onRefresh?: () => void;
-  refreshing: boolean;
   onOpen: (id: string) => void;
   onClaim: (id: string) => void;
   onIgnore: (id: string) => void;
@@ -207,87 +164,6 @@ function CrmInboxRows({
   const [limit, setLimit] = useState(PAGE);
   const more = useRef<HTMLLIElement>(null);
   const hasMore = conversations.length > limit;
-  const scroller = useRef<HTMLUListElement>(null);
-  // Tirar para actualizar (táctil). Solo arranca con la lista arriba del todo.
-  const [pull, setPull] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const pullRef = useRef(0);
-  const startY = useRef<number | null>(null);
-  const refreshingRef = useRef(refreshing);
-  useEffect(() => {
-    refreshingRef.current = refreshing;
-  }, [refreshing]);
-
-  useEffect(() => {
-    const node = scroller.current;
-    if (!node || !onRefresh) return;
-    const reset = () => {
-      startY.current = null;
-      pullRef.current = 0;
-      setDragging(false);
-      setPull(0);
-    };
-    const onStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1 || node.scrollTop > 0 || refreshingRef.current) {
-        startY.current = null;
-        return;
-      }
-      startY.current = event.touches[0].clientY;
-      pullRef.current = 0;
-    };
-    const onMove = (event: TouchEvent) => {
-      if (startY.current === null) return;
-      const dy = event.touches[0].clientY - startY.current;
-      if (dy <= 0 && pullRef.current === 0) {
-        // Está subiendo (scroll normal): no es un tirón.
-        startY.current = null;
-        return;
-      }
-      if (node.scrollTop > 0) {
-        reset();
-        return;
-      }
-      if (event.cancelable) event.preventDefault();
-      const eased = Math.max(0, Math.min(PULL_MAX, dy * 0.5));
-      pullRef.current = eased;
-      setDragging(true);
-      setPull(eased);
-    };
-    const onEnd = () => {
-      if (startY.current === null) return;
-      const release = pullRef.current;
-      startY.current = null;
-      pullRef.current = 0;
-      setDragging(false);
-      if (release >= PULL_THRESHOLD) {
-        setPull(PULL_HOLD);
-        onRefresh();
-      } else {
-        setPull(0);
-      }
-    };
-    node.addEventListener("touchstart", onStart, { passive: true });
-    node.addEventListener("touchmove", onMove, { passive: false });
-    node.addEventListener("touchend", onEnd);
-    node.addEventListener("touchcancel", onEnd);
-    return () => {
-      node.removeEventListener("touchstart", onStart);
-      node.removeEventListener("touchmove", onMove);
-      node.removeEventListener("touchend", onEnd);
-      node.removeEventListener("touchcancel", onEnd);
-    };
-  }, [onRefresh]);
-
-  // Al terminar de actualizar, el indicador se recoge.
-  useEffect(() => {
-    if (!refreshing && startY.current === null) setPull(0);
-  }, [refreshing]);
-
-  const pullLabel = refreshing
-    ? "Actualizando…"
-    : pull >= PULL_THRESHOLD
-      ? "Suelta para actualizar"
-      : "Desliza para actualizar";
 
   useEffect(() => {
     const node = more.current;
@@ -303,16 +179,7 @@ function CrmInboxRows({
   }, [hasMore, limit]);
 
   return (
-      <ul ref={scroller} className="crm-rows min-h-0 flex-1 overflow-y-auto">
-        {onRefresh ? (
-          <li
-            className={`crm-pull ${pull >= PULL_THRESHOLD || refreshing ? "is-armed" : ""}`}
-            style={{ height: refreshing && pull > 0 ? PULL_HOLD : pull, transition: dragging ? "none" : undefined }}
-            aria-hidden={pull === 0}
-          >
-            <span>{pullLabel}</span>
-          </li>
-        ) : null}
+      <ul className="min-h-0 flex-1 overflow-y-auto">
         {searching ? (
           <li className="px-5 py-3 text-[12px] text-white/35">Buscando en todos los chats…</li>
         ) : null}
@@ -415,14 +282,5 @@ function CrmInboxRows({
           </li>
         ) : null}
       </ul>
-  );
-}
-
-function RefreshGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
-      <path d="M20 12a8 8 0 1 1-2.34-5.66" strokeLinecap="round" />
-      <path d="M20 4v5h-5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   );
 }

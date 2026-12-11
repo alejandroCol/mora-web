@@ -1,12 +1,13 @@
 import { COLLECTIONS, DOCS } from "@/commerce/paths";
 import { channelOf, isInstagramConversationId } from "@/crm/channel";
-import { EMPTY_CRM_COUNTS, crmCounts } from "@/crm/counts";
 import {
   DESK_LABEL,
   HUMAN_AGENT_WINDOW_MS,
   WINDOW_MS,
   conversationWindow,
+  endOfDay,
   isCrmDesk,
+  needsReply,
 } from "@/crm/labels";
 import {
   LEGACY_PAYMENT_REPLY_BODIES,
@@ -15,6 +16,7 @@ import {
   emptyCrmSettings,
 } from "@/crm/replies";
 import type {
+  CrmCounts,
   CrmDesk,
   CrmLostReason,
   CrmNote,
@@ -130,6 +132,26 @@ function compact<T extends Record<string, unknown>>(value: T) {
   return Object.fromEntries(
     Object.entries(value).filter(([, entry]) => entry !== undefined),
   ) as T;
+}
+
+export function crmCounts(
+  conversations: WhatsAppConversation[],
+  uid?: string,
+): CrmCounts {
+  const due = endOfDay();
+  return {
+    unread: conversations.filter((item) => item.unread > 0).length,
+    unassigned: conversations.filter((item) => !item.assignedTo).length,
+    followUpDue: conversations.filter(
+      (item) => (item.nextFollowUpAt ?? 0) > 0 && (item.nextFollowUpAt ?? 0) <= due,
+    ).length,
+    supportOpen: conversations.filter(
+      (item) =>
+        (item.desk ?? "sales") === "support" && (item.supportStatus ?? "open") !== "resolved",
+    ).length,
+    mine: uid ? conversations.filter((item) => item.assignedTo === uid).length : 0,
+    waitingOnUs: conversations.filter((item) => (item.desk ?? "sales") === "sales" && needsReply(item)).length,
+  };
 }
 
 export async function listCrmSellers(): Promise<CrmSeller[]> {
@@ -489,24 +511,18 @@ async function listAbandonedCartsByPhone(phone: string) {
   });
 }
 
-/**
- * Lo que necesita el CRM al abrir. La lista de chats la recibe el navegador en vivo
- * desde Firestore; con `withConversations: false` solo van vendedores y ajustes (sin
- * leer los 200 chats). La lista completa queda para el respaldo por API.
- */
-export async function loadCrmWorkspace(uid?: string, options: { withConversations?: boolean } = {}) {
-  const withConversations = options.withConversations !== false;
-  const [page, sellers, settings] = await Promise.all([
-    withConversations ? listConversationPage() : Promise.resolve({ conversations: [], hasMore: false }),
+export async function loadCrmWorkspace(uid?: string) {
+  const [{ conversations, hasMore }, sellers, settings] = await Promise.all([
+    listConversationPage(),
     listCrmSellers(),
     loadCrmSettings(),
   ]);
   return {
-    conversations: page.conversations,
-    hasMore: page.hasMore,
+    conversations,
+    hasMore,
     sellers,
     settings,
-    counts: withConversations ? crmCounts(page.conversations, uid) : EMPTY_CRM_COUNTS,
+    counts: crmCounts(conversations, uid),
   };
 }
 

@@ -14,48 +14,9 @@ import {
 import type { CrmTemplate, WhatsAppConversation, WhatsAppMessage, WhatsAppUsageReport } from "@/growth/types";
 import { listConversations } from "./whatsapp";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { COLLECTIONS, DOCS } from "@/commerce/paths";
+import { COLLECTIONS } from "@/commerce/paths";
 
 const USAGE_READ_BATCH = 20;
-/** El reporte vale para todo el equipo: se calcula una vez y se comparte este rato. */
-export const USAGE_CACHE_MS = 15 * 60 * 1000;
-/** Al tirar para actualizar se acepta algo más fresco, sin recalcular en cada tirón. */
-export const USAGE_FRESH_MS = 2 * 60 * 1000;
-
-type UsageCache = { report: WhatsAppUsageReport; computedAt: number };
-
-/**
- * Reporte del mes con caché compartido en Firestore. Calcularlo lee 400 chats y todos los
- * mensajes del mes; con el caché, abrir el CRM cuesta 1 lectura y el recálculo sale como
- * mucho cada 15 minutos para todo el equipo, no cada 2 minutos por pestaña.
- */
-export async function loadWhatsAppUsageCached(
-  templates: CrmTemplate[] = [],
-  options: { maxAgeMs?: number } = {},
-): Promise<WhatsAppUsageReport> {
-  const maxAge = options.maxAgeMs ?? USAGE_CACHE_MS;
-  const ref = adminDb().doc(DOCS.whatsappUsageCache);
-  const now = Date.now();
-  try {
-    const snap = await ref.get();
-    const cached = snap.exists ? (snap.data() as Partial<UsageCache>) : null;
-    if (
-      cached?.report &&
-      typeof cached.computedAt === "number" &&
-      now - cached.computedAt < maxAge &&
-      cached.report.monthKey === monthRangeBogota().key
-    ) {
-      return cached.report;
-    }
-  } catch (error) {
-    console.error("[whatsapp usage] caché ilegible, se recalcula", error);
-  }
-  const report = await loadWhatsAppUsage(templates);
-  await ref.set({ report, computedAt: now } satisfies UsageCache).catch((error) => {
-    console.error("[whatsapp usage] no se pudo guardar el caché", error);
-  });
-  return report;
-}
 
 function messagesCol(conversationId: string) {
   return adminDb()

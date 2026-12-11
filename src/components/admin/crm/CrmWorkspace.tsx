@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { FirestoreError, Unsubscribe } from "firebase/firestore";
 import type { GiftRecord } from "@/commerce/gifts";
 import type {
   AbandonedCart,
@@ -10,6 +9,7 @@ import type {
 } from "@/commerce/types";
 import type {
   CrmChannel,
+  CrmCounts,
   CrmDesk,
   CrmNote,
   CrmSeller,
@@ -21,17 +21,7 @@ import type {
 } from "@/growth/types";
 import { CHANNEL_LABEL, channelOf, conversationHandle, conversationTitle } from "@/crm/channel";
 import { playMoraChime, unlockMoraChime } from "@/crm/chime";
-import { crmCounts } from "@/crm/counts";
 import { DESK_LABEL, isCrmDesk, isSnoozed, needsReply } from "@/crm/labels";
-import {
-  LIVE_CONVERSATIONS,
-  listenConversation,
-  listenConversations,
-  listenMessages,
-  type LiveDoc,
-  type LivePage,
-  type LiveStatus,
-} from "@/crm/live";
 import { documentMimeOf, WHATSAPP_CAPTION_MAX } from "@/crm/media";
 import { orderDataFromChat, type OrderData } from "@/crm/orderData";
 import { referralKindLabel } from "@/crm/referral";
@@ -51,7 +41,6 @@ import { CrmNewChat } from "./CrmNewChat";
 import { CrmSettingsPanel } from "./CrmSettings";
 import { CrmThread } from "./CrmThread";
 import { CrmUsagePanel } from "./CrmUsagePanel";
-import { useLiveSource } from "./useCrmLive";
 
 type Connection = {
   ready: boolean;
@@ -76,67 +65,6 @@ type InstagramConnection = {
   username: string;
   humanAgent: boolean;
 };
-
-/** Respuesta de `/api/admin/crm` (con `?meta=1` llega sin chats). */
-type WorkspacePayload = {
-  ok?: boolean;
-  conversations?: WhatsAppConversation[];
-  hasMore?: boolean;
-  sellers?: CrmSeller[];
-  settings?: CrmSettings;
-  connection?: Connection;
-  instagram?: InstagramConnection;
-};
-
-function subscribeOnline(onChange: () => void) {
-  window.addEventListener("online", onChange);
-  window.addEventListener("offline", onChange);
-  return () => {
-    window.removeEventListener("online", onChange);
-    window.removeEventListener("offline", onChange);
-  };
-}
-
-function readOnline() {
-  return navigator.onLine;
-}
-
-function subscribeList(
-  _key: string,
-  onData: (page: LivePage<WhatsAppConversation>) => void,
-  onError: (error: FirestoreError) => void,
-): Unsubscribe {
-  return listenConversations(LIVE_CONVERSATIONS, onData, onError);
-}
-
-function subscribeConversation(
-  key: string,
-  onData: (value: LiveDoc<WhatsAppConversation>) => void,
-  onError: (error: FirestoreError) => void,
-): Unsubscribe {
-  return listenConversation(key, onData, onError);
-}
-
-function subscribeMessages(
-  key: string,
-  onData: (page: LivePage<WhatsAppMessage>) => void,
-  onError: (error: FirestoreError) => void,
-): Unsubscribe {
-  return listenMessages(key, THREAD_PAGE, onData, onError);
-}
-
-/** Si en este tiempo no llegó la lista en vivo, se trae por API para no dejar la pantalla vacía. */
-const LIVE_FIRST_SNAPSHOT_MS = 10_000;
-/** Con la escucha caída, la lista se pide por API cada tanto hasta que vuelva. */
-const FALLBACK_POLL_MS = 30_000;
-/** Sonda barata (1 chat por API) que comprueba que lo en vivo va al día. */
-const PROBE_EVERY_MS = 5 * 60_000;
-/** Tras esta ausencia de la pestaña, al volver se pasa la sonda. */
-const PROBE_AFTER_HIDDEN_MS = 30_000;
-/** Tirar para actualizar: cuánto se espera la foto fresca en vivo antes de ir por API. */
-const REFRESH_WAIT_MS = 8000;
-/** El costo del mes se cachea 15 min en el servidor: pedirlo más seguido no cambia nada. */
-const USAGE_EVERY_MS = 15 * 60_000;
 
 type Filter = "all" | "mine" | "unassigned" | "unread" | "today" | "waiting" | "resolved" | "reply" | "snoozed";
 type View = "inbox" | "board";
@@ -193,7 +121,7 @@ const SUPPORT_FILTERS: { id: Filter; label: string }[] = [
 ];
 
 export function CrmWorkspace() {
-  const { authorizedFetch, me, can, user } = useAdminAuth();
+  const { authorizedFetch, me, can } = useAdminAuth();
   const router = useRouter();
   const search = useSearchParams();
   const [desk, setDesk] = useState<CrmDesk>(() => {
@@ -229,6 +157,14 @@ export function CrmWorkspace() {
   const moreBusy = useRef(false);
   const [sellers, setSellers] = useState<CrmSeller[]>([]);
   const [settings, setSettings] = useState<CrmSettings | null>(null);
+  const [counts, setCounts] = useState<CrmCounts>({
+    unread: 0,
+    unassigned: 0,
+    followUpDue: 0,
+    supportOpen: 0,
+    mine: 0,
+    waitingOnUs: 0,
+  });
   const [connection, setConnection] = useState<Connection | null>(null);
   const [instagram, setInstagram] = useState<InstagramConnection | null>(null);
   const [usage, setUsage] = useState<WhatsAppUsageReport | null>(null);
@@ -245,22 +181,6 @@ export function CrmWorkspace() {
   const loadedFor = useRef<string | null>(null);
   const contactAt = useRef(-1);
   const olderBusy = useRef(false);
-  // Lista en vivo: estado, refresco forzado y sonda de integridad.
-  const [liveEpoch, setLiveEpoch] = useState(0);
-  const liveEpochRef = useRef(0);
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshingRef = useRef(false);
-  const refreshWaiter = useRef<{ epoch: number; resolve: () => void } | null>(null);
-  const conversationsRef = useRef<WhatsAppConversation[]>([]);
-  const loadedRef = useRef(false);
-  const listStatusRef = useRef<LiveStatus>("connecting");
-  const markReadBusy = useRef<string | null>(null);
-  const probeBusy = useRef(false);
-  const hiddenSince = useRef<number | null>(null);
-
-  useEffect(() => {
-    conversationsRef.current = conversations;
-  }, [conversations]);
 
   const showMessages = useCallback((next: WhatsAppMessage[]) => {
     messagesRef.current = next;
@@ -272,16 +192,21 @@ export function CrmWorkspace() {
     [showMessages],
   );
 
-  /** Lo que el equipo puede escuchar en vivo (las reglas de Firestore exigen lo mismo). */
-  const liveOn = Boolean(user) && can("whatsapp");
-
-  /**
-   * Pone en pantalla la ventana de los 200 chats más recientes, venga en vivo o por API.
-   * Los que ya no están en la ventana se quedan solo si llegaron por página o búsqueda.
-   */
-  const applyList = useCallback((list: WhatsAppConversation[], hasMore: boolean) => {
-    loadedRef.current = true;
+  const loadWorkspace = useCallback(async () => {
+    const res = await authorizedFetch("/api/admin/crm");
+    const data = (await res.json()) as {
+      ok?: boolean;
+      conversations?: WhatsAppConversation[];
+      hasMore?: boolean;
+      sellers?: CrmSeller[];
+      settings?: CrmSettings;
+      counts?: CrmCounts;
+      connection?: Connection;
+      instagram?: InstagramConnection;
+    };
+    if (!data.ok) return;
     setLoaded(true);
+    const list = data.conversations ?? [];
     if (heard.current) {
       const prev = heard.current;
       if (
@@ -299,195 +224,30 @@ export function CrmWorkspace() {
     });
     if (!pagedOlder.current) {
       pageCursor.current = list.at(-1)?.id ?? null;
-      setServerHasMore(hasMore);
+      setServerHasMore(Boolean(data.hasMore));
     }
-  }, []);
-
-  const applyMeta = useCallback((data: WorkspacePayload) => {
     setSellers(data.sellers ?? []);
     setSettings(data.settings ?? null);
+    if (data.counts) setCounts(data.counts);
     if (data.connection) setConnection(data.connection);
     if (data.instagram) setInstagram(data.instagram);
-  }, []);
+  }, [authorizedFetch]);
 
-  /** Vendedores, ajustes y conexión. Barato: no lee los chats. */
-  const loadMeta = useCallback(async () => {
-    const res = await authorizedFetch("/api/admin/crm?meta=1").catch(() => null);
-    const data = (await res?.json().catch(() => null)) as WorkspacePayload | null;
-    if (!data?.ok) return false;
-    applyMeta(data);
-    return true;
-  }, [applyMeta, authorizedFetch]);
-
-  /** Todo por API (200 chats + meta). Es el respaldo cuando lo en vivo no responde. */
-  const loadWorkspace = useCallback(async () => {
-    const res = await authorizedFetch("/api/admin/crm").catch(() => null);
-    const data = (await res?.json().catch(() => null)) as WorkspacePayload | null;
-    if (!data?.ok) return false;
-    applyList(data.conversations ?? [], Boolean(data.hasMore));
-    applyMeta(data);
-    return true;
-  }, [applyList, applyMeta, authorizedFetch]);
-
-  /** Tras una acción propia lo en vivo refleja el cambio solo; si está caído, se pide por API. */
-  const settle = useCallback(() => {
-    if (listStatusRef.current !== "live") void loadWorkspace();
-  }, [loadWorkspace]);
-
-  // El costo del mes lo calcula el servidor y lo cachea 15 min para todo el equipo.
-  const loadUsage = useCallback(
-    async (fresh = false) => {
-      const res = await authorizedFetch(`/api/admin/crm/usage${fresh ? "?fresh=1" : ""}`).catch(() => null);
-      const data = (await res?.json().catch(() => null)) as { ok?: boolean; usage?: WhatsAppUsageReport } | null;
-      if (data?.ok && data.usage) setUsage(data.usage);
-    },
-    [authorizedFetch],
-  );
+  // El costo del mes lee hilos enteros: va aparte y sin el ritmo de 8 s del inbox.
+  const loadUsage = useCallback(async () => {
+    const res = await authorizedFetch("/api/admin/crm/usage");
+    const data = (await res.json()) as { ok?: boolean; usage?: WhatsAppUsageReport };
+    if (data.ok && data.usage) setUsage(data.usage);
+  }, [authorizedFetch]);
 
   useEffect(() => {
     const start = window.setTimeout(() => void loadUsage(), 0);
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void loadUsage();
-    }, USAGE_EVERY_MS);
+    const timer = window.setInterval(() => void loadUsage(), 120_000);
     return () => {
       window.clearTimeout(start);
       window.clearInterval(timer);
     };
   }, [loadUsage]);
-
-  /** Lista de chats en vivo. Cualquier cambio en un chat llega por aquí, sin relojes de por medio. */
-  const listHealth = useLiveSource<LivePage<WhatsAppConversation>>({
-    key: liveOn ? "conversations" : null,
-    epoch: liveEpoch,
-    subscribe: subscribeList,
-    onData: (page, context) => {
-      // Sin red y sin nada en memoria: mejor el esqueleto que «no hay chats».
-      if (page.fromCache && page.items.length === 0 && !loadedRef.current) return;
-      applyList(page.items, page.hasMore);
-      const waiter = refreshWaiter.current;
-      if (!page.fromCache && waiter && waiter.epoch === context.epoch) {
-        refreshWaiter.current = null;
-        waiter.resolve();
-      }
-    },
-  });
-  useEffect(() => {
-    listStatusRef.current = listHealth.status;
-  }, [listHealth.status]);
-
-  // Al abrir: meta por API (barato) y, si lo en vivo tarda, la lista por API para no esperar en blanco.
-  useEffect(() => {
-    if (!liveOn) return;
-    const start = window.setTimeout(() => void loadMeta(), 0);
-    const fallback = window.setTimeout(() => {
-      if (!loadedRef.current) void loadWorkspace();
-    }, LIVE_FIRST_SNAPSHOT_MS);
-    return () => {
-      window.clearTimeout(start);
-      window.clearTimeout(fallback);
-    };
-  }, [liveOn, loadMeta, loadWorkspace]);
-
-  // Escucha caída (permisos, sesión, red rara): la lista sigue llegando por API mientras reintenta.
-  useEffect(() => {
-    if (listHealth.status !== "error") return;
-    const start = window.setTimeout(() => void loadWorkspace(), 0);
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void loadWorkspace();
-    }, FALLBACK_POLL_MS);
-    return () => {
-      window.clearTimeout(start);
-      window.clearInterval(timer);
-    };
-  }, [listHealth.status, loadWorkspace]);
-
-  // Los ajustes muestran el estado del webhook: se refrescan al abrirlos, no cada pocos segundos.
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const start = window.setTimeout(() => void loadMeta(), 0);
-    return () => window.clearTimeout(start);
-  }, [settingsOpen, loadMeta]);
-
-  const online = useSyncExternalStore(subscribeOnline, readOnline, () => true);
-
-  /**
-   * Sonda de integridad: pide por API el chat más reciente (1 lectura) y lo compara con
-   * lo que ve la escucha. Si lo en vivo va atrás y sigue atrás tras unos segundos, se
-   * vuelve a suscribir desde cero. Corre cada 5 min, al volver a la pestaña y al volver la red.
-   */
-  const probe = useCallback(async () => {
-    if (probeBusy.current || listStatusRef.current !== "live") return;
-    probeBusy.current = true;
-    try {
-      const res = await authorizedFetch("/api/admin/crm/conversations?limit=1").catch(() => null);
-      const data = (await res?.json().catch(() => null)) as { ok?: boolean; conversations?: WhatsAppConversation[] } | null;
-      const top = data?.ok ? data.conversations?.[0] : undefined;
-      if (!top) return;
-      const behind = () => {
-        const local = conversationsRef.current.find((item) => item.id === top.id);
-        return (
-          !local ||
-          (local.lastAt ?? 0) < (top.lastAt ?? 0) ||
-          local.lastMessage !== top.lastMessage ||
-          local.lastDirection !== top.lastDirection
-        );
-      };
-      if (!behind()) return;
-      // Lo en vivo puede venir unos milisegundos detrás de la API: se le da un respiro.
-      await new Promise((resolve) => window.setTimeout(resolve, 3000));
-      if (behind() && listStatusRef.current === "live") {
-        console.warn("[crm live] la lista iba atrasada; se vuelve a suscribir");
-        liveEpochRef.current += 1;
-        setLiveEpoch(liveEpochRef.current);
-      }
-    } finally {
-      probeBusy.current = false;
-    }
-  }, [authorizedFetch]);
-
-  /** Marca leído el chat abierto. Lo en vivo trae el `unread` en 0 y no se vuelve a pedir. */
-  const markRead = useCallback(
-    async (id: string) => {
-      if (markReadBusy.current === id) return;
-      markReadBusy.current = id;
-      try {
-        await authorizedFetch(`/api/admin/whatsapp/${id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ unread: 0 }),
-        });
-      } finally {
-        markReadBusy.current = null;
-      }
-    },
-    [authorizedFetch],
-  );
-
-  useEffect(() => {
-    if (!liveOn) return;
-    const every = window.setInterval(() => {
-      if (!document.hidden) void probe();
-    }, PROBE_EVERY_MS);
-    const onVisibility = () => {
-      if (document.hidden) {
-        hiddenSince.current = Date.now();
-        return;
-      }
-      const away = hiddenSince.current ? Date.now() - hiddenSince.current : 0;
-      hiddenSince.current = null;
-      if (away >= PROBE_AFTER_HIDDEN_MS) void probe();
-      // Lo que entró al chat abierto mientras la pestaña estaba oculta se marca leído al volver.
-      const open = conversationsRef.current.find((item) => item.id === activeRef.current);
-      if (open && open.unread > 0) void markRead(open.id);
-    };
-    const onOnline = () => void probe();
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("online", onOnline);
-    return () => {
-      window.clearInterval(every);
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("online", onOnline);
-    };
-  }, [liveOn, markRead, probe]);
 
   const loadContact = useCallback(
     async (id: string) => {
@@ -509,107 +269,55 @@ export function CrmWorkspace() {
     [authorizedFetch],
   );
 
-  const threadKey = liveOn && activeId ? activeId : null;
-
   /**
-   * El chat abierto, en vivo y por su cuenta: puede no estar entre los 200 más recientes
-   * (abierto desde búsqueda, página anterior o enlace). La ficha se pide al abrir y cuando
-   * el chat se mueve (ventana de 24 h, pedidos), no en cada aviso.
+   * Trae solo la página más reciente y la une a lo que hay en pantalla; las
+   * páginas viejas que ya se cargaron se quedan. La ficha se pide al abrir y
+   * cuando el chat se mueve (ventana de 24 h, pedidos), no en cada refresco.
    */
-  const threadDocHealth = useLiveSource<LiveDoc<WhatsAppConversation>>({
-    key: threadKey,
-    epoch: liveEpoch,
-    subscribe: subscribeConversation,
-    onData: (value, context) => {
-      if (context.key !== activeRef.current) return;
-      const conversation = value.item;
-      if (!conversation) return;
-      extraIds.current.add(conversation.id);
-      setConversations((current) =>
-        current.some((item) => item.id === conversation.id)
-          ? current.map((item) => (item.id === conversation.id ? conversation : item))
-          : [...current, conversation],
-      );
-      setContact((current) =>
-        current && current.conversation?.id === conversation.id ? { ...current, conversation } : current,
-      );
-      const lastAt = conversation.lastAt ?? 0;
-      if (contactAt.current !== lastAt) {
-        contactAt.current = lastAt;
-        void loadContact(conversation.id);
-      }
-      if ((conversation.unread ?? 0) > 0 && !value.fromCache && !document.hidden) {
-        void markRead(conversation.id);
-      }
-    },
-  });
-
-  /**
-   * Página reciente del hilo en vivo; se une a lo que hay en pantalla (las páginas viejas
-   * que ya se cargaron se quedan). Estados (entregado, leído) y reacciones llegan como cambios.
-   */
-  const threadMessagesHealth = useLiveSource<LivePage<WhatsAppMessage>>({
-    key: threadKey,
-    epoch: liveEpoch,
-    subscribe: subscribeMessages,
-    onData: (page, context) => {
-      if (context.key !== activeRef.current) return;
-      const opening = loadedFor.current !== context.key;
-      // Sin red y sin nada en memoria al abrir: se espera al servidor en vez de mostrar vacío.
-      if (opening && page.fromCache && page.items.length === 0) return;
-      if (opening || leavesGap(messagesRef.current, page.items, page.hasMore)) {
-        loadedFor.current = context.key;
-        showMessages(page.items);
-        setHasOlder(page.hasMore);
+  const loadThread = useCallback(
+    async (id: string, withContact = false) => {
+      const opening = loadedFor.current !== id;
+      const [threadRes] = await Promise.all([
+        authorizedFetch(`/api/admin/whatsapp/${id}?limit=${THREAD_PAGE}`),
+        opening || withContact ? loadContact(id) : undefined,
+      ]);
+      const thread = (await threadRes.json()) as {
+        ok?: boolean;
+        conversation?: WhatsAppConversation;
+        messages?: WhatsAppMessage[];
+        hasMore?: boolean;
+      };
+      if (!thread.ok || activeRef.current !== id) return;
+      const page = thread.messages ?? [];
+      const more = Boolean(thread.hasMore);
+      if (opening || leavesGap(messagesRef.current, page, more)) {
+        loadedFor.current = id;
+        showMessages(page);
+        setHasOlder(more);
       } else {
-        showMessages(mergeMessages(messagesRef.current, page.items));
+        showMessages(mergeMessages(messagesRef.current, page));
+      }
+      const lastAt = thread.conversation?.lastAt ?? 0;
+      if (opening || withContact) {
+        contactAt.current = lastAt;
+      } else if (lastAt !== contactAt.current) {
+        contactAt.current = lastAt;
+        void loadContact(id);
+      }
+      if (thread.conversation) {
+        setConversations((current) =>
+          current.map((item) => (item.id === id ? thread.conversation! : item)),
+        );
+      }
+      if ((thread.conversation?.unread ?? 0) > 0) {
+        await authorizedFetch(`/api/admin/whatsapp/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ unread: 0 }),
+        });
       }
     },
-  });
-
-  /**
-   * Tirar para actualizar: cierra y vuelve a abrir todas las escuchas (foto fresca del
-   * servidor), y pide de nuevo meta, ficha y costo. Si lo en vivo no contesta a tiempo,
-   * la lista se trae por API. Nunca deja la pantalla a medias.
-   */
-  const hardRefresh = useCallback(async () => {
-    if (refreshingRef.current) return;
-    refreshingRef.current = true;
-    setRefreshing(true);
-    try {
-      const id = activeRef.current;
-      if (!liveOn) {
-        await Promise.all([loadWorkspace(), loadUsage(true), id ? loadContact(id) : undefined]);
-        return;
-      }
-      liveEpochRef.current += 1;
-      const epoch = liveEpochRef.current;
-      const fresh = new Promise<boolean>((resolve) => {
-        refreshWaiter.current = { epoch, resolve: () => resolve(true) };
-        window.setTimeout(() => resolve(false), REFRESH_WAIT_MS);
-      });
-      setLiveEpoch(epoch);
-      const [gotLive] = await Promise.all([fresh, loadMeta(), loadUsage(true), id ? loadContact(id) : undefined]);
-      if (!gotLive) await loadWorkspace();
-    } finally {
-      if (refreshWaiter.current && refreshWaiter.current.epoch <= liveEpochRef.current) refreshWaiter.current = null;
-      refreshingRef.current = false;
-      setRefreshing(false);
-    }
-  }, [liveOn, loadContact, loadMeta, loadUsage, loadWorkspace]);
-
-  const liveNotice = useMemo(() => {
-    if (!online) return "Sin conexión · mostrando lo último recibido";
-    if (listHealth.status === "error") return listHealth.failure || "Sin conexión en vivo. Reintentando…";
-    if (listHealth.status === "offline") return "Sin conexión · mostrando lo último recibido";
-    if (threadKey && (threadDocHealth.status === "offline" || threadMessagesHealth.status === "offline")) {
-      return "Sin conexión · mostrando lo último recibido";
-    }
-    if (threadKey && (threadDocHealth.status === "error" || threadMessagesHealth.status === "error")) {
-      return threadDocHealth.failure || threadMessagesHealth.failure || "El chat abierto no se actualiza en vivo. Reintentando…";
-    }
-    return "";
-  }, [listHealth, online, threadDocHealth, threadKey, threadMessagesHealth]);
+    [authorizedFetch, loadContact, showMessages],
+  );
 
   const loadOlder = useCallback(async () => {
     const id = activeRef.current;
@@ -679,26 +387,39 @@ export function CrmWorkspace() {
   const searchDone = searchActive && found?.q === searchText;
 
   useEffect(() => {
+    const start = window.setTimeout(() => void loadWorkspace(), 0);
+    const timer = window.setInterval(() => void loadWorkspace(), 8000);
     const unlock = () => unlockMoraChime();
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
     return () => {
+      window.clearTimeout(start);
+      window.clearInterval(timer);
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
-  }, []);
+  }, [loadWorkspace]);
 
-  // Al cambiar de chat se limpia el hilo; las escuchas en vivo (`threadKey`) traen el nuevo.
   useEffect(() => {
     activeRef.current = activeId;
     loadedFor.current = null;
-    contactAt.current = -1;
     showMessages([]);
     setHasOlder(false);
     setContact(null);
-  }, [activeId, showMessages]);
-
-  const counts = useMemo(() => crmCounts(conversations, me?.uid), [conversations, me?.uid]);
+    if (!activeId) return;
+    // Con la pestaña oculta el hilo no se refresca; al volver se pone al día enseguida.
+    const refresh = () => {
+      if (!document.hidden) void loadThread(activeId);
+    };
+    const start = window.setTimeout(() => void loadThread(activeId), 0);
+    const timer = window.setInterval(refresh, 6000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(start);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [activeId, loadThread, showMessages]);
 
   const filtered = useMemo(() => {
     const q = foldSearch(searchText);
@@ -823,7 +544,7 @@ export function CrmWorkspace() {
         current ? { ...current, conversation: data.conversation! } : current,
       );
     }
-    settle();
+    await loadWorkspace();
   }
 
   async function send(text: string) {
@@ -839,7 +560,8 @@ export function CrmWorkspace() {
       return false;
     }
     if (data.message) addMessages([data.message]);
-    settle();
+    await loadWorkspace();
+    await loadThread(activeId);
     return true;
   }
 
@@ -853,7 +575,7 @@ export function CrmWorkspace() {
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; message?: WhatsAppMessage };
     if (!data.ok) return data.error ?? "No se pudo enviar.";
     if (data.message) addMessages([data.message]);
-    settle();
+    void loadWorkspace();
     return "";
   }
 
@@ -893,7 +615,8 @@ export function CrmWorkspace() {
         return false;
       }
       if (longText) return send(longText);
-      settle();
+      await loadWorkspace();
+      if (activeRef.current === chatId) await loadThread(chatId);
       return true;
     }
     const form = new FormData();
@@ -914,7 +637,8 @@ export function CrmWorkspace() {
     }
     if (data.message) addMessages([data.message]);
     if (longText) return send(longText);
-    settle();
+    await loadWorkspace();
+    await loadThread(activeId);
     return true;
   }
 
@@ -931,7 +655,8 @@ export function CrmWorkspace() {
       return false;
     }
     if (data.messages?.length) addMessages(data.messages);
-    settle();
+    await loadWorkspace();
+    await loadThread(activeId);
     return true;
   }
 
@@ -963,7 +688,7 @@ export function CrmWorkspace() {
       return;
     }
     if (data.message) addMessages([data.message]);
-    settle();
+    await loadWorkspace();
   }
 
   async function startChat(input: { phone: string; name: string; templateId: string; desk: CrmDesk }) {
@@ -981,7 +706,7 @@ export function CrmWorkspace() {
       }
       setNewChat(null);
       closeSale();
-      settle();
+      await loadWorkspace();
       setDesk(input.desk);
       setFilter("all");
       setActiveId(data.id);
@@ -1117,9 +842,6 @@ export function CrmWorkspace() {
             serverHasMore={!searchActive && serverHasMore}
             loadingMore={loadingMore}
             onLoadMore={() => void loadMoreChats()}
-            onRefresh={hardRefresh}
-            refreshing={refreshing}
-            notice={liveNotice}
             onQuery={setQuery}
             onFilter={(value) => setFilter(value)}
             onChannel={setChannel}
@@ -1283,8 +1005,8 @@ export function CrmWorkspace() {
           authorizedFetch={authorizedFetch}
           onClose={closeSale}
           onCreated={() => {
-            settle();
-            if (activeId) void loadContact(activeId);
+            void loadWorkspace();
+            if (activeId) void loadThread(activeId, true);
           }}
           initial={{
             firstName: active.name,
@@ -1306,7 +1028,7 @@ export function CrmWorkspace() {
           authorizedFetch={authorizedFetch}
           onClose={() => setGift(false)}
           onCreated={() => {
-            if (activeId) void loadContact(activeId);
+            if (activeId) void loadThread(activeId, true);
           }}
           chat={{
             id: active.id,

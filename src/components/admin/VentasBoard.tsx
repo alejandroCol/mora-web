@@ -2228,6 +2228,11 @@ function OrderDrawer({
     order.conversationId || phone
       ? `/superadmin/crm?c=${order.conversationId || (phone.startsWith("57") ? phone : `57${phone}`)}`
       : null;
+  // Para clientes sin chat en el CRM: abre «Nuevo chat» con el celular y el nombre de la venta.
+  const customerName = `${order.customer.firstName} ${order.customer.lastName}`.trim();
+  const newChatHref = phone
+    ? `/superadmin/crm?desk=sales&nuevo=${encodeURIComponent(phone)}&nombre=${encodeURIComponent(customerName)}`
+    : null;
   const { steps, next } = orderJourney(order);
   const camino = enCaminoTarget(order);
   const pendingSize =
@@ -2511,6 +2516,12 @@ function OrderDrawer({
         {crmHref ? (
           <Link href={crmHref} className="order-soft-btn mt-3">
             Ver chat en CRM
+          </Link>
+        ) : null}
+
+        {newChatHref ? (
+          <Link href={newChatHref} className="order-soft-btn mt-3">
+            Crear nuevo chat
           </Link>
         ) : null}
 

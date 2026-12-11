@@ -63,6 +63,24 @@ const TEMPLATES = [
       "Hola, soy Lina de Mora Ring 💜\n\nHace unos días hablamos de tu Mora Ring y quería saber si aún te interesa. Te recuerdo que el envío y el medidor de talla son gratis, y puedes pagar a cuotas con Addi o Sistecrédito ✨\n\n¿Retomamos tu pedido?",
   },
   {
+    // Meta rechaza «¡Hola, {{1}}! 💜»: demasiadas variables para su longitud.
+    name: "saludo_cliente",
+    label: "Hola",
+    desk: "both",
+    category: "MARKETING",
+    body: "¡Hola, {{1}}! ¿Cómo estás? 💜",
+    examples: ["Ana"],
+  },
+  {
+    name: "confirmar_talla_pedido",
+    label: "Confirmar talla",
+    desk: "sales",
+    category: "UTILITY",
+    body:
+      "Hola {{1}}, soy Lina del equipo Mora Ring. Estamos preparando con mucho amor tu pedido 💜 y queríamos preguntarte si estás segura(o) de tu talla, ya que no manejamos cambios de talla. Podemos enviarte primero, totalmente gratis, un medidor de tallas para que estés segura(o).\n\n¿Estás segura(o) de tu talla o prefieres que te enviemos el medidor primero?",
+    examples: ["Ana"],
+  },
+  {
     name: "talla_pendiente",
     label: "Talla pendiente",
     desk: "sales",

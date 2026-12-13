@@ -16,8 +16,12 @@ export async function PATCH(request: Request, ctx: Ctx) {
       amountCop?: number;
       notes?: string;
       attachmentIds?: string[];
+      bankOutflowId?: string | null;
     };
-    await updateExpense(id, body);
+    const expense = await updateExpense(id, body);
+    if (new URL(request.url).searchParams.get("lean") === "1") {
+      return Response.json({ ok: true, expense });
+    }
     return Response.json({ ok: true, ...(await financeSnapshot()) });
   } catch (error) {
     return jsonError(error);
@@ -29,6 +33,9 @@ export async function DELETE(request: Request, ctx: Ctx) {
     await requirePermission(request, "budget");
     const { id } = await ctx.params;
     await deleteExpense(id);
+    if (new URL(request.url).searchParams.get("lean") === "1") {
+      return Response.json({ ok: true });
+    }
     return Response.json({ ok: true, ...(await financeSnapshot()) });
   } catch (error) {
     return jsonError(error);

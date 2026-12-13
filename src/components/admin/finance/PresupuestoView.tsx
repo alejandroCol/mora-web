@@ -23,6 +23,7 @@ const empty: FinanceSnapshot = {
   loans: [],
   orders: [],
   attachments: [],
+  categories: [],
 };
 
 export function PresupuestoView() {
@@ -35,18 +36,15 @@ export function PresupuestoView() {
 
   const apply = useCallback((data: Partial<FinanceSnapshot> & { ok?: boolean; error?: string }) => {
     if (data.ok === false) throw new Error(data.error || "No se pudo guardar.");
-    setSnapshot({
+    const next: FinanceSnapshot = {
       expenses: data.expenses ?? [],
       loans: data.loans ?? [],
       orders: data.orders ?? [],
       attachments: data.attachments ?? [],
-    });
-    return {
-      expenses: data.expenses ?? [],
-      loans: data.loans ?? [],
-      orders: data.orders ?? [],
-      attachments: data.attachments ?? [],
+      categories: data.categories ?? [],
     };
+    setSnapshot(next);
+    return next;
   }, []);
 
   const mutate = useCallback(

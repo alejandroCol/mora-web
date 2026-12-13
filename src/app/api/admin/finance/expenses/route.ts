@@ -14,8 +14,13 @@ export async function POST(request: Request) {
       notes?: string;
       attachmentIds?: string[];
       relatedOrderId?: string;
+      bankOutflowId?: string;
     };
     const expense = await createExpense(body, actor.uid);
+    // `?lean=1`: la vista de Gastos recarga su propio rango, no necesita todo el libro.
+    if (new URL(request.url).searchParams.get("lean") === "1") {
+      return Response.json({ ok: true, expense });
+    }
     return Response.json({ ok: true, expense, ...(await financeSnapshot()) });
   } catch (error) {
     return jsonError(error);

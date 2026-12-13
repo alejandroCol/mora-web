@@ -1,4 +1,5 @@
 import type {
+  ExpenseCategoryDef,
   FinanceAttachment,
   FinanceExpense,
   FinanceLoan,
@@ -10,6 +11,7 @@ export type FinanceSnapshot = {
   loans: FinanceLoan[];
   orders: FinancePurchaseOrder[];
   attachments: FinanceAttachment[];
+  categories: ExpenseCategoryDef[];
 };
 
 export type FinanceMutator = (input: RequestInfo, init?: RequestInit) => Promise<FinanceSnapshot>;

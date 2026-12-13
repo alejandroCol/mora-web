@@ -28,6 +28,7 @@ export async function saveRingsConfig(
     ...current,
     ...(patch.ivaMode ? { ivaMode: patch.ivaMode } : {}),
     ...(patch.paymentFees ? { paymentFees: patch.paymentFees } : {}),
+    ...(patch.paymentFixedFees ? { paymentFixedFees: patch.paymentFixedFees } : {}),
     ...(patch.models ? { models: patch.models } : {}),
     updatedAt: Date.now(),
   });

@@ -1,15 +1,22 @@
 import { randomUUID } from "crypto";
-import type { DocumentData } from "firebase-admin/firestore";
-import { COLLECTIONS } from "@/commerce/paths";
+import { FieldValue, type DocumentData, type Transaction } from "firebase-admin/firestore";
+import { COLLECTIONS, DOCS } from "@/commerce/paths";
 import {
   ACCESSORY_KIND_LABEL,
   asCop,
   asMoney,
   buildLoanSchedule,
   DEFAULT_LOAN_TERMS,
+  defaultExpenseCategories,
+  EXPENSE_CATEGORY_COLORS,
+  expenseCategorySlug,
+  FALLBACK_EXPENSE_CATEGORY,
+  isBuiltInExpenseCategory,
+  type ExpenseCategoryDef,
   emptyPurchaseOrder,
   isAccessoryKind,
   isExpenseCategory,
+  isExpenseSource,
   isFinanceCurrency,
   purchaseTotals,
   todayISO,
@@ -38,6 +45,9 @@ function ordersCol() {
 function filesCol() {
   return adminDb().collection(COLLECTIONS.financeAttachments);
 }
+export function outflowsCol() {
+  return adminDb().collection(COLLECTIONS.financeBankOutflows);
+}
 
 function asString(value: unknown, fallback = "") {
   return typeof value === "string" ? value : fallback;
@@ -56,9 +66,11 @@ function asIsoDate(value: unknown, fallback = todayISO()) {
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : fallback;
 }
 
-function asExpense(id: string, data: DocumentData | undefined): FinanceExpense | null {
+export function asExpense(id: string, data: DocumentData | undefined): FinanceExpense | null {
   if (!data) return null;
-  const category: ExpenseCategory = isExpenseCategory(data.category) ? data.category : "other";
+  const category: ExpenseCategory = isExpenseCategory(data.category)
+    ? data.category
+    : FALLBACK_EXPENSE_CATEGORY;
   return {
     id,
     date: asIsoDate(data.date),
@@ -71,6 +83,9 @@ function asExpense(id: string, data: DocumentData | undefined): FinanceExpense |
       ? data.attachmentIds.filter((item): item is string => typeof item === "string")
       : [],
     relatedOrderId: typeof data.relatedOrderId === "string" ? data.relatedOrderId : undefined,
+    bankOutflowId:
+      typeof data.bankOutflowId === "string" && data.bankOutflowId ? data.bankOutflowId : undefined,
+    source: isExpenseSource(data.source) ? data.source : undefined,
     createdAt: Number(data.createdAt ?? Date.now()),
     updatedAt: Number(data.updatedAt ?? Date.now()),
     createdBy: typeof data.createdBy === "string" ? data.createdBy : undefined,
@@ -205,6 +220,105 @@ function safeFileName(name: string, mime: string) {
   return mime === "application/pdf" ? "factura.pdf" : "soporte.jpg";
 }
 
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+function asCategoryDef(value: unknown): ExpenseCategoryDef | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const id = asString(row.id).trim();
+  if (!isExpenseCategory(id)) return null;
+  const label = asString(row.label).trim().slice(0, 40);
+  if (!label) return null;
+  const color = asString(row.color);
+  return {
+    id,
+    label,
+    hint: asString(row.hint).trim().slice(0, 140),
+    color: HEX_COLOR.test(color) ? color.toLowerCase() : EXPENSE_CATEGORY_COLORS[0],
+    archived: id === FALLBACK_EXPENSE_CATEGORY ? false : row.archived === true,
+    builtIn: isBuiltInExpenseCategory(id),
+  };
+}
+
+/** Categorías guardadas en Ajustes. Las de base siempre están: si faltan en el doc, vuelven. */
+export async function listExpenseCategories(): Promise<ExpenseCategoryDef[]> {
+  const snap = await adminDb().doc(DOCS.expenseCategories).get();
+  const stored = Array.isArray(snap.data()?.items)
+    ? (snap.data()!.items as unknown[])
+        .map(asCategoryDef)
+        .filter((row): row is ExpenseCategoryDef => Boolean(row))
+    : [];
+  const seen = new Set(stored.map((row) => row.id));
+  const missing = defaultExpenseCategories().filter((row) => !seen.has(row.id));
+  return [...stored, ...missing];
+}
+
+/**
+ * Reemplaza la lista. Una categoría nueva llega sin id (o con uno que no existe) y toma uno del
+ * nombre. Las de base no se pueden quitar, solo archivar; una creada se borra solo si no tiene
+ * gastos (si tiene, se archiva).
+ */
+export async function saveExpenseCategories(input: unknown): Promise<ExpenseCategoryDef[]> {
+  if (!Array.isArray(input)) {
+    throw Object.assign(new Error("Lista de categorías ilegible."), { status: 400 });
+  }
+  const current = await listExpenseCategories();
+  const currentIds = new Set(current.map((row) => row.id));
+  const used = new Set(
+    (await expensesCol().select("category").get()).docs.map((doc) => asString(doc.data().category)),
+  );
+  const next: ExpenseCategoryDef[] = [];
+  const ids = new Set<string>();
+  const labels = new Set<string>();
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const label = asString(row.label).trim().slice(0, 40);
+    if (!label) {
+      throw Object.assign(new Error("Cada categoría necesita un nombre."), { status: 400 });
+    }
+    const labelKey = label.toLowerCase();
+    if (labels.has(labelKey)) {
+      throw Object.assign(new Error(`«${label}» está repetida.`), { status: 400 });
+    }
+    labels.add(labelKey);
+    let id = asString(row.id).trim();
+    if (!currentIds.has(id)) {
+      const base = expenseCategorySlug(label);
+      id = base;
+      let n = 2;
+      while (ids.has(id) || currentIds.has(id)) id = `${base}-${n++}`.slice(0, 40);
+    }
+    if (ids.has(id)) continue;
+    ids.add(id);
+    const def = asCategoryDef({ ...row, id, label });
+    if (def) next.push(def);
+  }
+  for (const row of current) {
+    if (ids.has(row.id)) continue;
+    if (row.builtIn || used.has(row.id)) next.push({ ...row, archived: row.id !== FALLBACK_EXPENSE_CATEGORY });
+  }
+  await adminDb()
+    .doc(DOCS.expenseCategories)
+    .set({
+      items: next.map((row) => ({
+        id: row.id,
+        label: row.label,
+        hint: row.hint,
+        color: row.color,
+        archived: row.archived,
+      })),
+      updatedAt: Date.now(),
+    });
+  return listExpenseCategories();
+}
+
+async function resolveCategory(value: unknown, fallback: string = FALLBACK_EXPENSE_CATEGORY) {
+  if (!isExpenseCategory(value)) return fallback;
+  const known = await listExpenseCategories();
+  return known.some((row) => row.id === value) ? value : fallback;
+}
+
 export async function listExpenses(): Promise<FinanceExpense[]> {
   const snap = await expensesCol().get();
   return snap.docs
@@ -238,24 +352,61 @@ export async function listAttachments(): Promise<FinanceAttachment[]> {
 }
 
 export async function financeSnapshot() {
-  const [expenses, loans, orders, attachments] = await Promise.all([
+  const [expenses, loans, orders, attachments, categories] = await Promise.all([
     listExpenses(),
     listLoans(),
     listOrders(),
     listAttachments(),
+    listExpenseCategories(),
   ]);
-  return { expenses, loans, orders, attachments };
+  return { expenses, loans, orders, attachments, categories };
+}
+
+/**
+ * Guarda un gasto vinculado a una salida de banco sin pasarse de lo que salió.
+ * Corre en transacción: dos gastos que apuntan a la misma salida a la vez no la sobregiran.
+ */
+async function assertOutflowCapacity(
+  tx: Transaction,
+  outflowId: string,
+  expenseId: string,
+  amountCop: number,
+) {
+  const outflowSnap = await tx.get(outflowsCol().doc(outflowId));
+  if (!outflowSnap.exists) {
+    throw Object.assign(new Error("Esa salida de banco ya no existe."), { status: 404 });
+  }
+  const outflowAmount = asCop(outflowSnap.data()?.amountCop);
+  const linked = await tx.get(expensesCol().where("bankOutflowId", "==", outflowId));
+  const used = linked.docs
+    .filter((doc) => doc.id !== expenseId)
+    .reduce((sum, doc) => sum + asCop(doc.data().amountCop), 0);
+  if (used + amountCop > outflowAmount) {
+    const free = Math.max(0, outflowAmount - used);
+    throw Object.assign(
+      new Error(
+        `La salida solo tiene ${new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(free)} libres para gastos.`,
+      ),
+      { status: 409 },
+    );
+  }
+}
+
+function asOutflowRef(value: unknown) {
+  return typeof value === "string" && /^[\w-]{1,80}$/.test(value) ? value : undefined;
 }
 
 export async function createExpense(
   input: Partial<FinanceExpense>,
   actorUid: string,
+  tx?: Transaction,
 ): Promise<FinanceExpense> {
   const now = Date.now();
+  const bankOutflowId = asOutflowRef(input.bankOutflowId);
   const record = firestoreDoc({
     id: randomUUID(),
     date: asIsoDate(input.date),
-    category: isExpenseCategory(input.category) ? input.category : "other",
+    category: await resolveCategory(input.category),
     title: asString(input.title).trim(),
     vendor: asString(input.vendor).trim(),
     amountCop: asCop(input.amountCop),
@@ -265,17 +416,30 @@ export async function createExpense(
       typeof input.relatedOrderId === "string" && input.relatedOrderId
         ? input.relatedOrderId
         : undefined,
+    bankOutflowId,
+    source: isExpenseSource(input.source) ? input.source : input.relatedOrderId ? "purchase-order" : "manual",
     createdAt: now,
     updatedAt: now,
     createdBy: actorUid,
   });
-  await expensesCol().doc(record.id).set(record);
+  const ref = expensesCol().doc(record.id);
+  if (tx) {
+    // La salida se está creando en la misma transacción: quien llama garantiza el monto.
+    tx.set(ref, record);
+  } else if (bankOutflowId) {
+    await adminDb().runTransaction(async (t) => {
+      await assertOutflowCapacity(t, bankOutflowId, record.id, record.amountCop);
+      t.set(ref, record);
+    });
+  } else {
+    await ref.set(record);
+  }
   return record as FinanceExpense;
 }
 
 export async function updateExpense(
   id: string,
-  input: Partial<FinanceExpense>,
+  input: Partial<Omit<FinanceExpense, "bankOutflowId">> & { bankOutflowId?: string | null },
 ): Promise<FinanceExpense> {
   const ref = expensesCol().doc(id);
   const snap = await ref.get();
@@ -285,19 +449,37 @@ export async function updateExpense(
   }
   const relatedOrderId =
     input.relatedOrderId !== undefined ? input.relatedOrderId : current.relatedOrderId;
+  // null o "" desvincula; undefined deja la que tenía.
+  const bankOutflowId =
+    input.bankOutflowId === undefined ? current.bankOutflowId : asOutflowRef(input.bankOutflowId);
   const next = firestoreDoc({
     ...current,
     date: input.date !== undefined ? asIsoDate(input.date, current.date) : current.date,
-    category: input.category !== undefined && isExpenseCategory(input.category) ? input.category : current.category,
+    category:
+      input.category !== undefined ? await resolveCategory(input.category, current.category) : current.category,
     title: input.title !== undefined ? asString(input.title).trim() : current.title,
     vendor: input.vendor !== undefined ? asString(input.vendor).trim() : current.vendor,
     amountCop: input.amountCop !== undefined ? asCop(input.amountCop) : current.amountCop,
     notes: input.notes !== undefined ? asString(input.notes) : current.notes,
     attachmentIds: Array.isArray(input.attachmentIds) ? input.attachmentIds : current.attachmentIds,
     relatedOrderId: relatedOrderId || undefined,
+    bankOutflowId,
     updatedAt: Date.now(),
   });
-  await ref.set(next, { merge: true });
+  // merge no borra campos que quedaron undefined: se quitan explícito.
+  const write = {
+    ...next,
+    ...(bankOutflowId ? {} : { bankOutflowId: FieldValue.delete() }),
+  };
+  const amountGrew = next.amountCop > current.amountCop;
+  if (bankOutflowId && (bankOutflowId !== current.bankOutflowId || amountGrew)) {
+    await adminDb().runTransaction(async (t) => {
+      await assertOutflowCapacity(t, bankOutflowId, id, next.amountCop);
+      t.set(ref, write, { merge: true });
+    });
+  } else {
+    await ref.set(write, { merge: true });
+  }
   return next as FinanceExpense;
 }
 

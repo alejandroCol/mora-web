@@ -2,8 +2,6 @@ import Link from "next/link";
 import {
   currentMonthKey,
   dueInstallmentsInMonth,
-  EXPENSE_CATEGORIES,
-  EXPENSE_CATEGORY_LABEL,
   expenseCountsTowardTotal,
   formatDay,
   formatFinanceMoney,
@@ -47,7 +45,10 @@ export function FinanceOverview({
     .filter(expenseCountsTowardTotal)
     .reduce((sum, row) => sum + row.amountCop, 0);
   const byCategory = spentByCategory(snapshot.expenses);
-  const maxCategory = Math.max(1, ...EXPENSE_CATEGORIES.map((key) => byCategory[key]));
+  const categoryRows = snapshot.categories.filter(
+    (row) => !row.archived || (byCategory[row.id] ?? 0) > 0,
+  );
+  const maxCategory = Math.max(1, ...categoryRows.map((row) => byCategory[row.id] ?? 0));
   const debt = snapshot.loans.reduce((sum, loan) => sum + loanOutstanding(loan), 0);
   const lent = snapshot.loans.reduce((sum, loan) => sum + loan.principal, 0);
   const month = currentMonthKey();
@@ -107,16 +108,22 @@ export function FinanceOverview({
             </button>
           </div>
           <ul className="mt-6 space-y-4">
-            {EXPENSE_CATEGORIES.map((key) => (
-              <li key={key}>
+            {categoryRows.map((row) => (
+              <li key={row.id}>
                 <div className="flex items-baseline justify-between text-sm">
-                  <span>{EXPENSE_CATEGORY_LABEL[key]}</span>
-                  <span className="text-white/45">{formatFinanceMoney(byCategory[key])}</span>
+                  <span className="inline-flex items-center gap-2">
+                    <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: row.color }} />
+                    {row.label}
+                  </span>
+                  <span className="text-white/45">{formatFinanceMoney(byCategory[row.id] ?? 0)}</span>
                 </div>
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/8">
                   <div
-                    className="h-full rounded-full bg-white"
-                    style={{ width: `${(byCategory[key] / maxCategory) * 100}%` }}
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${((byCategory[row.id] ?? 0) / maxCategory) * 100}%`,
+                      background: row.color,
+                    }}
                   />
                 </div>
               </li>
@@ -198,7 +205,7 @@ export function FinanceOverview({
           <p className="text-[11px] uppercase tracking-[0.14em] text-white/35">Mis anillos</p>
           <p className="mt-2 text-[16px] tracking-[-0.02em]">CAC y lo que deja cada uno.</p>
           <p className="mt-2 text-[13px] text-white/40">
-            Marketing {formatFinanceMoney(byCategory.marketing)} ÷ anillos vendidos.
+            Marketing {formatFinanceMoney(byCategory.marketing ?? 0)} ÷ anillos vendidos.
           </p>
         </Link>
       </div>

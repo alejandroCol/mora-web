@@ -15,6 +15,8 @@ export const COLLECTIONS = {
   financeLoans: "financeLoans",
   financeOrders: "financeOrders",
   financeAttachments: "financeAttachments",
+  /** Salidas de banco (PSE, transferencias). Los gastos las apuntan con `bankOutflowId`. Solo Admin SDK. */
+  financeBankOutflows: "financeBankOutflows",
   encuestaVotes: "encuestaVotes",
   creatorApplications: "creatorApplications",
   paymentIntents: "paymentIntents",
@@ -60,6 +62,8 @@ export const DOCS = {
   sales: `${COLLECTIONS.settings}/sales`,
   payments: `${COLLECTIONS.settings}/payments`,
   rings: `${COLLECTIONS.settings}/rings`,
+  /** Categorías de gastos de Presupuesto (Ajustes). Solo Admin SDK. */
+  expenseCategories: `${COLLECTIONS.settings}/expenseCategories`,
   /** Precios vivos de Pro, Ultra y Case. */
   pricing: `${COLLECTIONS.settings}/pricing`,
   /** Aviso «quedan N» en la ficha. No mueve unidades. */

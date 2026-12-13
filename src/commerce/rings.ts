@@ -54,7 +54,10 @@ export type RingModelConfig = {
 
 export type RingsEconomicsConfig = {
   ivaMode: IvaMode;
+  /** % que cobra cada medio sobre el valor cobrado, IVA de la comisión incluido. */
   paymentFees: Record<PaymentMethod, number>;
+  /** COP fijos por transacción (Bold cobra $900 por cobro). */
+  paymentFixedFees: Record<PaymentMethod, number>;
   models: Record<ModelId, RingModelConfig>;
   updatedAt: number;
 };
@@ -64,6 +67,7 @@ export type PaymentMixRow = {
   label: string;
   rings: number;
   feeRate: number;
+  fixedCop: number;
 };
 
 export type ResolvedCostLine = {
@@ -102,15 +106,43 @@ export type RingsEconomicsSnapshot = {
   models: Record<ModelId, RingModelSnapshot>;
 };
 
+/**
+ * Lo que de verdad descuenta cada medio, según sus extractos:
+ * - Addi: 9% de intermediación + 19% de IVA sobre esa tarifa = 10,71%, sin retenciones
+ *   (16 transacciones, 8 nov – 4 dic 2026).
+ * - Bold, botón de pago con tarjeta: 3,59% + $900 por cobro. Las retenciones que aplica
+ *   (retefuente 1,5% y reteICA 0,7%) no son costo: son anticipo de impuestos que se descuenta
+ *   en la declaración, así que no van aquí.
+ */
 export const DEFAULT_PAYMENT_FEES: Record<PaymentMethod, number> = {
-  bold: 3.49,
+  bold: 3.59,
   wompi: 3.19,
-  addi: 0,
+  addi: 10.71,
   sistecredito: 0,
   transferencia: 0,
   efectivo: 0,
   datafono: 2.5,
 };
+
+export const DEFAULT_PAYMENT_FIXED_FEES: Record<PaymentMethod, number> = {
+  bold: 900,
+  wompi: 0,
+  addi: 0,
+  sistecredito: 0,
+  transferencia: 0,
+  efectivo: 0,
+  datafono: 0,
+};
+
+/** Comisión de un cobro: porcentaje + fijo por transacción. */
+export function paymentFeeOf(
+  config: Pick<RingsEconomicsConfig, "paymentFees" | "paymentFixedFees">,
+  method: PaymentMethod,
+  amount: number,
+) {
+  if (amount <= 0) return 0;
+  return percentOf(amount, config.paymentFees[method] ?? 0) + asCop(config.paymentFixedFees[method] ?? 0);
+}
 
 const SYSTEM_LINES: RingCostLine[] = [
   { id: "unit_cost", key: "unit_cost", label: "Costo del anillo", kind: "fixed", amount: null, enabled: true },
@@ -156,6 +188,7 @@ export function defaultRingsConfig(): RingsEconomicsConfig {
   return {
     ivaMode: "included",
     paymentFees: { ...DEFAULT_PAYMENT_FEES },
+    paymentFixedFees: { ...DEFAULT_PAYMENT_FIXED_FEES },
     models: {
       aero: emptyModelConfig("aero"),
       titan: emptyModelConfig("titan"),
@@ -214,6 +247,13 @@ export function normalizeRingsConfig(raw: Partial<RingsEconomicsConfig> | undefi
       if (value !== undefined) fees[method] = asMoney(value);
     }
   }
+  const fixed = { ...base.paymentFixedFees };
+  if (raw?.paymentFixedFees && typeof raw.paymentFixedFees === "object") {
+    for (const method of RING_FEE_METHODS) {
+      const value = (raw.paymentFixedFees as Record<string, unknown>)[method];
+      if (value !== undefined) fixed[method] = asCop(value);
+    }
+  }
   const models = { ...base.models };
   for (const modelId of RING_MODEL_IDS) {
     const incoming = raw?.models?.[modelId];
@@ -232,6 +272,7 @@ export function normalizeRingsConfig(raw: Partial<RingsEconomicsConfig> | undefi
   return {
     ivaMode: isIvaMode(raw?.ivaMode) ? raw.ivaMode : base.ivaMode,
     paymentFees: fees,
+    paymentFixedFees: fixed,
     models,
     updatedAt: typeof raw?.updatedAt === "number" ? raw.updatedAt : 0,
   };
@@ -323,9 +364,14 @@ export function soldRevenueOf(order: Pick<MoraOrder, "items">, modelId?: ModelId
   }, 0);
 }
 
+/**
+ * Comisión promedio por anillo según cómo pagaron de verdad. El fijo por transacción se
+ * vuelve porcentaje sobre el total de cada pedido, así un cobro de varios anillos lo reparte.
+ */
 export function paymentMixOf(
   orders: MoraOrder[],
   fees: Record<PaymentMethod, number>,
+  fixedFees: Record<PaymentMethod, number> = DEFAULT_PAYMENT_FIXED_FEES,
 ): { mix: PaymentMixRow[]; weightedFee: number } {
   const counts = Object.fromEntries(RING_FEE_METHODS.map((method) => [method, 0])) as Record<
     PaymentMethod,
@@ -339,7 +385,9 @@ export function paymentMixOf(
     const method = RING_FEE_METHODS.includes(order.payment.method) ? order.payment.method : "bold";
     counts[method] += qty;
     rings += qty;
-    weighted += qty * asMoney(fees[method] ?? 0);
+    const total = asCop(order.totals?.total ?? 0);
+    const fixedPct = total > 0 ? (asCop(fixedFees[method] ?? 0) / total) * 100 : 0;
+    weighted += qty * (asMoney(fees[method] ?? 0) + fixedPct);
   }
   return {
     mix: RING_FEE_METHODS.filter((method) => counts[method] > 0 || fees[method] > 0).map((method) => ({
@@ -347,6 +395,7 @@ export function paymentMixOf(
       label: PAYMENT_METHOD_LABEL[method],
       rings: counts[method],
       feeRate: asMoney(fees[method] ?? 0),
+      fixedCop: asCop(fixedFees[method] ?? 0),
     })),
     weightedFee: rings > 0 ? Math.round((weighted / rings) * 100) / 100 : 0,
   };
@@ -486,7 +535,7 @@ export function buildRingsSnapshot(input: {
   const ordersSold = soldOrders.length;
   const cac = sold > 0 ? asCop(marketingSpend / sold) : null;
   const cacPerOrder = ordersSold > 0 ? asCop(marketingSpend / ordersSold) : null;
-  const mix = paymentMixOf(soldOrders, input.config.paymentFees);
+  const mix = paymentMixOf(soldOrders, input.config.paymentFees, input.config.paymentFixedFees);
   const suggested = suggestedUnitCostByModel(input.purchaseOrders);
   const models = Object.fromEntries(
     RING_MODEL_IDS.map((modelId) => [

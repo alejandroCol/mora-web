@@ -9,6 +9,7 @@ import {
 export const FINANCE_CURRENCIES = ["COP", "USD", "CNY"] as const;
 export type FinanceCurrency = (typeof FINANCE_CURRENCIES)[number];
 
+/** Categorías con las que nace la casa. Sus ids los usan Mis anillos (marketing), devoluciones y el pedido. */
 export const EXPENSE_CATEGORIES = [
   "constitution",
   "import",
@@ -20,9 +21,11 @@ export const EXPENSE_CATEGORIES = [
   "refunds",
   "other",
 ] as const;
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+export type BuiltInExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+/** Id de una categoría de gasto: una de las de base o una creada en Ajustes. */
+export type ExpenseCategory = string;
 
-export const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
+export const EXPENSE_CATEGORY_LABEL: Record<BuiltInExpenseCategory, string> = {
   constitution: "Constitución",
   import: "Importación",
   product: "Anillos",
@@ -34,7 +37,7 @@ export const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
   other: "Otro",
 };
 
-export const EXPENSE_CATEGORY_HINT: Record<ExpenseCategory, string> = {
+export const EXPENSE_CATEGORY_HINT: Record<BuiltInExpenseCategory, string> = {
   constitution: "Cámara de comercio, RUT, notaría, registro.",
   import: "Flete, aduana, nacionalización, seguro.",
   product: "Lo que pagas por los anillos.",
@@ -45,6 +48,86 @@ export const EXPENSE_CATEGORY_HINT: Record<ExpenseCategory, string> = {
   refunds: "Comisión y envío que no vuelven al devolver una venta.",
   other: "Lo que no cabe arriba.",
 };
+
+/** Colores para categorías: paleta categórica validada (orden fijo, no se genera un tono nuevo). */
+export const EXPENSE_CATEGORY_COLORS = [
+  "#257de0",
+  "#f47230",
+  "#00b894",
+  "#f2a600",
+  "#ee7fac",
+  "#008a17",
+  "#6a4ce2",
+  "#ec4647",
+  "#8e8e93",
+] as const;
+
+export const FALLBACK_EXPENSE_CATEGORY = "other";
+
+export type ExpenseCategoryDef = {
+  id: string;
+  label: string;
+  hint: string;
+  color: string;
+  /** Archivada: no se ofrece para gastos nuevos; los viejos la siguen mostrando. */
+  archived: boolean;
+  /** Viene de base: se puede renombrar o archivar, no borrar. */
+  builtIn: boolean;
+};
+
+const BUILT_IN_COLOR: Record<BuiltInExpenseCategory, string> = {
+  constitution: "#6a4ce2",
+  import: "#00b894",
+  product: "#257de0",
+  accessory: "#ee7fac",
+  operations: "#f2a600",
+  shipping: "#008a17",
+  marketing: "#f47230",
+  refunds: "#ec4647",
+  other: "#8e8e93",
+};
+
+export function defaultExpenseCategories(): ExpenseCategoryDef[] {
+  return EXPENSE_CATEGORIES.map((id) => ({
+    id,
+    label: EXPENSE_CATEGORY_LABEL[id],
+    hint: EXPENSE_CATEGORY_HINT[id],
+    color: BUILT_IN_COLOR[id],
+    archived: false,
+    builtIn: true,
+  }));
+}
+
+export function isBuiltInExpenseCategory(value: unknown): value is BuiltInExpenseCategory {
+  return EXPENSE_CATEGORIES.includes(value as BuiltInExpenseCategory);
+}
+
+/** Id estable a partir del nombre: «Arriendo local» → «arriendo-local». */
+export function expenseCategorySlug(label: string) {
+  return (
+    label
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "categoria"
+  );
+}
+
+export function categoryLookup(categories: ExpenseCategoryDef[]) {
+  const map = new Map(categories.map((row) => [row.id, row]));
+  return (id: string): ExpenseCategoryDef =>
+    map.get(id) ??
+    map.get(FALLBACK_EXPENSE_CATEGORY) ?? {
+      id,
+      label: isBuiltInExpenseCategory(id) ? EXPENSE_CATEGORY_LABEL[id] : id,
+      hint: "",
+      color: "#8e8e93",
+      archived: true,
+      builtIn: false,
+    };
+}
 
 export const ACCESSORY_KINDS = ["cover", "charger", "other"] as const;
 export type AccessoryKind = (typeof ACCESSORY_KINDS)[number];
@@ -81,10 +164,105 @@ export type FinanceExpense = {
   notes: string;
   attachmentIds: string[];
   relatedOrderId?: string;
+  /** Salida de banco con la que se pagó. Un gasto sale de una sola; una salida puede pagar varios. */
+  bankOutflowId?: string;
+  /** «bank-outflow»: nació al registrar la salida marcada como gasto (se mantiene en espejo). */
+  source?: ExpenseSource;
   createdAt: number;
   updatedAt: number;
   createdBy?: string;
 };
+
+export const EXPENSE_SOURCES = ["manual", "bank-outflow", "purchase-order"] as const;
+export type ExpenseSource = (typeof EXPENSE_SOURCES)[number];
+
+export function isExpenseSource(value: unknown): value is ExpenseSource {
+  return EXPENSE_SOURCES.includes(value as ExpenseSource);
+}
+
+/* ─── Salidas de banco ────────────────────────────────────────────────────────
+ * Dinero que salió de una cuenta (PSE, transferencia…). No es un gasto por sí sola:
+ * puede ser un pago a proveedor, un traslado entre cuentas, un abono a préstamo.
+ * Se vuelve gasto cuando uno o más gastos la apuntan con `bankOutflowId`.
+ * La relación vive solo en el gasto (una única fuente de verdad).
+ */
+export const BANK_OUTFLOW_METHODS = ["pse", "transfer", "card", "other"] as const;
+export type BankOutflowMethod = (typeof BANK_OUTFLOW_METHODS)[number];
+
+export const BANK_OUTFLOW_METHOD_LABEL: Record<BankOutflowMethod, string> = {
+  pse: "PSE",
+  transfer: "Transferencia",
+  card: "Tarjeta débito",
+  other: "Otro",
+};
+
+export function isBankOutflowMethod(value: unknown): value is BankOutflowMethod {
+  return BANK_OUTFLOW_METHODS.includes(value as BankOutflowMethod);
+}
+
+export type FinanceBankOutflow = {
+  id: string;
+  date: string;
+  amountCop: number;
+  method: BankOutflowMethod;
+  /** Para qué salió la plata. */
+  concept: string;
+  /** A quién se le pagó o transfirió. */
+  beneficiary: string;
+  /** Cuenta de origen (banco o alias). Texto libre para no amarrarse a un catálogo aún. */
+  account: string;
+  /** Número de aprobación / CUS de PSE / referencia. */
+  reference: string;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+  createdBy?: string;
+};
+
+/** Salida con lo que ya tiene asignado en gastos. */
+export type BankOutflowView = FinanceBankOutflow & {
+  expenseIds: string[];
+  linkedCop: number;
+};
+
+export type BankOutflowStatus = "unlinked" | "partial" | "covered";
+
+export function bankOutflowStatus(row: Pick<BankOutflowView, "linkedCop" | "amountCop">): BankOutflowStatus {
+  if (row.linkedCop <= 0) return "unlinked";
+  if (row.linkedCop < row.amountCop) return "partial";
+  return "covered";
+}
+
+export const BANK_OUTFLOW_STATUS_LABEL: Record<BankOutflowStatus, string> = {
+  unlinked: "Solo salida",
+  partial: "Gasto parcial",
+  covered: "Es gasto",
+};
+
+/** Lo que trae la vista de Gastos para un rango de fechas. */
+export type FinanceLedger = {
+  range: { from: string; to: string };
+  expenses: FinanceExpense[];
+  outflows: BankOutflowView[];
+  /** Salidas fuera del rango que pagan gastos del rango (para mostrar a qué salida pertenecen). */
+  referencedOutflows: BankOutflowView[];
+  categories: ExpenseCategoryDef[];
+};
+
+export function isIsoDate(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+/** Primer y último día del mes `YYYY-MM`. */
+export function monthRange(key = currentMonthKey()) {
+  const [year, month] = key.split("-").map(Number);
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return { from: `${key}-01`, to: `${key}-${String(last).padStart(2, "0")}` };
+}
+
+export function shiftMonthKey(key: string, delta: number) {
+  return monthKey(addMonths(`${key}-01`, delta));
+}
 
 export type LoanInstallment = {
   number: number;
@@ -144,7 +322,7 @@ export type LoanDraft = {
 };
 
 export function isExpenseCategory(value: unknown): value is ExpenseCategory {
-  return EXPENSE_CATEGORIES.includes(value as ExpenseCategory);
+  return typeof value === "string" && /^[a-z0-9-]{1,40}$/.test(value);
 }
 
 export function isFinanceCurrency(value: unknown): value is FinanceCurrency {
@@ -395,13 +573,12 @@ export function expenseCountsTowardTotal(expense: FinanceExpense) {
 }
 
 export function spentByCategory(expenses: FinanceExpense[]) {
-  const base = Object.fromEntries(EXPENSE_CATEGORIES.map((key) => [key, 0])) as Record<
-    ExpenseCategory,
-    number
-  >;
+  const base: Record<string, number> = Object.fromEntries(
+    EXPENSE_CATEGORIES.map((key) => [key, 0]),
+  );
   for (const expense of expenses) {
     if (!expenseCountsTowardTotal(expense)) continue;
-    base[expense.category] += expense.amountCop;
+    base[expense.category] = (base[expense.category] ?? 0) + expense.amountCop;
   }
   return base;
 }

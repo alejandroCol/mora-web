@@ -212,7 +212,7 @@ function formatWhen(at: number) {
 }
 
 export function VentasBoard() {
-  const { authorizedFetch, me } = useAdminAuth();
+  const { authorizedFetch, me, can } = useAdminAuth();
   const canRefund = me ? isPrivilegedRole(me.role) : false;
   const router = useRouter();
   // `?pedido=<id>` (p. ej. desde el chat del CRM) abre ese pedido aunque no esté en la vista.
@@ -644,6 +644,14 @@ export function VentasBoard() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {can("stats") ? (
+            <Link href="/superadmin/ventas/analitica" className="ventas-analytics-btn">
+              <svg aria-hidden viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M2.5 13.5V9M6.2 13.5V5.5M9.8 13.5V8M13.5 13.5V2.5" />
+              </svg>
+              Analítica
+            </Link>
+          ) : null}
           <Link
             href="/superadmin/carritos"
             className="h-10 rounded-full bg-white/8 px-4 text-[12px] leading-10 text-white/55"

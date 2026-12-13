@@ -286,6 +286,12 @@ export function MisAnillosView() {
             paymentFees: { ...snapshot.config.paymentFees, [method]: amount },
           })
         }
+        onFixedFee={(method, amount) =>
+          patchConfig({
+            ...snapshot.config,
+            paymentFixedFees: { ...snapshot.config.paymentFixedFees, [method]: amount },
+          })
+        }
       />
     </div>
   );
@@ -510,11 +516,13 @@ function SharedSettings({
   mix,
   onIva,
   onFee,
+  onFixedFee,
 }: {
   config: RingsEconomicsConfig;
   mix: RingsEconomicsSnapshot["paymentMix"];
   onIva: (mode: IvaMode) => void;
   onFee: (method: (typeof RING_FEE_METHODS)[number], amount: number) => void;
+  onFixedFee: (method: (typeof RING_FEE_METHODS)[number], amount: number) => void;
 }) {
   return (
     <section className="mt-4 rounded-[1.6rem] bg-white/[0.04] p-5">
@@ -523,7 +531,7 @@ function SharedSettings({
           <h2 className="text-[15px]">Cómo se resta</h2>
           <p className="mt-1 text-[12px] text-white/40">
             El IVA y la comisión valen para los dos anillos. Vacío en comisión usa el mix de
-            lo vendido.
+            lo vendido. La comisión es % (con su IVA) más un fijo por cobro.
           </p>
         </div>
         <div className="flex gap-1 rounded-full bg-white/6 p-1">
@@ -553,17 +561,32 @@ function SharedSettings({
           return (
             <li key={method} className="rounded-2xl bg-white/[0.04] px-3 py-3">
               <p className="text-[13px]">{PAYMENT_METHOD_LABEL[method]}</p>
-              <MoneyInput
-                value={config.paymentFees[method]}
-                decimals={2}
-                ariaLabel={`Comisión ${method}`}
-                onCommit={(amount) => onFee(method, amount)}
-                className={`${fieldClass} mt-2`}
-              />
+              <div className="mt-2 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                <div className="relative">
+                  <MoneyInput
+                    value={config.paymentFees[method]}
+                    decimals={2}
+                    ariaLabel={`Comisión ${method} en porcentaje`}
+                    onCommit={(amount) => onFee(method, amount)}
+                    className={`${fieldClass} pr-7`}
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-white/35">%</span>
+                </div>
+                <span className="text-[12px] text-white/35">+</span>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[12px] text-white/35">$</span>
+                  <MoneyInput
+                    value={config.paymentFixedFees[method]}
+                    ariaLabel={`Comisión fija ${method} por cobro`}
+                    onCommit={(amount) => onFixedFee(method, amount)}
+                    className={`${fieldClass} pl-6`}
+                  />
+                </div>
+              </div>
               <p className="mt-2 text-[11px] text-white/35">
                 {used?.rings
                   ? `${used.rings} anillo${used.rings === 1 ? "" : "s"} por este medio`
-                  : "Aprox. % por cobro"}
+                  : "% + fijo por cobro"}
               </p>
             </li>
           );

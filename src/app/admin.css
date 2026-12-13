@@ -5342,3 +5342,23 @@ a.crm-ad-card.is-compact:hover {
     transform: rotate(360deg);
   }
 }
+
+/* Ventas › botón Analítica */
+.mora-admin .ventas-analytics-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 2.5rem;
+  padding: 0 1rem;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #fff;
+  background: linear-gradient(135deg, #1d1d1f 0%, #3a3357 100%);
+  box-shadow: 0 6px 16px -8px rgba(58, 51, 87, 0.7);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.mora-admin .ventas-analytics-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -10px rgba(58, 51, 87, 0.8);
+}

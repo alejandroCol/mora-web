@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
-  EXPENSE_CATEGORIES,
-  EXPENSE_CATEGORY_HINT,
-  EXPENSE_CATEGORY_LABEL,
+  categoryLookup,
+  FALLBACK_EXPENSE_CATEGORY,
   formatDay,
   formatFinanceMoney,
   todayISO,
@@ -12,9 +12,9 @@ import {
   type FinanceAttachment,
   type FinanceExpense,
 } from "@/commerce/finance";
-import { compressImage } from "@/lib/compressImage";
 import { useAdminAuth } from "../AdminAuth";
 import { MoneyInput } from "./moneyInput";
+import { fileForUpload } from "./upload";
 import type { FinanceMutator, FinanceSnapshot } from "./types";
 
 const fieldClass =
@@ -58,19 +58,6 @@ function filesFor(expense: FinanceExpense, attachments: FinanceAttachment[]) {
   return attachments.filter((file) => expense.attachmentIds.includes(file.id));
 }
 
-async function fileForUpload(file: File) {
-  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-  const isImage = file.type.startsWith("image/");
-  if (!isPdf && !isImage) throw new Error("Solo PDF o imagen.");
-  if (file.size > 8_000_000) throw new Error("El archivo pesa demasiado (máx. 8 MB).");
-  if (isImage) {
-    const dataUrl = await compressImage(file, 1600, 0.82);
-    const blob = await fetch(dataUrl).then((res) => res.blob());
-    return new File([blob], file.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" });
-  }
-  return file;
-}
-
 export function ExpenseLedger({
   snapshot,
   mutate,
@@ -88,7 +75,17 @@ export function ExpenseLedger({
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<ExpenseCategory | "all">("all");
   const [editing, setEditing] = useState<FinanceExpense | "new" | null>(null);
-  const [draft, setDraft] = useState<Draft>(() => emptyDraft("other"));
+  const [draft, setDraft] = useState<Draft>(() => emptyDraft(FALLBACK_EXPENSE_CATEGORY));
+  const categoryOf = categoryLookup(snapshot.categories);
+  const activeCategories = snapshot.categories.filter((row) => !row.archived);
+  // Archivadas con gastos siguen en el filtro para poder verlos.
+  const filterCategories = snapshot.categories.filter(
+    (row) => !row.archived || snapshot.expenses.some((expense) => expense.category === row.id),
+  );
+  const pickable = (current: string) =>
+    activeCategories.some((row) => row.id === current)
+      ? activeCategories
+      : [...activeCategories, categoryOf(current)];
 
   const rows = snapshot.expenses.filter((row) => filter === "all" || row.category === filter);
   const editingFiles =
@@ -96,14 +93,14 @@ export function ExpenseLedger({
 
   useEffect(() => {
     if (!openCreate) return;
-    setDraft(emptyDraft(filter === "all" ? "other" : filter));
+    setDraft(emptyDraft(filter === "all" ? FALLBACK_EXPENSE_CATEGORY : filter));
     setEditing("new");
     setFormError("");
     onCreateHandled?.();
   }, [openCreate, filter, onCreateHandled]);
 
   function openNew() {
-    setDraft(emptyDraft(filter === "all" ? "other" : filter));
+    setDraft(emptyDraft(filter === "all" ? FALLBACK_EXPENSE_CATEGORY : filter));
     setFormError("");
     setEditing("new");
   }
@@ -204,17 +201,24 @@ export function ExpenseLedger({
 
       <div className="mt-6 flex flex-wrap gap-2">
         <FilterChip active={filter === "all"} onClick={() => setFilter("all")} label="Todo" />
-        {EXPENSE_CATEGORIES.map((key) => (
+        {filterCategories.map((row) => (
           <FilterChip
-            key={key}
-            active={filter === key}
-            onClick={() => setFilter(key)}
-            label={EXPENSE_CATEGORY_LABEL[key]}
+            key={row.id}
+            active={filter === row.id}
+            onClick={() => setFilter(row.id)}
+            label={row.label}
+            color={row.color}
           />
         ))}
+        <Link
+          href="/superadmin/ajustes#categorias"
+          className="rounded-full px-3 py-1.5 text-[12px] text-white/40 hover:text-white"
+        >
+          + Categorías
+        </Link>
       </div>
-      {filter !== "all" ? (
-        <p className="mt-3 text-[12px] text-white/35">{EXPENSE_CATEGORY_HINT[filter]}</p>
+      {filter !== "all" && categoryOf(filter).hint ? (
+        <p className="mt-3 text-[12px] text-white/35">{categoryOf(filter).hint}</p>
       ) : null}
 
       {error ? <p className="mt-4 text-sm text-red-300">{error}</p> : null}
@@ -232,7 +236,7 @@ export function ExpenseLedger({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-[11px] uppercase tracking-[0.12em] text-white/35">
-                    {formatDay(row.date)} · {EXPENSE_CATEGORY_LABEL[row.category]}
+                    {formatDay(row.date)} · {categoryOf(row.category).label}
                   </p>
                   <p className="mt-2 text-[16px] tracking-[-0.02em]">
                     {row.title || "Sin nombre"}
@@ -354,9 +358,9 @@ export function ExpenseLedger({
                   }
                   className={`mt-2 ${fieldClass}`}
                 >
-                  {EXPENSE_CATEGORIES.map((key) => (
-                    <option key={key} value={key}>
-                      {EXPENSE_CATEGORY_LABEL[key]}
+                  {pickable(draft.category).map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.label}
                     </option>
                   ))}
                 </select>
@@ -474,20 +478,25 @@ export function ExpenseLedger({
 function FilterChip({
   active,
   label,
+  color,
   onClick,
 }: {
   active: boolean;
   label: string;
+  color?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full px-3 py-1.5 text-[12px] ${
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] ${
         active ? "bg-white text-[#0e0d14]" : "bg-white/8 text-white/60"
       }`}
     >
+      {color ? (
+        <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: color }} />
+      ) : null}
       {label}
     </button>
   );

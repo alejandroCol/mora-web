@@ -10,6 +10,7 @@ import {
 } from "@/commerce/sales";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { useAdminAuth } from "./AdminAuth";
+import { ExpenseCategoriesSettings } from "./finance/ExpenseCategoriesSettings";
 
 type StoreGateways = { sistecredito: { configured: boolean } };
 
@@ -52,7 +53,7 @@ function Switch({
 }
 
 export function SettingsView() {
-  const { authorizedFetch, me } = useAdminAuth();
+  const { authorizedFetch, me, can } = useAdminAuth();
   const privileged = Boolean(me && isPrivilegedRole(me.role));
   const [sales, setSales] = useState<SalesPolicy | null>(null);
   const [payments, setPayments] = useState<PaymentPolicy | null>(null);
@@ -215,6 +216,8 @@ export function SettingsView() {
       </section>
 
       {error ? <p className="mt-4 text-[12px] leading-5 text-red-300">{error}</p> : null}
+
+      {can("budget") ? <ExpenseCategoriesSettings /> : null}
     </div>
   );
 }

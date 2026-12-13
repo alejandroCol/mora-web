@@ -3,7 +3,7 @@ import { todayISO } from "@/commerce/finance";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { COLLECTIONS } from "@/commerce/paths";
-import { percentOf } from "@/commerce/rings";
+import { paymentFeeOf } from "@/commerce/rings";
 import type { MoraOrder, OrderRefund, PaymentMethod, RefundPreview } from "@/commerce/types";
 import { formatMoney } from "@/lib/catalog";
 import { adminDb } from "@/lib/firebaseAdmin";
@@ -50,7 +50,7 @@ export async function refundPreview(orderId: string): Promise<RefundPreview> {
     amountCop: gift ? 0 : order.totals.total,
     method: order.payment.method,
     feeRate,
-    feeCop: percentOf(order.totals.total, feeRate),
+    feeCop: gift ? 0 : paymentFeeOf(config, order.payment.method, order.totals.total),
     invoice: invoiceNeedsCreditNote(order)
       ? "credit_note"
       : invoiceInFlight(order)

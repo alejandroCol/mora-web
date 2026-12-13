@@ -19,6 +19,7 @@ const NAV: NavItem[] = [
   { href: "/superadmin/ventas", label: "Ventas", permission: "sales", icon: <BagIcon /> },
   { href: "/superadmin/carritos", label: "Carritos", permission: "sales", icon: <CartIcon /> },
   { href: "/superadmin/presupuesto", label: "Presupuesto", permission: "budget", icon: <BookIcon /> },
+  { href: "/superadmin/gastos", label: "Gastos", permission: "budget", icon: <ReceiptIcon /> },
   { href: "/superadmin/anillos", label: "Mis anillos", permission: "rings", icon: <RingIcon /> },
   { href: "/superadmin/crm", label: "CRM", permission: "whatsapp", icon: <ChatIcon /> },
   { href: "/superadmin/automatizaciones", label: "Automatizaciones", permission: "growth", icon: <BoltIcon /> },
@@ -40,7 +41,7 @@ const NAV: NavItem[] = [
 ];
 
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
-  { label: "Casa", hrefs: ["/superadmin/ventas", "/superadmin/carritos", "/superadmin/presupuesto", "/superadmin/anillos"] },
+  { label: "Casa", hrefs: ["/superadmin/ventas", "/superadmin/carritos", "/superadmin/presupuesto", "/superadmin/gastos", "/superadmin/anillos"] },
   { label: "Alcance", hrefs: ["/superadmin/crm", "/superadmin/automatizaciones", "/superadmin/anuncios", "/superadmin/campanas", "/superadmin/encuestas", "/superadmin/creadores", "/guidelines", "/superadmin/estadisticas", "/superadmin/analitica"] },
   { label: "Operación", hrefs: ["/superadmin/inventario", "/superadmin/descuentos", "/superadmin/promociones", "/superadmin/galeria", "/superadmin/envios", "/superadmin/ajustes", "/superadmin/equipo"] },
   { label: "Apps", hrefs: ["/superadmin/developer"] },
@@ -342,6 +343,15 @@ function BookIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
       <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H20v16H7.5A2.5 2.5 0 0 0 5 21.5V5.5Z" />
       <path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H20" />
+    </svg>
+  );
+}
+
+function ReceiptIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z" strokeLinejoin="round" />
+      <path d="M9 8h6M9 12h6M9 16h3" strokeLinecap="round" />
     </svg>
   );
 }

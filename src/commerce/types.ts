@@ -54,6 +54,8 @@ export type OrderItem = CartLine & {
   finishTitle: string;
   unitPrice: number;
   sizedAt?: number;
+  /** Obsequio añadido a la venta: sale del inventario, va en el paquete, no suma al total. */
+  bonus?: boolean;
 };
 
 export type CustomerSnapshot = {

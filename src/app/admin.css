@@ -5362,3 +5362,119 @@ a.crm-ad-card.is-compact:hover {
   transform: translateY(-1px);
   box-shadow: 0 10px 22px -10px rgba(58, 51, 87, 0.8);
 }
+
+/* Editar venta: cambiar piezas y añadir obsequios. */
+.mora-admin .order-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2rem;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  background: #0e0d14;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.mora-admin .order-edit-btn:hover { transform: translateY(-1px); }
+.mora-admin .order-edit-btn:disabled { opacity: 0.4; transform: none; }
+
+.order-gift-tag,
+.oe-gift-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fde7f1, #efe7ff);
+  color: #8a2d63;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.oe-kicker {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--admin-muted);
+}
+
+.oe-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.oe-item {
+  border: 1px solid var(--admin-line);
+  border-radius: 1rem;
+  background: #fff;
+  padding: 0.8rem 0.9rem;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.oe-item.is-changed { border-color: #257de0; background: #f4f8fe; }
+.oe-item.is-gone { opacity: 0.55; }
+.oe-item.is-gone .oe-item-name > span:first-child { text-decoration: line-through; }
+
+.oe-item-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.oe-item-name {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 14px;
+  font-weight: 500;
+}
+.oe-item-name small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--admin-muted);
+}
+.oe-old { color: var(--admin-muted); text-decoration: line-through; font-weight: 400; }
+.oe-new { color: #1757ac; }
+
+.oe-item-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.35rem;
+}
+
+.oe-link {
+  height: 2rem;
+  padding: 0 0.8rem;
+  border-radius: 999px;
+  background: var(--admin-field);
+  font-size: 12px;
+  font-weight: 500;
+  color: #1d1d1f;
+}
+.oe-link[aria-expanded="true"] { background: #0e0d14; color: #fff; }
+.oe-link.is-danger { color: var(--admin-danger); }
+
+.oe-picker {
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px dashed var(--admin-line);
+}
+.oe-item > .oe-picker .sale-add,
+.sale-step > .oe-picker .sale-add { margin-top: 0.9rem; }
+
+.oe-foot-note {
+  margin-top: 0.35rem;
+  font-size: 12px;
+  color: var(--admin-muted);
+}

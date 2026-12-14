@@ -17,6 +17,8 @@ function ringsOf(order: MoraOrder): AnalyticsRing[] {
   const out: AnalyticsRing[] = [];
   for (const item of order.items ?? []) {
     if ((item.kind ?? "ring") !== "ring") continue;
+    // El obsequio sale del inventario pero no es venta.
+    if (item.bonus) continue;
     if (!isModelId(item.modelId) || !isFinishId(item.finishId)) continue;
     const q = Math.max(0, Math.round(Number(item.qty) || 0));
     if (!q) continue;

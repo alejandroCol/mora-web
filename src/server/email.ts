@@ -118,7 +118,7 @@ function nextSteps(steps: string[]) {
 }
 
 function itemRows(
-  items: (CartLine & { name?: string; finishTitle?: string; unitPrice?: number })[],
+  items: (CartLine & { name?: string; finishTitle?: string; unitPrice?: number; bonus?: boolean })[],
   photos: string[],
   withPrice: boolean,
 ) {
@@ -131,7 +131,7 @@ function itemRows(
       const border = index === 0 ? "" : `border-top:1px solid ${LINE};`;
       const price =
         withPrice && item.unitPrice != null
-          ? `<td align="right" valign="middle" style="${border}padding:14px 0;font-family:${FONT};font-size:15px;color:${INK};white-space:nowrap">${formatMoney(item.unitPrice * item.qty)}</td>`
+          ? `<td align="right" valign="middle" style="${border}padding:14px 0;font-family:${FONT};font-size:15px;color:${INK};white-space:nowrap">${item.bonus ? "Obsequio" : formatMoney(item.unitPrice * item.qty)}</td>`
           : "";
       const thumb = photo
         ? `<img src="${escapeHtml(photo)}" alt="" width="64" height="64" style="display:block;width:64px;height:64px;border:0;border-radius:14px;object-fit:cover;background:${MIST}" />`

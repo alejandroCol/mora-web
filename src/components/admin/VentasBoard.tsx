@@ -42,6 +42,8 @@ import type { GiftRecord } from "@/commerce/gifts";
 import { GiftForm } from "./GiftForm";
 import { GiftsPanel } from "./GiftsPanel";
 import { ManualSaleForm } from "./ManualSaleForm";
+import { OrderEditDialog } from "./OrderEditDialog";
+import { orderEditBlocker } from "@/commerce/orderEdit";
 
 type Tab = "pipeline" | "awaiting_payment" | "delivered" | "followup" | "cancelled" | "all" | "gifts";
 
@@ -239,6 +241,7 @@ export function VentasBoard() {
   const [settings, setSettings] = useState<CommerceSettings | null>(null);
   const [followError, setFollowError] = useState("");
   const [ask, setAsk] = useState<{ kind: AskKind; order: MoraOrder } | null>(null);
+  const [editing, setEditing] = useState<MoraOrder | null>(null);
 
   /** La respuesta del servidor entra a la lista ya, sin esperar la recarga. */
   const putOrder = useCallback((order: MoraOrder) => {
@@ -927,6 +930,23 @@ export function VentasBoard() {
             void changeStatus(selectedFresh, target.to, guideNumberFor(selectedFresh, target.kind, tracking));
           }}
           onSize={(sizes) => void saveSizes(selectedFresh, sizes)}
+          onEdit={
+            canRefund && !orderEditBlocker(selectedFresh) ? () => setEditing(selectedFresh) : undefined
+          }
+        />
+      ) : null}
+
+      {editing ? (
+        <OrderEditDialog
+          key={editing.id}
+          order={editing}
+          authorizedFetch={authorizedFetch}
+          onClose={() => setEditing(null)}
+          onSaved={(order) => {
+            setEditing(null);
+            putOrder(order);
+            void load();
+          }}
         />
       ) : null}
 
@@ -2211,6 +2231,7 @@ function OrderDrawer({
   onEnCurso,
   onEnCamino,
   onSize,
+  onEdit,
 }: {
   order: MoraOrder;
   tracking: string;
@@ -2230,6 +2251,8 @@ function OrderDrawer({
   onEnCurso: () => void;
   onEnCamino: () => void;
   onSize: (sizes: { index: number; size: number }[]) => void;
+  /** Solo super admin y con la venta pagada: cambiar piezas y añadir obsequios. */
+  onEdit?: () => void;
 }) {
   const phone = order.customer.phone.replace(/\D/g, "");
   const crmHref =
@@ -2314,11 +2337,26 @@ function OrderDrawer({
           </p>
         </section>
 
-        <ul className="mt-6 space-y-2 text-sm">
-          {order.items.map((item) => (
-            <li key={item.key} className="flex justify-between gap-3">
+        <div className="mt-6 flex items-center justify-between gap-3">
+          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">Piezas</p>
+          {onEdit ? (
+            <button type="button" disabled={Boolean(busy)} onClick={onEdit} className="order-edit-btn">
+              <svg aria-hidden viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M10.5 2.5l3 3L6 13H3v-3l7.5-7.5z" />
+              </svg>
+              Editar venta
+            </button>
+          ) : null}
+        </div>
+        <ul className="mt-2 space-y-2 text-sm">
+          {order.items.map((item, index) => (
+            <li key={`${item.key}-${index}`} className="flex justify-between gap-3">
               <span>{commerceLineLabel(item)}</span>
-              <span>{formatMoney(item.unitPrice * item.qty)}</span>
+              {item.bonus ? (
+                <span className="order-gift-tag">Obsequio</span>
+              ) : (
+                <span>{formatMoney(item.unitPrice * item.qty)}</span>
+              )}
             </li>
           ))}
         </ul>

@@ -1,0 +1,43 @@
+import type { CartLine, MoraOrder, OrderStatus } from "./types";
+
+/**
+ * Editar una venta ya pagada: cambiar una pieza por otra y añadir obsequios.
+ * Este archivo es el contrato entre el editor y `/api/admin/orders/[id]/items`.
+ *
+ * - Cambiar: la pieza nueva sale del inventario y la anterior vuelve. El precio cobrado no cambia.
+ * - Obsequio: sale del inventario y va en el paquete, con valor $0 (no suma al total).
+ */
+
+export type OrderEditRequest = {
+  /** Cambia la pieza del ítem `index` por `line` (misma cantidad). */
+  swaps?: { index: number; line: CartLine }[];
+  /** Obsequios nuevos. */
+  addBonus?: CartLine[];
+  /** Índices de obsequios que se quitan (vuelven al inventario). */
+  removeBonus?: number[];
+};
+
+/** Estados en los que la pieza ya salió del inventario: ahí se puede editar. */
+export const EDITABLE_ORDER_STATUSES: OrderStatus[] = [
+  "paid",
+  "sizer_transit",
+  "in_transit",
+  "delivered",
+];
+
+export const BONUS_MAX_PER_LINE = 10;
+
+/** Por qué no se puede editar, o null si se puede. */
+export function orderEditBlocker(order: Pick<MoraOrder, "status" | "meta">): string | null {
+  if (order.status === "cancelled") return "Ese pedido está cancelado.";
+  if (order.status === "awaiting_payment") return "Edita la venta cuando ya esté pagada.";
+  if (!EDITABLE_ORDER_STATUSES.includes(order.status)) return "Este pedido no se puede editar.";
+  if (order.meta?.oversold) {
+    return "Este pedido se vendió sin stock. Repón la pieza en inventario antes de editarlo.";
+  }
+  return null;
+}
+
+export function bonusKey(key: string) {
+  return `${key}:obsequio`;
+}

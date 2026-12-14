@@ -86,6 +86,7 @@ export function asExpense(id: string, data: DocumentData | undefined): FinanceEx
     bankOutflowId:
       typeof data.bankOutflowId === "string" && data.bankOutflowId ? data.bankOutflowId : undefined,
     source: isExpenseSource(data.source) ? data.source : undefined,
+    paidWithInvestment: data.paidWithInvestment === true ? true : undefined,
     createdAt: Number(data.createdAt ?? Date.now()),
     updatedAt: Number(data.updatedAt ?? Date.now()),
     createdBy: typeof data.createdBy === "string" ? data.createdBy : undefined,
@@ -418,6 +419,7 @@ export async function createExpense(
         : undefined,
     bankOutflowId,
     source: isExpenseSource(input.source) ? input.source : input.relatedOrderId ? "purchase-order" : "manual",
+    paidWithInvestment: input.paidWithInvestment === true ? true : undefined,
     createdAt: now,
     updatedAt: now,
     createdBy: actorUid,
@@ -464,12 +466,17 @@ export async function updateExpense(
     attachmentIds: Array.isArray(input.attachmentIds) ? input.attachmentIds : current.attachmentIds,
     relatedOrderId: relatedOrderId || undefined,
     bankOutflowId,
+    paidWithInvestment:
+      input.paidWithInvestment === undefined
+        ? current.paidWithInvestment
+        : input.paidWithInvestment === true || undefined,
     updatedAt: Date.now(),
   });
   // merge no borra campos que quedaron undefined: se quitan explícito.
   const write = {
     ...next,
     ...(bankOutflowId ? {} : { bankOutflowId: FieldValue.delete() }),
+    ...(next.paidWithInvestment ? {} : { paidWithInvestment: FieldValue.delete() }),
   };
   const amountGrew = next.amountCop > current.amountCop;
   if (bankOutflowId && (bankOutflowId !== current.bankOutflowId || amountGrew)) {
@@ -481,6 +488,30 @@ export async function updateExpense(
     await ref.set(write, { merge: true });
   }
   return next as FinanceExpense;
+}
+
+/** Marca o desmarca varios gastos como pagados con inversión, en lotes de 400. */
+export async function setExpensesInvestment(ids: unknown, value: boolean) {
+  const list = Array.isArray(ids)
+    ? [...new Set(ids.filter((id): id is string => typeof id === "string" && /^[\w-]{1,80}$/.test(id)))]
+    : [];
+  if (!list.length) throw Object.assign(new Error("Elige al menos un gasto."), { status: 400 });
+  if (list.length > 2000) throw Object.assign(new Error("Demasiados gastos a la vez."), { status: 400 });
+  const now = Date.now();
+  for (let i = 0; i < list.length; i += 400) {
+    const refs = list.slice(i, i + 400).map((id) => expensesCol().doc(id));
+    const snaps = await adminDb().getAll(...refs);
+    const batch = adminDb().batch();
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      batch.update(snap.ref, {
+        paidWithInvestment: value ? true : FieldValue.delete(),
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
+  }
+  return list.length;
 }
 
 export async function deleteExpense(id: string) {

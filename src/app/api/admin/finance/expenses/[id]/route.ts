@@ -17,6 +17,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
       notes?: string;
       attachmentIds?: string[];
       bankOutflowId?: string | null;
+      paidWithInvestment?: boolean;
     };
     const expense = await updateExpense(id, body);
     if (new URL(request.url).searchParams.get("lean") === "1") {

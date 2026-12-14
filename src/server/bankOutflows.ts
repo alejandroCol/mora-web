@@ -93,6 +93,9 @@ function withLinks(outflows: FinanceBankOutflow[], linked: FinanceExpense[]): Ba
       ...row,
       expenseIds: rows.map((item) => item.id),
       linkedCop: rows.reduce((sum, item) => sum + item.amountCop, 0),
+      investmentCop: rows
+        .filter((item) => item.paidWithInvestment)
+        .reduce((sum, item) => sum + item.amountCop, 0),
     };
   });
 }
@@ -175,7 +178,7 @@ export async function openOutflows(days = 180, limit = 150): Promise<BankOutflow
 
 export type BankOutflowInput = Partial<Omit<FinanceBankOutflow, "id" | "createdAt" | "updatedAt" | "createdBy">> & {
   /** Si viene, además de la salida se registra un gasto por el mismo valor. */
-  asExpense?: { category?: ExpenseCategory; title?: string } | null;
+  asExpense?: { category?: ExpenseCategory; title?: string; paidWithInvestment?: boolean } | null;
 };
 
 function cleanInput(input: BankOutflowInput, current?: FinanceBankOutflow) {
@@ -226,6 +229,7 @@ export async function createBankOutflow(input: BankOutflowInput, actorUid: strin
         notes: record.notes,
         bankOutflowId: record.id,
         source: "bank-outflow",
+        paidWithInvestment: input.asExpense?.paidWithInvestment === true,
       },
       actorUid,
       tx,

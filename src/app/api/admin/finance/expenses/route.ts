@@ -15,6 +15,7 @@ export async function POST(request: Request) {
       attachmentIds?: string[];
       relatedOrderId?: string;
       bankOutflowId?: string;
+      paidWithInvestment?: boolean;
     };
     const expense = await createExpense(body, actor.uid);
     // `?lean=1`: la vista de Gastos recarga su propio rango, no necesita todo el libro.

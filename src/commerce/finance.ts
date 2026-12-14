@@ -168,6 +168,11 @@ export type FinanceExpense = {
   bankOutflowId?: string;
   /** «bank-outflow»: nació al registrar la salida marcada como gasto (se mantiene en espejo). */
   source?: ExpenseSource;
+  /**
+   * Se pagó con plata de inversión (aporte de socios o capital), no con la caja del negocio.
+   * Sigue siendo gasto, pero el flujo de caja no lo resta.
+   */
+  paidWithInvestment?: boolean;
   createdAt: number;
   updatedAt: number;
   createdBy?: string;
@@ -223,6 +228,8 @@ export type FinanceBankOutflow = {
 export type BankOutflowView = FinanceBankOutflow & {
   expenseIds: string[];
   linkedCop: number;
+  /** Parte de lo vinculado que son gastos pagados con inversión. */
+  investmentCop: number;
 };
 
 export type BankOutflowStatus = "unlinked" | "partial" | "covered";
@@ -247,6 +254,40 @@ export type FinanceLedger = {
   /** Salidas fuera del rango que pagan gastos del rango (para mostrar a qué salida pertenecen). */
   referencedOutflows: BankOutflowView[];
   categories: ExpenseCategoryDef[];
+};
+
+/* ─── Flujo de caja ───────────────────────────────────────────────────────────
+ * Vendido − comisiones − salidas de caja. Salidas de caja = gastos del periodo que no se
+ * pagaron con inversión + lo que salió del banco y aún no tiene gasto.
+ */
+export type CashFlowSalesRow = {
+  method: string;
+  label: string;
+  orders: number;
+  totalCop: number;
+  feeCop: number;
+  /** % y fijo configurados en Mis anillos. */
+  feeRate: number;
+  fixedCop: number;
+};
+
+export type CashFlowOutRow = { id: string; label: string; color: string; amountCop: number; count: number };
+
+export type CashFlow = {
+  range: { from: string; to: string };
+  sales: { totalCop: number; orders: number; byMethod: CashFlowSalesRow[] };
+  feesCop: number;
+  out: {
+    totalCop: number;
+    expensesCop: number;
+    /** Lo que salió del banco sin gasto vinculado (también es caja que salió). */
+    unclassifiedOutflowCop: number;
+    unclassifiedOutflows: number;
+    byCategory: CashFlowOutRow[];
+  };
+  /** Gastos pagados con inversión: no restan. */
+  investment: { amountCop: number; count: number };
+  netCop: number;
 };
 
 export function isIsoDate(value: unknown): value is string {

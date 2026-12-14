@@ -24,6 +24,7 @@ type Draft = {
   amountCop: number;
   notes: string;
   bankOutflowId: string;
+  paidWithInvestment: boolean;
   file: File | null;
 };
 
@@ -42,6 +43,7 @@ function initialDraft(target: ExpenseFormTarget): Draft {
       amountCop: e.amountCop,
       notes: e.notes,
       bankOutflowId: e.bankOutflowId ?? "",
+      paidWithInvestment: e.paidWithInvestment === true,
       file: null,
     };
   }
@@ -54,6 +56,7 @@ function initialDraft(target: ExpenseFormTarget): Draft {
     amountCop: o ? Math.max(0, o.amountCop - o.linkedCop) : 0,
     notes: "",
     bankOutflowId: o?.id ?? "",
+    paidWithInvestment: false,
     file: null,
   };
 }
@@ -140,6 +143,7 @@ export function ExpenseForm({
         amountCop: draft.amountCop,
         notes: draft.notes,
         bankOutflowId: paid === "outflow" ? draft.bankOutflowId : null,
+        paidWithInvestment: draft.paidWithInvestment,
       };
       const data = await call(
         editing ? `/api/admin/finance/expenses/${editing.id}?lean=1` : "/api/admin/finance/expenses?lean=1",
@@ -300,6 +304,21 @@ export function ExpenseForm({
             </p>
           )}
         </fieldset>
+
+        <label className={`mt-4 flex cursor-pointer items-start gap-3 rounded-2xl p-4 ${draft.paidWithInvestment ? "bg-white/[0.07]" : "bg-white/[0.03]"}`}>
+          <input
+            type="checkbox"
+            checked={draft.paidWithInvestment}
+            onChange={(event) => set("paidWithInvestment", event.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-white"
+          />
+          <span>
+            <span className="block text-[14px]">Pagado con inversión</span>
+            <span className="mt-0.5 block text-[12px] leading-5 text-white/40">
+              Plata de socios o capital, no de la caja del negocio. Sigue siendo gasto, pero no resta en el flujo de caja.
+            </span>
+          </span>
+        </label>
 
         <label className={`mt-4 ${labelClass}`}>
           Factura o soporte

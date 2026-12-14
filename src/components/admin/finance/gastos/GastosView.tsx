@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import {
   BANK_OUTFLOW_METHOD_LABEL,
@@ -32,7 +33,7 @@ import {
 } from "./shared";
 
 type Tab = "gastos" | "salidas";
-type PaidFilter = "all" | "outflow" | "none";
+type PaidFilter = "all" | "outflow" | "none" | "investment";
 
 const STATUS_ORDER: BankOutflowStatus[] = ["unlinked", "partial", "covered"];
 
@@ -56,6 +57,9 @@ export function GastosView() {
   const [status, setStatus] = useState<BankOutflowStatus | null>(null);
   const [expenseTarget, setExpenseTarget] = useState<ExpenseFormTarget | null>(null);
   const [outflowEdit, setOutflowEdit] = useState<BankOutflowView | "new" | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const load = useCallback(async () => {
     const res = await authorizedFetch(`/api/admin/finance/ledger?from=${period.from}&to=${period.to}`);
@@ -149,7 +153,12 @@ export function GastosView() {
   const expenseRows = expenses.filter(
     (row) =>
       (!category || categoryOf(row.category).id === category) &&
-      (paid === "all" || (paid === "outflow" ? Boolean(row.bankOutflowId) : !row.bankOutflowId)) &&
+      (paid === "all" ||
+        (paid === "outflow"
+          ? Boolean(row.bankOutflowId)
+          : paid === "investment"
+            ? row.paidWithInvestment === true
+            : !row.bankOutflowId)) &&
       matches(q, row.title, row.vendor, row.notes, categoryOf(row.category).label),
   );
   const outflowRows = outflows.filter(
@@ -169,6 +178,41 @@ export function GastosView() {
     setStatus(null);
   }
 
+  function toggleSelected(id: string) {
+    setSelected((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function stopSelecting() {
+    setSelecting(false);
+    setSelected(new Set());
+  }
+
+  async function markInvestment(value: boolean) {
+    if (!selected.size) return;
+    setBulkBusy(true);
+    try {
+      const res = await authorizedFetch("/api/admin/finance/expenses/investment", {
+        method: "POST",
+        body: JSON.stringify({ ids: [...selected], value }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || data.ok === false) throw new Error(data.error || "No se pudo marcar.");
+      stopSelecting();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo marcar.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  const investmentTotal = expenses.filter((r) => r.paidWithInvestment).reduce((s, r) => s + r.amountCop, 0);
+
   const outflowForEdit = outflowEdit && outflowEdit !== "new" ? outflowById.get(outflowEdit.id) ?? outflowEdit : null;
 
   return (
@@ -183,6 +227,16 @@ export function GastosView() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            href={`/superadmin/gastos/flujo?from=${period.from}&to=${period.to}`}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-white/10 px-5 text-[13px] text-white hover:bg-white/15"
+          >
+            <svg aria-hidden viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 11.5 6 7.5l3 3 5-6" />
+              <path d="M10.5 4.5H14V8" />
+            </svg>
+            Flujo de caja
+          </Link>
           <button
             type="button"
             onClick={() => setOutflowEdit("new")}
@@ -223,7 +277,9 @@ export function GastosView() {
             <Stat
               label="Gastos"
               value={formatFinanceMoney(totals.spent)}
-              hint={`${expenses.length} gasto${expenses.length === 1 ? "" : "s"} · ${periodLabel(period)}`}
+              hint={`${expenses.length} gasto${expenses.length === 1 ? "" : "s"} · ${periodLabel(period)}${
+                investmentTotal ? ` · ${formatFinanceMoney(investmentTotal)} con inversión` : ""
+              }`}
             />
             <Stat
               label="Salidas de banco"
@@ -350,6 +406,7 @@ export function GastosView() {
                 <Chip active={paid === "all"} label="Todos" onClick={() => setPaid("all")} />
                 <Chip active={paid === "outflow"} label="Con salida de banco" onClick={() => setPaid("outflow")} />
                 <Chip active={paid === "none"} label="Sin salida" onClick={() => setPaid("none")} />
+                <Chip active={paid === "investment"} label="Con inversión" onClick={() => setPaid("investment")} />
                 <span className="mx-1 w-px self-stretch bg-white/10" aria-hidden />
                 {byCategory.map((row) => (
                   <Chip
@@ -362,7 +419,57 @@ export function GastosView() {
                   />
                 ))}
               </div>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {selecting ? (
+                  <>
+                    <span className="text-[12px] text-white/50">
+                      {selected.size} seleccionado{selected.size === 1 ? "" : "s"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelected(new Set(expenseRows.map((row) => row.id)))}
+                      className="h-8 rounded-full px-3 text-[12px] text-white/55 hover:text-white"
+                    >
+                      Todos en vista
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selected.size || bulkBusy}
+                      onClick={() => void markInvestment(true)}
+                      className="h-8 rounded-full bg-white px-3 text-[12px] text-[#0e0d14] disabled:opacity-40"
+                    >
+                      Marcar pagado con inversión
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selected.size || bulkBusy}
+                      onClick={() => void markInvestment(false)}
+                      className="h-8 rounded-full bg-white/10 px-3 text-[12px] text-white disabled:opacity-40"
+                    >
+                      Quitar inversión
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopSelecting}
+                      className="h-8 rounded-full px-3 text-[12px] text-white/45 hover:text-white"
+                    >
+                      Cancelar
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSelecting(true)}
+                    className="h-8 rounded-full bg-white/8 px-3 text-[12px] text-white/60 hover:text-white"
+                  >
+                    Seleccionar varios
+                  </button>
+                )}
+              </div>
               <ExpenseList
+                selecting={selecting}
+                selected={selected}
+                onToggle={toggleSelected}
                 rows={expenseRows}
                 categoryOf={categoryOf}
                 outflowById={outflowById}
@@ -449,7 +556,13 @@ function ExpenseList({
   outflowById,
   onOpen,
   onOpenOutflow,
+  selecting,
+  selected,
+  onToggle,
 }: {
+  selecting: boolean;
+  selected: Set<string>;
+  onToggle: (id: string) => void;
   rows: FinanceExpense[];
   categoryOf: ReturnType<typeof categoryLookup>;
   outflowById: Map<string, BankOutflowView>;
@@ -470,8 +583,27 @@ function ExpenseList({
           const def = categoryOf(row.category);
           const outflow = row.bankOutflowId ? outflowById.get(row.bankOutflowId) : undefined;
           return (
-            <li key={row.id} className="flex items-center gap-3 px-4 py-3.5 hover:bg-white/[0.03] sm:px-5">
-              <button type="button" onClick={() => onOpen(row)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+            <li
+              key={row.id}
+              className={`flex items-center gap-3 px-4 py-3.5 hover:bg-white/[0.03] sm:px-5 ${
+                selecting && selected.has(row.id) ? "bg-white/[0.06]" : ""
+              }`}
+            >
+              {selecting ? (
+                <input
+                  type="checkbox"
+                  aria-label={`Seleccionar ${row.title || "gasto"}`}
+                  checked={selected.has(row.id)}
+                  onChange={() => onToggle(row.id)}
+                  className="h-4 w-4 shrink-0 accent-white"
+                />
+              ) : null}
+              <button
+                type="button"
+                onClick={() => (selecting ? onToggle(row.id) : onOpen(row))}
+                title={selecting ? undefined : "Editar gasto"}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+              >
                 <span aria-hidden className="h-8 w-1 shrink-0 rounded-full" style={{ background: def.color }} />
                 <span className="min-w-0">
                   <span className="block truncate text-[14px]">{row.title || "Sin nombre"}</span>
@@ -482,6 +614,9 @@ function ExpenseList({
                   </span>
                 </span>
               </button>
+              {row.paidWithInvestment ? (
+                <span className="shrink-0 rounded-full bg-[#6a4ce2]/15 px-2.5 py-1 text-[11px] text-[#6a4ce2]">Inversión</span>
+              ) : null}
               {outflow ? (
                 <button
                   type="button"
@@ -500,6 +635,18 @@ function ExpenseList({
               <span className="shrink-0 text-right font-display sm:w-28 text-lg tabular-nums tracking-[-0.03em]">
                 {formatFinanceMoney(row.amountCop)}
               </span>
+              {!selecting ? (
+                <button
+                  type="button"
+                  onClick={() => onOpen(row)}
+                  aria-label={`Editar ${row.title || "gasto"}`}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/35 hover:bg-white/10 hover:text-white"
+                >
+                  <svg aria-hidden viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                    <path d="M10.5 2.5 13.5 5.5 5.5 13.5H2.5V10.5Z" />
+                  </svg>
+                </button>
+              ) : null}
             </li>
           );
         })}

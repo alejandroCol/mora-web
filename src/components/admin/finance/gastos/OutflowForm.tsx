@@ -33,6 +33,7 @@ type Draft = {
   notes: string;
   asExpense: boolean;
   category: string;
+  paidWithInvestment: boolean;
 };
 
 function draftFrom(row?: BankOutflowView, lastAccount = ""): Draft {
@@ -47,6 +48,7 @@ function draftFrom(row?: BankOutflowView, lastAccount = ""): Draft {
     notes: row?.notes ?? "",
     asExpense: false,
     category: FALLBACK_EXPENSE_CATEGORY,
+    paidWithInvestment: false,
   };
 }
 
@@ -103,7 +105,10 @@ export function OutflowForm({
         account: draft.account.trim(),
         reference: draft.reference.trim(),
         notes: draft.notes,
-        asExpense: isNew && draft.asExpense ? { category: draft.category } : null,
+        asExpense:
+          isNew && draft.asExpense
+            ? { category: draft.category, paidWithInvestment: draft.paidWithInvestment }
+            : null,
       };
       await call(isNew ? "/api/admin/finance/outflows" : `/api/admin/finance/outflows/${outflow.id}`, {
         method: isNew ? "POST" : "PATCH",
@@ -271,6 +276,22 @@ export function OutflowForm({
                     </option>
                   ))}
                 </select>
+              </label>
+            ) : null}
+            {draft.asExpense ? (
+              <label className="mt-4 flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={draft.paidWithInvestment}
+                  onChange={(event) => set("paidWithInvestment", event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-white"
+                />
+                <span>
+                  <span className="block text-[14px]">Pagado con inversión</span>
+                  <span className="mt-0.5 block text-[12px] leading-5 text-white/40">
+                    No resta en el flujo de caja.
+                  </span>
+                </span>
               </label>
             ) : null}
           </div>

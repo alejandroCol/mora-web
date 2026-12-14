@@ -34,7 +34,7 @@ import {
 import { orderJourney } from "@/commerce/orderJourney";
 import { orderGuides, type LegGuide } from "@/commerce/tracking";
 import { canFollowUp, followUpPreview } from "@/commerce/followUp";
-import { canAlistar, canMarkEnCurso, daysSince, hasGuide } from "@/commerce/orderTags";
+import { canAlistar, canMarkEnCurso, daysSince, hasGuide, showsGuideTag } from "@/commerce/orderTags";
 import { payLinkPath } from "@/commerce/manualSale";
 import { formatMoney, isModelId, products, type ModelId } from "@/lib/catalog";
 import { useAdminAuth } from "./AdminAuth";
@@ -1723,7 +1723,7 @@ function OrderCard({
   onEnCamino: () => void;
 }) {
   const pendingSize = orderNeedsSize(order.items);
-  const guideTag = hasGuide(order);
+  const guideTag = showsGuideTag(order);
   const enCursoOpen = canMarkEnCurso(order);
   const enCurso = enCursoOpen ? order.enCurso : undefined;
   // Solo por despachar: con quién sale el paquete.
@@ -1975,7 +1975,7 @@ function LogisticsCard({
   onEnCurso: () => void;
 }) {
   const mark = order.alistar;
-  const guideTag = hasGuide(order);
+  const guideTag = showsGuideTag(order);
   const carrier = dispatchCarrierLabel(order);
   const enCursoOpen = canMarkEnCurso(order);
   const enCurso = enCursoOpen ? order.enCurso : undefined;
@@ -2495,7 +2495,7 @@ function OrderDrawer({
           <RefundCard order={order} busy={busy} canRefund={canRefund} onRefund={onRefund} />
         ) : null}
 
-        {order.alistar || canAlistar(order) || hasGuide(order) || canMarkEnCurso(order) ? (
+        {order.alistar || canAlistar(order) || showsGuideTag(order) || canMarkEnCurso(order) ? (
           <LogisticsCard order={order} busy={busy} onAlistar={onAlistar} onEnCurso={onEnCurso} />
         ) : null}
 

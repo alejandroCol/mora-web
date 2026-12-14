@@ -1,4 +1,5 @@
 import { awaitsDispatch, ringsGuideId } from "./shipments";
+import { orderHasSizer, orderNeedsSize } from "./sizing";
 import { orderGuides } from "./tracking";
 import type { MoraOrder } from "./types";
 
@@ -12,6 +13,17 @@ export function hasGuide(order: MoraOrder) {
   return Boolean(
     order.shipments?.sizer?.hekaGuideId || ringsGuideId(order) || orderGuides(order).length > 0,
   );
+}
+
+/**
+ * Etiqueta interna «Guía creada». Con la talla ya puesta en un pedido con medidor, toca el
+ * tramo de los anillos desde cero: la guía del medidor ya no cuenta, solo la de los anillos.
+ */
+export function showsGuideTag(order: MoraOrder) {
+  if (orderHasSizer(order.items) && !orderNeedsSize(order.items)) {
+    return Boolean(ringsGuideId(order) || order.shipments?.rings?.trackingNumber?.trim());
+  }
+  return hasGuide(order);
 }
 
 /** Ya va con la transportadora (anillos, o el medidor esperando la talla). */

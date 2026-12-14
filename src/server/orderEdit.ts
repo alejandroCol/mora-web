@@ -7,15 +7,18 @@ import {
   type OrderEditRequest,
 } from "@/commerce/orderEdit";
 import { COLLECTIONS } from "@/commerce/paths";
+import { sizerSent } from "@/commerce/shipments";
 import { commerceLineLabel, isSizePending } from "@/commerce/sizing";
 import {
   availableUnits,
+  cartLineKey,
   cartLinesError,
   inventoryLabel,
   lineToOrderItem,
   normalizeCartLine,
 } from "@/commerce/sku";
 import type { CartLine, InventoryDoc, MoraOrder, OrderItem } from "@/commerce/types";
+import type { FinishId, ModelId } from "@/lib/catalog";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { inventoryRef, seedInventoryIfNeeded } from "./inventory";
 import { ensurePricing } from "./pricing";
@@ -61,6 +64,9 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
   const back = new Map<string, number>();
   const notes: string[] = [];
   const items: OrderItem[] = order.items.map((item) => ({ ...item }));
+  // El medidor ya tuvo guía o viajó: los anillos son un tramo aparte y la pieza sigue «con medidor».
+  const sizerLegUsed = sizerSent(order) || Boolean(order.shipments?.sizer?.hekaGuideId?.trim());
+  let sized = false;
 
   // 1 · Cambios de pieza: misma cantidad y mismo precio cobrado.
   const swapped = new Set<number>();
@@ -74,7 +80,20 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
     const ring = !isAccessoryLine(line);
     // Talla por medidor solo si la pieza original también la esperaba.
     if (ring && isSizePending(line) && !isSizePending(current)) fail("Elige la talla del anillo nuevo.");
-    const next = lineToOrderItem({ ...line, qty: current.qty });
+    let next: OrderItem = lineToOrderItem({ ...line, qty: current.qty });
+    // Anillo que venía con medidor: igual que poner la talla desde el admin. Si el medidor ya
+    // salió, la pieza sigue «con medidor» (talla puesta) para que toque crear la guía de anillos.
+    if (ring && (current.sizing ?? "self") === "kit" && next.sizing !== "kit" && sizerLegUsed) {
+      next = {
+        ...next,
+        sizing: "kit",
+        key: cartLineKey(next.modelId as ModelId, next.finishId as FinishId, next.size, "kit"),
+      };
+    }
+    if (ring && next.size && isSizePending(current)) {
+      next = { ...next, sizedAt: Date.now() };
+      sized = true;
+    }
     if (ring && !next.sku && !isSizePending(next)) fail("Elige la talla del anillo nuevo.");
     const same = next.sku
       ? next.sku === current.sku
@@ -135,7 +154,7 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
   for (const [sku, qty] of back) net.set(sku, (net.get(sku) ?? 0) - qty);
   for (const [sku, qty] of net) if (qty === 0) net.delete(sku);
 
-  return { items: kept, net, note: notes.join(" · ") };
+  return { items: kept, net, note: notes.join(" · "), sized };
 }
 
 /**
@@ -197,11 +216,16 @@ export async function editOrderItems(input: {
         timeline,
         updatedAt: now,
         ...(beforeDispatch && order.alistar ? { alistar: FieldValue.delete() } : {}),
+        // Con la talla nueva, los anillos se alistan desde cero (como al poner la talla).
+        ...(beforeDispatch && plan.sized && order.enCurso ? { enCurso: FieldValue.delete() } : {}),
       },
       { merge: true },
     );
     const next: MoraOrder = { ...order, items: plan.items, timeline, updatedAt: now };
-    if (beforeDispatch) delete next.alistar;
+    if (beforeDispatch) {
+      delete next.alistar;
+      if (plan.sized) delete next.enCurso;
+    }
     return next;
   });
 }

@@ -975,7 +975,7 @@ export function VentasBoard() {
           kicker={`${ask.order.orderNumber} · Entrega`}
           title="¿Marcar el pedido como entregado?"
           body={[
-            ask.order.status === "in_transit"
+            ask.order.status === "in_transit" || isLocalLeg(ask.order.shipments?.rings)
               ? isLocalLeg(ask.order.shipments?.rings)
                 ? "Úsalo cuando el domiciliario confirme la entrega."
                 : "Úsalo cuando la transportadora confirme la entrega."
@@ -2271,6 +2271,9 @@ function OrderDrawer({
   // Sin pasar por «en camino»: entregado en mano o la transportadora no avisó.
   const deliverByHand =
     (order.status === "paid" || order.status === "sizer_transit") && !orderNeedsSize(order.items);
+  // Cali con rótulo de Mora: el domiciliario lo entrega el mismo día, se puede marcar entregado ya.
+  const localDeliver =
+    deliverByHand && camino?.kind === "rings" && isLocalLeg(order.shipments?.rings) && Boolean(ringsGuideId(order));
   const [copied, setCopied] = useState(false);
   // Venta manual por enlace que aún no se paga.
   const payUrl =
@@ -2471,6 +2474,17 @@ function OrderDrawer({
             <SizePicker order={order} busy={busy} onSave={onSize} />
           ) : null}
 
+          {localDeliver ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => onAsk("deliver")}
+              className="admin-cta mt-3 h-11 w-full disabled:opacity-40"
+            >
+              Marcar entregado
+            </button>
+          ) : null}
+
           {next.action === "deliver" ? (
             <button
               type="button"
@@ -2586,7 +2600,7 @@ function OrderDrawer({
           </details>
         ) : null}
 
-        {deliverByHand ? (
+        {deliverByHand && !localDeliver ? (
           <button
             type="button"
             disabled={Boolean(busy)}

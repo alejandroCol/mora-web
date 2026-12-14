@@ -6,7 +6,7 @@ import type { OrderPromo } from "@/commerce/promos";
 import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
 import { inventorySku, lineToOrderItem } from "@/commerce/sku";
 import { orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
-import { legFromShipping, sizerSent } from "@/commerce/shipments";
+import { isLocalLeg, legFromShipping, sizerSent } from "@/commerce/shipments";
 import {
   isLinkMethod,
   looksLikeEmail,
@@ -1001,7 +1001,19 @@ export async function transitionOrder(input: {
       trackingNumber: rings.trackingNumber || order.shipping.trackingNumber,
     };
   }
-  if (input.to === "delivered") patch.deliveredAt = now;
+  if (input.to === "delivered") {
+    patch.deliveredAt = now;
+    // Rótulo de Mora (Cali): el domiciliario lo entrega sin pasar por «en camino».
+    // El tramo de los anillos se cierra con él para que el rastreo no quede pendiente.
+    const rings = order.shipments?.rings;
+    if (rings && isLocalLeg(rings)) {
+      patch.shipments = {
+        ...(order.shipments ?? {}),
+        rings: { ...rings, status: "delivered", deliveredAt: now, dispatchedAt: rings.dispatchedAt ?? now },
+      };
+      if (!order.dispatchedAt) patch.dispatchedAt = now;
+    }
+  }
   const leavesPending = order.status === "awaiting_payment" && input.to !== "awaiting_payment";
   if (input.to === "cancelled") {
     patch.cancelledAt = now;

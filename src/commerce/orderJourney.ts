@@ -226,7 +226,7 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       ? {
           title: ringsLocal ? `Entregar ${what} al domiciliario` : `Entregar ${what} a la transportadora`,
           body: ringsLocal
-            ? "El rótulo ya está listo. Imprímelo, pégalo en la caja y márcalo en camino cuando salga con el domiciliario."
+            ? "El rótulo ya está listo. Imprímelo y pégalo en la caja. Márcalo en camino cuando salga con el domiciliario, o entregado si ya llegó."
             : "La guía ya está creada. Imprímela, entrega el paquete y márcalo en camino.",
           action: "en_camino",
           actionLabel: hasSizer ? "Anillos en camino" : "En camino",

@@ -78,13 +78,17 @@ export function useLiveSource<T extends { fromCache: boolean }>(params: {
       retry = null;
       stop();
       let first = true;
+      let seenServer = false;
       try {
         unsubscribe = subscribeRef.current(
           key,
           (value) => {
             if (disposed) return;
             attempt = 0;
-            const status: LiveStatus = value.fromCache ? "offline" : "live";
+            if (!value.fromCache) seenServer = true;
+            // La primera foto suele salir de la memoria local antes que la del servidor: eso es
+            // «conectando», no «sin conexión» (sin red de verdad, el aviso sale por navigator.onLine).
+            const status: LiveStatus = !value.fromCache ? "live" : seenServer ? "offline" : "connecting";
             setHealth((current) =>
               current.key === key && current.epoch === epoch && current.status === status && !current.failure
                 ? current

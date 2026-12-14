@@ -12,6 +12,26 @@ type IndexedMessage = { conversationId: string; text: string; folded: string; at
 
 let messageIndex: { at: number; load: Promise<IndexedMessage[]> } | null = null;
 
+/**
+ * Los chats también se guardan un rato: buscar letra por letra pedía los ~1.000 chats en
+ * cada tecla. 20 s basta para una búsqueda y deja los datos del chat casi al día.
+ */
+const CHATS_TTL_MS = 20_000;
+let chatIndex: { at: number; load: Promise<WhatsAppConversation[]> } | null = null;
+
+function loadChatIndex() {
+  if (chatIndex && Date.now() - chatIndex.at < CHATS_TTL_MS) return chatIndex.load;
+  const load = adminDb()
+    .collection(COLLECTIONS.whatsappConversations)
+    .get()
+    .then((snap) => snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as Omit<WhatsAppConversation, "id">) })));
+  chatIndex = { at: Date.now(), load };
+  load.catch(() => {
+    if (chatIndex?.load === load) chatIndex = null;
+  });
+  return load;
+}
+
 function loadMessageIndex() {
   if (messageIndex && Date.now() - messageIndex.at < MESSAGES_TTL_MS) return messageIndex.load;
   const load = adminDb()
@@ -55,10 +75,7 @@ export async function searchCrmConversations(raw: string) {
   const digits = raw.replace(/\D/g, "");
   if (folded.length < CRM_SEARCH_MIN) return { conversations: [], snippets: {} as Record<string, string> };
 
-  const [chatsSnap, messages] = await Promise.all([
-    adminDb().collection(COLLECTIONS.whatsappConversations).get(),
-    loadMessageIndex(),
-  ]);
+  const [chats, messages] = await Promise.all([loadChatIndex(), loadMessageIndex()]);
 
   const snippets: Record<string, string> = {};
   const lastHit = new Map<string, number>();
@@ -70,8 +87,7 @@ export async function searchCrmConversations(raw: string) {
   }
 
   const found: WhatsAppConversation[] = [];
-  for (const doc of chatsSnap.docs) {
-    const chat = { id: doc.id, ...(doc.data() as Omit<WhatsAppConversation, "id">) };
+  for (const chat of chats) {
     const fields =
       foldSearch(chat.name ?? "").includes(folded) ||
       (handle !== "" && foldSearch(chat.igUsername ?? "").includes(handle)) ||

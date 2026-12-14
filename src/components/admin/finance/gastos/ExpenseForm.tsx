@@ -292,8 +292,8 @@ export function ExpenseForm({
               )}
               {selected ? (
                 <p className="mt-2 text-[12px] text-white/40">
-                  {selected.beneficiary ? `${selected.beneficiary} · ` : ""}
-                  {selected.account || "Cuenta sin nombre"}
+                  {selected.beneficiary || "Sin beneficiario"}
+                  {selected.account ? ` · ${selected.account}` : ""}
                   {selected.reference ? ` · Ref ${selected.reference}` : ""}
                 </p>
               ) : null}

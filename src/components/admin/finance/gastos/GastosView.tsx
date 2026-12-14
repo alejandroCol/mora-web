@@ -95,10 +95,6 @@ export function GastosView() {
     () => new Map([...outflows, ...(ledger?.referencedOutflows ?? [])].map((row) => [row.id, row])),
     [outflows, ledger],
   );
-  const accounts = useMemo(
-    () => [...new Set(outflows.map((row) => row.account).filter(Boolean))],
-    [outflows],
-  );
 
   /* ─── Totales del periodo ─── */
   const totals = useMemo(() => {
@@ -523,7 +519,6 @@ export function GastosView() {
           key={outflowForEdit?.id ?? "new"}
           outflow={outflowForEdit}
           categories={categories}
-          accounts={accounts}
           linkedExpenses={outflowForEdit ? expenses.filter((row) => row.bankOutflowId === outflowForEdit.id) : []}
           categoryLabel={(id) => categoryOf(id).label}
           onClose={() => setOutflowEdit(null)}

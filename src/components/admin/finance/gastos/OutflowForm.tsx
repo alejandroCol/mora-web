@@ -28,23 +28,19 @@ type Draft = {
   method: BankOutflowMethod;
   concept: string;
   beneficiary: string;
-  account: string;
-  reference: string;
   notes: string;
   asExpense: boolean;
   category: string;
   paidWithInvestment: boolean;
 };
 
-function draftFrom(row?: BankOutflowView, lastAccount = ""): Draft {
+function draftFrom(row?: BankOutflowView): Draft {
   return {
     date: row?.date ?? todayISO(),
     amountCop: row?.amountCop ?? 0,
     method: row?.method ?? "pse",
     concept: row?.concept ?? "",
     beneficiary: row?.beneficiary ?? "",
-    account: row?.account ?? lastAccount,
-    reference: row?.reference ?? "",
     notes: row?.notes ?? "",
     asExpense: false,
     category: FALLBACK_EXPENSE_CATEGORY,
@@ -55,7 +51,6 @@ function draftFrom(row?: BankOutflowView, lastAccount = ""): Draft {
 export function OutflowForm({
   outflow,
   categories,
-  accounts,
   linkedExpenses,
   categoryLabel,
   onClose,
@@ -65,8 +60,6 @@ export function OutflowForm({
 }: {
   outflow: BankOutflowView | null;
   categories: ExpenseCategoryDef[];
-  /** Cuentas de origen ya usadas: se sugieren al escribir. */
-  accounts: string[];
   linkedExpenses: FinanceExpense[];
   categoryLabel: (id: string) => string;
   onClose: () => void;
@@ -76,7 +69,7 @@ export function OutflowForm({
   onOpenExpense: (expense: FinanceExpense) => void;
 }) {
   const { authorizedFetch } = useAdminAuth();
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(outflow ?? undefined, accounts[0] ?? ""));
+  const [draft, setDraft] = useState<Draft>(() => draftFrom(outflow ?? undefined));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const isNew = !outflow;
@@ -102,8 +95,6 @@ export function OutflowForm({
         method: draft.method,
         concept: draft.concept.trim(),
         beneficiary: draft.beneficiary.trim(),
-        account: draft.account.trim(),
-        reference: draft.reference.trim(),
         notes: draft.notes,
         asExpense:
           isNew && draft.asExpense
@@ -204,33 +195,6 @@ export function OutflowForm({
               value={draft.beneficiary}
               placeholder="Beneficiario"
               onChange={(event) => set("beneficiary", event.target.value)}
-              className={`mt-2 ${fieldClass}`}
-            />
-          </label>
-          <label className={labelClass}>
-            Cuenta de origen
-            <input
-              list="mora-bank-accounts"
-              value={draft.account}
-              placeholder="Bancolombia ahorros…"
-              onChange={(event) => set("account", event.target.value)}
-              className={`mt-2 ${fieldClass}`}
-            />
-            <datalist id="mora-bank-accounts">
-              {accounts.map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className={labelClass}>
-            {draft.method === "pse" ? "CUS / referencia" : "Referencia"}
-            <input
-              value={draft.reference}
-              placeholder="Opcional"
-              onChange={(event) => set("reference", event.target.value)}
               className={`mt-2 ${fieldClass}`}
             />
           </label>

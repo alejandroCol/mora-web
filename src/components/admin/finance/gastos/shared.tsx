@@ -29,8 +29,12 @@ export { BANK_OUTFLOW_METHODS };
 
 /* ─── Periodo ──────────────────────────────────────────────────────────────── */
 
-export type PeriodPreset = "month" | "last90" | "year" | "custom";
+export type PeriodPreset = "today" | "week" | "month" | "lastMonth" | "last90" | "year" | "custom";
 export type Period = { preset: PeriodPreset; month: string; from: string; to: string };
+
+function shiftISO(iso: string, days: number) {
+  return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
 
 export function monthPeriod(month = currentMonthKey()): Period {
   return { preset: "month", month, ...monthRange(month) };
@@ -38,62 +42,51 @@ export function monthPeriod(month = currentMonthKey()): Period {
 
 export function presetPeriod(preset: PeriodPreset, base: Period): Period {
   const today = todayISO();
+  if (preset === "today") return { preset, month: monthKey(today), from: today, to: today };
+  if (preset === "week") return { preset, month: monthKey(today), from: shiftISO(today, -6), to: today };
   if (preset === "month") return monthPeriod(currentMonthKey());
-  if (preset === "last90") {
-    const from = new Date(Date.parse(`${today}T00:00:00Z`) - 89 * 86_400_000).toISOString().slice(0, 10);
-    return { preset, month: monthKey(today), from, to: today };
+  if (preset === "lastMonth") {
+    const key = shiftMonthKey(currentMonthKey(), -1);
+    return { preset, month: key, ...monthRange(key) };
   }
+  if (preset === "last90") return { preset, month: monthKey(today), from: shiftISO(today, -89), to: today };
   if (preset === "year") return { preset, month: monthKey(today), from: `${today.slice(0, 4)}-01-01`, to: today };
   return { ...base, preset: "custom" };
 }
 
 export function periodLabel(period: Period) {
-  if (period.preset === "month") return formatMonthTitle(period.month);
+  if (period.preset === "today") return "Hoy";
+  if (period.preset === "week") return "Últimos 7 días";
+  if (period.preset === "month" || period.preset === "lastMonth") return formatMonthTitle(period.month);
   if (period.preset === "last90") return "Últimos 90 días";
   if (period.preset === "year") return `Lo que va de ${period.from.slice(0, 4)}`;
   return `${formatDay(period.from)} – ${formatDay(period.to)}`;
 }
 
+const PERIOD_PILLS = [
+  ["today", "Hoy"],
+  ["week", "7 días"],
+  ["month", "Este mes"],
+  ["lastMonth", "Mes pasado"],
+  ["last90", "90 días"],
+  ["year", "Año"],
+  ["custom", "Fechas"],
+] as const;
+
 export function PeriodPicker({ value, onChange }: { value: Period; onChange: (next: Period) => void }) {
-  const isCurrent = value.preset === "month" && value.month === currentMonthKey();
+  const monthNav = value.preset === "month" || value.preset === "lastMonth";
+  const atCurrent = value.month === currentMonthKey();
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex items-center gap-1 rounded-full bg-white/6 p-1">
-        <button
-          type="button"
-          aria-label="Mes anterior"
-          onClick={() => onChange(monthPeriod(shiftMonthKey(value.preset === "month" ? value.month : currentMonthKey(), -1)))}
-          className="grid h-8 w-8 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"
-        >
-          ‹
-        </button>
-        <span className="min-w-[9.5rem] px-1 text-center text-[13px]">{periodLabel(value)}</span>
-        <button
-          type="button"
-          aria-label="Mes siguiente"
-          disabled={isCurrent}
-          onClick={() => onChange(monthPeriod(shiftMonthKey(value.preset === "month" ? value.month : currentMonthKey(), 1)))}
-          className="grid h-8 w-8 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-25"
-        >
-          ›
-        </button>
-      </div>
-      <nav className="flex flex-wrap gap-1 rounded-full bg-white/6 p-1">
-        {(
-          [
-            ["month", "Este mes"],
-            ["last90", "90 días"],
-            ["year", "Año"],
-            ["custom", "Rango"],
-          ] as const
-        ).map(([id, label]) => {
-          const active = id === "month" ? isCurrent : value.preset === id;
+      <nav className="flex flex-wrap gap-1 rounded-full bg-white/6 p-1" aria-label="Periodo">
+        {PERIOD_PILLS.map(([id, label]) => {
+          const active = id === "month" ? value.preset === "month" && atCurrent : value.preset === id;
           return (
             <button
               key={id}
               type="button"
               onClick={() => onChange(presetPeriod(id, value))}
-              className={`rounded-full px-3 py-1.5 text-[12px] ${
+              className={`rounded-full px-3 py-1.5 text-[13px] ${
                 active ? "bg-white text-[#0e0d14]" : "text-white/55 hover:text-white"
               }`}
             >
@@ -102,6 +95,28 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (ne
           );
         })}
       </nav>
+      {monthNav ? (
+        <div className="flex items-center gap-1 rounded-full bg-white/6 p-1">
+          <button
+            type="button"
+            aria-label="Mes anterior"
+            onClick={() => onChange(monthPeriod(shiftMonthKey(value.month, -1)))}
+            className="grid h-8 w-8 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"
+          >
+            ‹
+          </button>
+          <span className="min-w-[8.5rem] px-1 text-center text-[13px]">{periodLabel(value)}</span>
+          <button
+            type="button"
+            aria-label="Mes siguiente"
+            disabled={atCurrent}
+            onClick={() => onChange(monthPeriod(shiftMonthKey(value.month, 1)))}
+            className="grid h-8 w-8 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-25"
+          >
+            ›
+          </button>
+        </div>
+      ) : null}
       {value.preset === "custom" ? (
         <div className="flex items-center gap-2">
           <input
@@ -109,8 +124,8 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (ne
             aria-label="Desde"
             value={value.from}
             max={value.to}
-            onChange={(event) => event.target.value && onChange({ ...value, from: event.target.value })}
-            className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white"
+            onChange={(event) => event.target.value && onChange({ ...value, preset: "custom", from: event.target.value })}
+            className="h-10 rounded-full bg-white/8 px-3 text-[13px] text-white"
           />
           <span className="text-white/30">–</span>
           <input
@@ -118,8 +133,8 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (ne
             aria-label="Hasta"
             value={value.to}
             min={value.from}
-            onChange={(event) => event.target.value && onChange({ ...value, to: event.target.value })}
-            className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white"
+            onChange={(event) => event.target.value && onChange({ ...value, preset: "custom", to: event.target.value })}
+            className="h-10 rounded-full bg-white/8 px-3 text-[13px] text-white"
           />
         </div>
       ) : null}
@@ -155,6 +170,31 @@ export function Chip({
       {label}
       {count !== undefined ? <span className={active ? "text-black/40" : "text-white/30"}>{count}</span> : null}
     </button>
+  );
+}
+
+export function MetricRow({
+  items,
+}: {
+  items: { label: string; value: string; hint?: string; tone?: "alert" }[];
+}) {
+  const wide = items.length > 4;
+  return (
+    <div className={`grid grid-cols-2 gap-2 ${wide ? "sm:grid-cols-3 xl:grid-cols-6" : "sm:grid-cols-4"}`}>
+      {items.map((item) => (
+        <div key={item.label} className="rounded-2xl bg-white/[0.045] px-3.5 py-2.5">
+          <p className="text-[10px] uppercase tracking-[0.14em] text-white/35">{item.label}</p>
+          <p
+            className={`mt-1 truncate text-[17px] font-medium tabular-nums tracking-[-0.03em] ${
+              item.tone === "alert" ? "text-amber-100" : ""
+            }`}
+          >
+            {item.value}
+          </p>
+          {item.hint ? <p className="mt-0.5 truncate text-[11px] text-white/35">{item.hint}</p> : null}
+        </div>
+      ))}
+    </div>
   );
 }
 

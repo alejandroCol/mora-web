@@ -82,6 +82,33 @@ export function dispatchCarrierLabel(order: MoraOrder) {
 }
 
 /**
+ * Transportadora del tramo que ya va en camino (medidor o anillos).
+ * En «por despachar» manda `dispatchCarrierLabel`.
+ */
+export function movingCarrierLabel(order: MoraOrder) {
+  if (order.status === "in_transit") {
+    const leg = order.shipments?.rings;
+    if (isLocalLeg(leg)) return LOCAL_CARRIER_LABEL;
+    const own = leg?.carrierLabel?.trim();
+    if (own) return own;
+    if (!orderHasSizer(order.items)) {
+      return isLocalDelivery(order) ? LOCAL_CARRIER_LABEL : order.shipping.carrierLabel?.trim() || "";
+    }
+    return "";
+  }
+  if (order.status === "sizer_transit" && !awaitsDispatch(order)) {
+    const leg = order.shipments?.sizer;
+    if (isLocalLeg(leg)) return LOCAL_CARRIER_LABEL;
+    return (
+      leg?.carrierLabel?.trim() ||
+      order.shipping.carrierLabel?.trim() ||
+      (isLocalDelivery(order) ? LOCAL_CARRIER_LABEL : "")
+    );
+  }
+  return "";
+}
+
+/**
  * Con medidor, `order.shipping` arrastra la guía del medidor: la de los anillos
  * solo vale si está en su propio tramo.
  */

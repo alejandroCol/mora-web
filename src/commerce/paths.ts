@@ -17,6 +17,12 @@ export const COLLECTIONS = {
   financeAttachments: "financeAttachments",
   /** Salidas de banco (PSE, transferencias). Los gastos las apuntan con `bankOutflowId`. Solo Admin SDK. */
   financeBankOutflows: "financeBankOutflows",
+  /** Abonos a la cuenta. Se concilian con los desembolsos de Addi. Solo Admin SDK. */
+  financeBankInflows: "financeBankInflows",
+  /** Desembolsos del reporte de pagos de Addi (lo que debe caer al banco). Solo Admin SDK. */
+  financeAddiPayouts: "financeAddiPayouts",
+  /** Ventas dentro de cada desembolso de Addi. Solo Admin SDK. */
+  financeAddiLines: "financeAddiLines",
   encuestaVotes: "encuestaVotes",
   creatorApplications: "creatorApplications",
   paymentIntents: "paymentIntents",

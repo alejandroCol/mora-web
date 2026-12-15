@@ -72,6 +72,19 @@ service cloud.firestore {
       allow read, write: if isFounder();
     }
 
+    // Entradas de banco y desembolsos de Addi (Ingresos). Solo Admin SDK.
+    match /financeBankInflows/{id} {
+      allow read, write: if false;
+    }
+
+    match /financeAddiPayouts/{id} {
+      allow read, write: if false;
+    }
+
+    match /financeAddiLines/{id} {
+      allow read, write: if false;
+    }
+
     match /financeLoans/{id} {
       allow read, write: if isFounder();
     }

@@ -21,13 +21,11 @@ import { ExpenseForm, type ExpenseFormTarget } from "./ExpenseForm";
 import { OutflowForm } from "./OutflowForm";
 import {
   BANK_OUTFLOW_METHODS,
-  BarList,
   Chip,
   METHOD_COLOR,
+  MetricRow,
   monthPeriod,
-  periodLabel,
   PeriodPicker,
-  Stat,
   type BarRow,
   type Period,
 } from "./shared";
@@ -139,12 +137,6 @@ export function GastosView() {
     [outflows],
   );
 
-  const statusCount = useMemo(() => {
-    const out: Record<BankOutflowStatus, number> = { unlinked: 0, partial: 0, covered: 0 };
-    for (const row of outflows) out[bankOutflowStatus(row)] += 1;
-    return out;
-  }, [outflows]);
-
   /* ─── Listas filtradas ─── */
   const expenseRows = expenses.filter(
     (row) =>
@@ -224,6 +216,12 @@ export function GastosView() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
+            href="/superadmin/ingresos"
+            className="inline-flex h-10 items-center rounded-full bg-white/10 px-5 text-[13px] text-white hover:bg-white/15"
+          >
+            Ingresos
+          </Link>
+          <Link
             href={`/superadmin/gastos/flujo?from=${period.from}&to=${period.to}`}
             className="inline-flex h-10 items-center gap-2 rounded-full bg-white/10 px-5 text-[13px] text-white hover:bg-white/15"
           >
@@ -250,7 +248,7 @@ export function GastosView() {
         </div>
       </div>
 
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <PeriodPicker value={period} onChange={setPeriod} />
         <input
           type="search"
@@ -268,108 +266,36 @@ export function GastosView() {
           <BrandLoader label="Abriendo los gastos" />
         </div>
       ) : (
-        <div className={`mt-6 frame-in transition-opacity ${loading ? "opacity-50" : ""}`}>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat
-              label="Gastos"
-              value={formatFinanceMoney(totals.spent)}
-              hint={`${expenses.length} gasto${expenses.length === 1 ? "" : "s"} · ${periodLabel(period)}${
-                investmentTotal ? ` · ${formatFinanceMoney(investmentTotal)} con inversión` : ""
-              }`}
-            />
-            <Stat
-              label="Salidas de banco"
-              value={formatFinanceMoney(totals.out)}
-              hint={`${outflows.length} movimiento${outflows.length === 1 ? "" : "s"} por PSE, transferencia…`}
-            />
-            <Stat
-              label="Solo salida"
-              tone="muted"
-              value={formatFinanceMoney(totals.onlyOut)}
-              hint={
-                totals.onlyOutCount
-                  ? `${totals.onlyOutCount} salida${totals.onlyOutCount === 1 ? "" : "s"} sin gasto (o con saldo sin clasificar).`
-                  : "Todo lo que salió ya está clasificado."
-              }
-            />
-            <Stat
-              label="Gasto sin banco"
-              tone="muted"
-              value={formatFinanceMoney(totals.unbanked)}
-              hint={
-                totals.unbankedCount
-                  ? `${totals.unbankedCount} gasto${totals.unbankedCount === 1 ? "" : "s"} en efectivo, tarjeta o pendientes de vincular.`
-                  : "Cada gasto tiene su salida de banco."
-              }
-            />
-          </div>
-
-          <div className="mt-3 grid gap-3 lg:grid-cols-2">
-            <section className="rounded-[1.6rem] bg-white/[0.04] p-5">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-[15px]">Gastos por categoría</h2>
-                  <p className="mt-1 text-[12px] text-white/40">Toca una para filtrar la lista.</p>
-                </div>
-                {category ? (
-                  <button type="button" onClick={() => setCategory(null)} className="text-[12px] text-white/45 hover:text-white">
-                    Ver todas
-                  </button>
-                ) : null}
-              </div>
-              <BarList
-                rows={byCategory}
-                active={category}
-                empty="Sin gastos en este periodo."
-                onPick={(id) => {
-                  setTab("gastos");
-                  setCategory((cur) => (cur === id ? null : id));
-                }}
-              />
-            </section>
-
-            <section className="rounded-[1.6rem] bg-white/[0.04] p-5">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-[15px]">Salidas por medio</h2>
-                  <p className="mt-1 text-[12px] text-white/40">PSE, transferencias y el resto.</p>
-                </div>
-                {method ? (
-                  <button type="button" onClick={() => setMethod(null)} className="text-[12px] text-white/45 hover:text-white">
-                    Ver todos
-                  </button>
-                ) : null}
-              </div>
-              <BarList
-                rows={byMethod}
-                active={method}
-                empty="Sin salidas de banco en este periodo."
-                onPick={(id) => {
-                  setTab("salidas");
-                  setMethod((cur) => (cur === id ? null : (id as BankOutflowMethod)));
-                }}
-              />
-              {outflows.length ? (
-                <div className="mt-4 flex flex-wrap gap-2 border-t border-white/6 pt-4">
-                  {STATUS_ORDER.map((id) => (
-                    <Chip
-                      key={id}
-                      active={status === id}
-                      label={BANK_OUTFLOW_STATUS_LABEL[id]}
-                      count={statusCount[id]}
-                      onClick={() => {
-                        setTab("salidas");
-                        setStatus((cur) => (cur === id ? null : id));
-                      }}
-                    />
-                  ))}
-                </div>
-              ) : null}
-            </section>
-          </div>
+        <div className={`mt-4 frame-in transition-opacity ${loading ? "opacity-50" : ""}`}>
+          <MetricRow
+            items={[
+              {
+                label: "Gastos",
+                value: formatFinanceMoney(totals.spent),
+                hint: investmentTotal
+                  ? `${expenses.length} · ${formatFinanceMoney(investmentTotal)} inversión`
+                  : `${expenses.length} en el periodo`,
+              },
+              {
+                label: "Salidas",
+                value: formatFinanceMoney(totals.out),
+                hint: `${outflows.length} del banco`,
+              },
+              {
+                label: "Solo salida",
+                value: formatFinanceMoney(totals.onlyOut),
+                hint: totals.onlyOutCount ? `${totals.onlyOutCount} sin gasto` : "Clasificado",
+              },
+              {
+                label: "Sin banco",
+                value: formatFinanceMoney(totals.unbanked),
+                hint: totals.unbankedCount ? `${totals.unbankedCount} por vincular` : "Vinculado",
+              },
+            ]}
+          />
 
           {/* ─── Detalle ─── */}
-          <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             <nav className="flex gap-1 rounded-full bg-white/6 p-1">
               {(
                 [

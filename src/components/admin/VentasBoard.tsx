@@ -26,6 +26,7 @@ import {
   guideKindFor,
   isLocalDelivery,
   isLocalLeg,
+  movingCarrierLabel,
   ringsGuideId,
   ringsTrackingNumber,
   sizerSent,
@@ -241,6 +242,14 @@ export function VentasBoard() {
   const [settings, setSettings] = useState<CommerceSettings | null>(null);
   const [followError, setFollowError] = useState("");
   const [ask, setAsk] = useState<{ kind: AskKind; order: MoraOrder } | null>(null);
+  const [sure, setSure] = useState<{
+    kicker: string;
+    title: string;
+    body: string;
+    confirmLabel: string;
+    danger?: boolean;
+    run: () => Promise<void>;
+  } | null>(null);
   const [editing, setEditing] = useState<MoraOrder | null>(null);
 
   /** La respuesta del servidor entra a la lista ya, sin esperar la recarga. */
@@ -626,6 +635,98 @@ export function VentasBoard() {
     }
   }
 
+  function askSure(
+    order: MoraOrder,
+    title: string,
+    body: string,
+    confirmLabel: string,
+    run: () => Promise<void>,
+    danger = false,
+  ) {
+    setSure({ kicker: order.orderNumber, title, body, confirmLabel, danger, run });
+  }
+
+  function askAlistar(order: MoraOrder) {
+    const on = !order.alistar;
+    askSure(
+      order,
+      on ? "¿Marcar alistado?" : "¿Quitar alistado?",
+      on ? "Queda listo para empacar." : "Se quita la etiqueta de alistado.",
+      on ? "Sí, alistado" : "Sí, quitar",
+      () => setTag(order, "alistar", on),
+      !on,
+    );
+  }
+
+  function askEnCurso(order: MoraOrder) {
+    askSure(
+      order,
+      "¿Sigue en curso?",
+      "Queda anotado que hoy lo revisaste.",
+      "Sí, en curso",
+      () => setTag(order, "en_curso", true),
+    );
+  }
+
+  function askGuide(order: MoraOrder) {
+    const local = isLocalDelivery(order);
+    askSure(
+      order,
+      local ? "¿Crear el rótulo?" : "¿Crear la guía?",
+      local ? "Sale con un domiciliario de Mora." : "Se cotiza el envío. La guía se cobra al elegir la transportadora.",
+      local ? "Sí, crear rótulo" : "Sí, seguir",
+      () => pickCarrier(order),
+    );
+  }
+
+  function askRefresh(order: MoraOrder) {
+    askSure(
+      order,
+      "¿Actualizar la guía?",
+      "Consultamos el estado en la transportadora.",
+      "Sí, actualizar",
+      () => refreshHeka(order),
+    );
+  }
+
+  function askEnCamino(order: MoraOrder, typed = "") {
+    const target = enCaminoTarget(order);
+    if (!target) return;
+    askSure(
+      order,
+      `¿${target.label}?`,
+      "El pedido pasa a en camino.",
+      "Sí, en camino",
+      () => changeStatus(order, target.to, guideNumberFor(order, target.kind, typed)),
+    );
+  }
+
+  function askPaid(order: MoraOrder) {
+    askSure(
+      order,
+      "¿Marcar como pagado?",
+      "El pedido queda pagado y listo para despachar.",
+      "Sí, pagado",
+      () => changeStatus(order, "paid"),
+    );
+  }
+
+  function askSize(order: MoraOrder, sizes: { index: number; size: number }[]) {
+    askSure(order, "¿Guardar la talla?", "El pedido sigue con esa talla.", "Sí, guardar", () => saveSizes(order, sizes));
+  }
+
+  function askFollow(order: MoraOrder, action: FollowUpAction) {
+    const who = order.customer.firstName.trim() || "el cliente";
+    const copy: Record<FollowUpAction, [string, string, string, boolean]> = {
+      whatsapp: ["¿Enviar el seguimiento?", `Le llega el mensaje a ${who} por WhatsApp.`, "Sí, enviar", false],
+      resend: ["¿Enviarlo otra vez?", `Le llega otro mensaje a ${who}.`, "Sí, reenviar", false],
+      manual: ["¿Marcar el seguimiento?", "Queda anotado que ya le escribiste.", "Sí, marcar", false],
+      clear: ["¿Quitar la etiqueta?", "El mensaje que ya se envió sigue en el chat.", "Sí, quitar", true],
+    };
+    const [title, body, confirmLabel, danger] = copy[action];
+    askSure(order, title, body, confirmLabel, () => followUp(order, action), danger);
+  }
+
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "pipeline", label: "Por despachar", count: stats.paid + stats.transit },
     { id: "awaiting_payment", label: "Esperando pago", count: stats.awaiting },
@@ -849,15 +950,11 @@ export function VentasBoard() {
                           setTracking(pendingGuideFor(order));
                           setHekaError("");
                         }}
-                        onCreate={() => void pickCarrier(order)}
+                        onCreate={() => askGuide(order)}
                         onView={(leg) => void viewGuide(order, leg)}
-                        onAlistar={() => void setTag(order, "alistar", !order.alistar)}
-                        onEnCurso={() => void setTag(order, "en_curso", true)}
-                        onEnCamino={() => {
-                          const target = enCaminoTarget(order);
-                          if (!target) return;
-                          void changeStatus(order, target.to, guideNumberFor(order, target.kind));
-                        }}
+                        onAlistar={() => askAlistar(order)}
+                        onEnCurso={() => askEnCurso(order)}
+                        onEnCamino={() => askEnCamino(order)}
                       />
                     ))
                   )}
@@ -884,15 +981,11 @@ export function VentasBoard() {
                   setTracking(pendingGuideFor(order));
                   setHekaError("");
                 }}
-                onCreate={() => void pickCarrier(order)}
+                onCreate={() => askGuide(order)}
                 onView={(leg) => void viewGuide(order, leg)}
-                onAlistar={() => void setTag(order, "alistar", !order.alistar)}
-                onEnCurso={() => void setTag(order, "en_curso", true)}
-                onEnCamino={() => {
-                  const target = enCaminoTarget(order);
-                  if (!target) return;
-                  void changeStatus(order, target.to, guideNumberFor(order, target.kind));
-                }}
+                onAlistar={() => askAlistar(order)}
+                onEnCurso={() => askEnCurso(order)}
+                onEnCamino={() => askEnCamino(order)}
               />
             ))
           )}
@@ -908,28 +1001,25 @@ export function VentasBoard() {
           busy={busy}
           hekaError={hekaError}
           followError={followError}
-          onFollowUp={(action) => void followUp(selectedFresh, action)}
+          onFollowUp={(action) => askFollow(selectedFresh, action)}
           onClose={() => {
             setSelected(null);
             setFollowError("");
             if (wanted) router.replace("/superadmin/ventas", { scroll: false });
           }}
-          onStatus={(status) => void changeStatus(selectedFresh, status)}
+          onStatus={(status) => {
+            if (status === "paid") askPaid(selectedFresh);
+            else void changeStatus(selectedFresh, status);
+          }}
           canRefund={canRefund}
           onAsk={(kind) => setAsk({ kind, order: selectedFresh })}
           onRefund={(action) => void refundAction(selectedFresh, action)}
-          onHeka={(action) =>
-            void (action === "create" ? pickCarrier(selectedFresh) : refreshHeka(selectedFresh))
-          }
+          onHeka={(action) => (action === "create" ? askGuide(selectedFresh) : askRefresh(selectedFresh))}
           onView={(leg) => void viewGuide(selectedFresh, leg)}
-          onAlistar={() => void setTag(selectedFresh, "alistar", !selectedFresh.alistar)}
-          onEnCurso={() => void setTag(selectedFresh, "en_curso", true)}
-          onEnCamino={() => {
-            const target = enCaminoTarget(selectedFresh);
-            if (!target) return;
-            void changeStatus(selectedFresh, target.to, guideNumberFor(selectedFresh, target.kind, tracking));
-          }}
-          onSize={(sizes) => void saveSizes(selectedFresh, sizes)}
+          onAlistar={() => askAlistar(selectedFresh)}
+          onEnCurso={() => askEnCurso(selectedFresh)}
+          onEnCamino={() => askEnCamino(selectedFresh, tracking)}
+          onSize={(sizes) => askSize(selectedFresh, sizes)}
           onEdit={
             canRefund && !orderEditBlocker(selectedFresh) ? () => setEditing(selectedFresh) : undefined
           }
@@ -1006,6 +1096,18 @@ export function VentasBoard() {
           danger
           onClose={() => setAsk(null)}
           onConfirm={() => confirmStatus(ask.order, "cancelled")}
+        />
+      ) : null}
+
+      {sure ? (
+        <ConfirmDialog
+          kicker={sure.kicker}
+          title={sure.title}
+          body={sure.body}
+          confirmLabel={sure.confirmLabel}
+          danger={sure.danger}
+          onClose={() => setSure(null)}
+          onConfirm={() => sure.run()}
         />
       ) : null}
 
@@ -1727,7 +1829,7 @@ function OrderCard({
   const enCursoOpen = canMarkEnCurso(order);
   const enCurso = enCursoOpen ? order.enCurso : undefined;
   // Solo por despachar: con quién sale el paquete.
-  const carrier = dispatchCarrierLabel(order);
+  const carrier = dispatchCarrierLabel(order) || movingCarrierLabel(order);
   const guide = guideKindFor(order);
   const local = isLocalDelivery(order);
   // Sin guía del tramo, primero se crea; la guía a mano se escribe en el detalle.
@@ -1976,7 +2078,7 @@ function LogisticsCard({
 }) {
   const mark = order.alistar;
   const guideTag = showsGuideTag(order);
-  const carrier = dispatchCarrierLabel(order);
+  const carrier = dispatchCarrierLabel(order) || movingCarrierLabel(order);
   const enCursoOpen = canMarkEnCurso(order);
   const enCurso = enCursoOpen ? order.enCurso : undefined;
   const enCursoToday = Boolean(enCurso && daysSince(enCurso.at) === 0);
@@ -2119,7 +2221,6 @@ function FollowUpCard({
   const open = canFollowUp(order);
   const hasPhone = order.customer.phone.replace(/\D/g, "").length >= 10;
   const running = (action: FollowUpAction) => busy === `${order.id}:follow:${action}`;
-  const who = order.customer.firstName.trim() || "el cliente";
   return (
     <section className={`order-follow ${done ? "is-done" : ""}`}>
       <div className="flex items-center justify-between gap-3">
@@ -2182,9 +2283,7 @@ function FollowUpCard({
             <button
               type="button"
               disabled={Boolean(busy)}
-              onClick={() => {
-                if (window.confirm(`¿Enviarle otra vez el mensaje de seguimiento a ${who}?`)) onAction("resend");
-              }}
+              onClick={() => onAction("resend")}
               className="order-manual-btn is-soft"
             >
               <Spin on={running("resend")} />
@@ -2194,11 +2293,7 @@ function FollowUpCard({
           <button
             type="button"
             disabled={Boolean(busy)}
-            onClick={() => {
-              if (done.via === "manual" || window.confirm("¿Quitar la etiqueta? El mensaje enviado sigue en el chat.")) {
-                onAction("clear");
-              }
-            }}
+            onClick={() => onAction("clear")}
             className="order-manual-btn is-soft"
           >
             <Spin on={running("clear")} />
@@ -2316,10 +2411,13 @@ function OrderDrawer({
         <button type="button" className="admin-drawer-close" onClick={onClose} aria-label="Cerrar venta">
           <CloseGlyph />
         </button>
-        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
-          {order.meta?.gift ? "Regalo · " : ""}
-          {statusLabel(order)}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
+            {order.meta?.gift ? "Regalo · " : ""}
+            {statusLabel(order)}
+          </p>
+          {movingCarrierLabel(order) ? <CarrierTag label={movingCarrierLabel(order)} /> : null}
+        </div>
         <h2 className="mt-2 font-display text-3xl tracking-[-0.04em]">{order.orderNumber}</h2>
         <p className="mt-1 text-[13px] text-[var(--admin-muted)]">
           {ORDER_CHANNEL_LABEL[order.channel]} · {formatWhen(order.createdAt)}

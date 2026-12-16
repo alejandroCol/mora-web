@@ -2467,6 +2467,12 @@ function OrderDrawer({
             {formatMoney(order.totals.discount)}
           </p>
         ) : null}
+        {order.totals.shipping > 0 ? (
+          <p className="mt-2 text-right text-[12px] text-[var(--admin-muted)]">
+            Envío{order.shipping.carrierLabel ? ` · ${order.shipping.carrierLabel}` : ""}{" "}
+            {formatMoney(order.totals.shipping)}
+          </p>
+        ) : null}
         <p className="mt-3 text-right text-lg font-medium">{formatMoney(order.totals.total)}</p>
         <p className="mt-1 text-right text-[12px] text-[var(--admin-muted)]">
           {PAYMENT_METHOD_LABEL[order.payment.method]}

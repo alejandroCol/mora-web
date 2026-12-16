@@ -32,7 +32,7 @@ export type OrderStatus =
   | "delivered"
   | "cancelled";
 export type OrderChannel = "online" | "manual" | "whatsapp" | "instagram";
-export type ShippingFuente = "heka" | "envia" | "estatico";
+export type ShippingFuente = "heka" | "envia" | "estatico" | "dropi";
 export type EnviaCarrier = "coordinadora" | "servientrega" | "deprisa";
 
 /** Tipo de pieza en el carrito. Sin valor = anillo (líneas anteriores al campo). */

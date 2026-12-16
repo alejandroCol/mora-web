@@ -305,7 +305,7 @@ export function ManualSaleForm({
   const manualCop = Number(digits(discount)) || 0;
   const { discountCop, promoApplied } = manualDiscountOf(subtotal, manualCop, promoCop);
 
-  // Envío: gratis si lleva anillo; si es solo case se cotiza como en la tienda.
+  // Envío: gratis si lleva anillo. Solo case se cotiza con Dropi y ese flete entra en el total.
   const needsQuote = ship && lines.length > 0 && !hasRing && Boolean(departamento && ciudad);
   const quoteKey = needsQuote ? JSON.stringify({ items: lines, departamento, ciudad }) : "";
   const quoteKeyDebounced = useDebounced(quoteKey, 350);
@@ -378,6 +378,11 @@ export function ManualSaleForm({
     if (!looksLikeEmail(email)) missing.push("Correo para enviar la factura.");
   }
   if (link && total <= 0) missing.push("Un pedido en cero no necesita enlace.");
+  if (needsQuote && !freeShipping && !quote?.gratis) {
+    if (quoteError) missing.push(quoteError);
+    else if (!quote) missing.push("Espera la cotización de Dropi.");
+    else if (envio <= 0) missing.push("Dropi no devolvió un precio de envío.");
+  }
 
   const cta = paid
     ? `Registrar venta · ${formatMoney(total)}`
@@ -513,7 +518,11 @@ export function ManualSaleForm({
           ) : null}
           <button
             type="button"
-            disabled={busy || lines.length === 0 || quoting}
+            disabled={
+              busy ||
+              lines.length === 0 ||
+              (needsQuote && !freeShipping && !quote?.gratis && (quoting || !quote || Boolean(quoteError) || envio <= 0))
+            }
             onClick={() => void submit()}
             className="admin-cta sale-cta"
           >
@@ -818,9 +827,9 @@ export function ManualSaleForm({
                   <strong>Envío gratis.</strong> Lleva anillo.
                 </p>
               ) : !departamento || !ciudad ? (
-                <p>Elige la ciudad y cotizamos el envío del case.</p>
+                <p>Elige la ciudad y cotizamos el envío del case con Dropi.</p>
               ) : quoting ? (
-                <p>Cotizando el envío…</p>
+                <p>Cotizando el envío con Dropi…</p>
               ) : quoteError ? (
                 <p>{quoteError}</p>
               ) : quote?.gratis ? (
@@ -828,27 +837,31 @@ export function ManualSaleForm({
                   <strong>Envío gratis.</strong> Supera el monto de envío gratis.
                 </p>
               ) : quote && quote.opciones.length > 1 ? (
-                <div className="sale-carriers">
-                  {quote.opciones.map((item) => (
-                    <label key={`${item.carrier}-${item.service}`} className={option?.carrier === item.carrier ? "is-on" : ""}>
-                      <input
-                        type="radio"
-                        name="sale-carrier"
-                        checked={option?.carrier === item.carrier}
-                        onChange={() => setCarrier(item.carrier)}
-                      />
-                      <span>
-                        {item.carrierLabel}
-                        {item.deliveryEstimate ? <small>{item.deliveryEstimate}</small> : null}
-                      </span>
-                      <b>{formatMoney(item.totalPriceCop)}</b>
-                    </label>
-                  ))}
-                </div>
+                <>
+                  <div className="sale-carriers">
+                    {quote.opciones.map((item) => (
+                      <label key={`${item.carrier}-${item.service}`} className={option?.carrier === item.carrier ? "is-on" : ""}>
+                        <input
+                          type="radio"
+                          name="sale-carrier"
+                          checked={option?.carrier === item.carrier}
+                          onChange={() => setCarrier(item.carrier)}
+                        />
+                        <span>
+                          {item.carrierLabel}
+                          {item.deliveryEstimate ? <small>{item.deliveryEstimate}</small> : null}
+                        </span>
+                        <b>{formatMoney(item.totalPriceCop)}</b>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="sale-note">Precio de Dropi. Se suma al total para el pago.</p>
+                </>
               ) : quote ? (
                 <p>
                   <strong>{formatMoney(option?.totalPriceCop ?? quote.envioCop)}</strong>
-                  {option?.carrierLabel ? ` · ${option.carrierLabel}` : " · tarifa de envío"}
+                  {option?.carrierLabel ? ` · ${option.carrierLabel}` : ""}
+                  {" · Dropi. Se suma al total."}
                   {option?.deliveryEstimate ? ` · ${option.deliveryEstimate}` : ""}
                 </p>
               ) : null}
@@ -1082,7 +1095,9 @@ function SaleDone({
       <p className="sale-done-kicker">{isPaid ? "Pagado" : "Esperando pago"}</p>
       <p className="sale-done-number">{order.orderNumber}</p>
       <p className="sale-done-total">
-        {formatMoney(order.totals.total)} · {pieces} {pieces === 1 ? (onlyCases ? "case" : "pieza") : "piezas"} ·{" "}
+        {formatMoney(order.totals.total)}
+        {order.totals.shipping > 0 ? ` (incluye envío ${formatMoney(order.totals.shipping)})` : ""} · {pieces}{" "}
+        {pieces === 1 ? (onlyCases ? "case" : "pieza") : "piezas"} ·{" "}
         {MANUAL_PAY_LABEL[order.payment.method as ManualPayMethod] ?? order.payment.method}
       </p>
 

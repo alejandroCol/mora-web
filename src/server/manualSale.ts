@@ -1,5 +1,6 @@
 import { cartCount, discountOf, subtotalOf, totalsOf } from "@/commerce/cartMath";
 import { cartHasRing } from "@/commerce/lines";
+import { codigoDaneEnviaCiudad } from "@/lib/colombiaGeo";
 import {
   isLinkMethod,
   looksLikeEmail,
@@ -15,7 +16,7 @@ import {
 import { PROMO_PAY_GRACE_MS, type OrderPromo } from "@/commerce/promos";
 import { availableUnits, cartLinesError, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
 import { comboWithoutRingError } from "@/commerce/lines";
-import type { CartLine, CustomerSnapshot, MoraOrder, ShippingSnapshot } from "@/commerce/types";
+import type { CartLine, CustomerSnapshot, MoraOrder, ShippingQuoteOption, ShippingSnapshot } from "@/commerce/types";
 import { matiasIdentityDocumentId } from "@/invoices/identity";
 import { matiasIsConfigured } from "@/invoices";
 import {
@@ -29,11 +30,13 @@ import {
 } from "@/payments";
 import { orderEligibleForAddi } from "@/payments/addi";
 import { boldSessionForOrder } from "./checkoutSession";
+import { dropiConfigured, quoteDropi } from "./dropiClient";
+import { selectQuoteOption } from "./enviaClient";
 import { demandFromItems, listInventory } from "./inventory";
 import { createManualOrder, holdsStock, listPendingOrders, releaseExpiredCheckouts } from "./orders";
 import { ensurePricing } from "./pricing";
 import { livePromoNow } from "./promos";
-import { quoteShipping } from "./quoteShipping";
+import { loadCommerceSettings, quoteShipping } from "./quoteShipping";
 
 /** Venta en mano: sin envío. Mismo destino que siempre han tenido las ventas en punto. */
 const PICKUP_SHIPPING: ShippingSnapshot = {
@@ -98,7 +101,47 @@ export async function manualSaleContext(): Promise<ManualSaleContext> {
   };
 }
 
-/** Misma cotización que el checkout: gratis con anillo, cotizada si es solo case. */
+const dropiQuoteCache = new Map<string, { expiresAt: number; result: ManualQuote }>();
+
+/**
+ * Un case no sale gratis: el flete es el de Dropi y se suma al total que el cliente paga.
+ * El anillo sigue con envío gratis y no pasa por aquí.
+ */
+async function quoteCaseWithDropi(input: {
+  departamento: string;
+  ciudad: string;
+  subtotal: number;
+}): Promise<ManualQuote> {
+  if (!dropiConfigured()) bad("Falta el token de Dropi para cotizar el envío del case.");
+  const dane = codigoDaneEnviaCiudad(input.departamento, input.ciudad);
+  if (!dane) bad("No encontramos el código de esa ciudad.");
+  const settings = await loadCommerceSettings();
+  const declared = Math.max(1, Math.round(input.subtotal));
+  const cacheKey = ["dropi", dane, declared, settings.favoriteCarrier ?? ""].join("|");
+  const cached = dropiQuoteCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.result;
+
+  let opciones: ShippingQuoteOption[];
+  try {
+    opciones = await quoteDropi({ destinationDane: dane, declaredValue: declared });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Dropi no pudo cotizar el envío.";
+    bad(message);
+  }
+  if (!opciones.length) bad("Dropi no tiene cobertura para esa ciudad.");
+  const seleccionada = selectQuoteOption(opciones, settings.favoriteCarrier) ?? opciones[0];
+  const result: ManualQuote = {
+    envioCop: seleccionada.totalPriceCop,
+    gratis: false,
+    fuente: "dropi",
+    seleccionada,
+    opciones,
+  };
+  dropiQuoteCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, result });
+  return result;
+}
+
+/** Anillo: envío gratis. Solo case: flete de Dropi, que entra en el total a pagar. */
 export async function manualSaleQuote(input: {
   items?: CartLine[];
   departamento?: string;
@@ -110,13 +153,19 @@ export async function manualSaleQuote(input: {
   if (!input.departamento?.trim() || !input.ciudad?.trim()) {
     bad("Elige departamento y ciudad.");
   }
-  return quoteShipping({
+  if (cartHasRing(items)) {
+    return {
+      envioCop: 0,
+      gratis: true,
+      fuente: "estatico",
+      seleccionada: null,
+      opciones: [],
+    };
+  }
+  return quoteCaseWithDropi({
     departamento: input.departamento!,
     ciudad: input.ciudad!,
-    direccion: input.direccion?.trim() || "Por confirmar",
     subtotal: subtotalOf(items),
-    piezas: cartCount(items),
-    conAnillo: cartHasRing(items),
   });
 }
 
@@ -130,18 +179,28 @@ async function resolveShipping(
     bad("Completa departamento, ciudad y dirección del envío.");
   }
   // El servidor vuelve a cotizar: el valor del envío no viene del navegador.
-  const quote = await quoteShipping({
-    departamento: delivery.departamento,
-    ciudad: delivery.ciudad,
-    direccion: delivery.direccion,
-    nombre: `${customer.firstName} ${customer.lastName}`.trim(),
-    telefono: customer.phone,
-    subtotal: subtotalOf(items),
-    piezas: cartCount(items),
-    conAnillo: cartHasRing(items),
-  });
+  // Un case paga el flete de Dropi. Con anillo el envío sigue gratis.
+  const quote = cartHasRing(items)
+    ? await quoteShipping({
+        departamento: delivery.departamento,
+        ciudad: delivery.ciudad,
+        direccion: delivery.direccion,
+        nombre: `${customer.firstName} ${customer.lastName}`.trim(),
+        telefono: customer.phone,
+        subtotal: subtotalOf(items),
+        piezas: cartCount(items),
+        conAnillo: true,
+      })
+    : await quoteCaseWithDropi({
+        departamento: delivery.departamento,
+        ciudad: delivery.ciudad,
+        subtotal: subtotalOf(items),
+      });
   const selected =
     quote.opciones.find((option) => option.carrier === delivery.carrier) ?? quote.seleccionada;
+  if (!cartHasRing(items) && !delivery.free && (selected?.totalPriceCop ?? quote.envioCop) <= 0) {
+    bad("Dropi no devolvió un precio de envío.");
+  }
   const referencia = delivery.referencia?.trim();
   return {
     departamento: delivery.departamento,

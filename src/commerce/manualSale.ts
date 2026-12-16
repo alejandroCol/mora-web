@@ -3,6 +3,7 @@ import type {
   CartLine,
   OrderChannel,
   PaymentMethod,
+  ShippingFuente,
   ShippingQuoteOption,
 } from "./types";
 
@@ -135,7 +136,7 @@ export function manualDiscountOf(subtotal: number, manualCop: number, promoCop: 
 export type ManualQuote = {
   envioCop: number;
   gratis: boolean;
-  fuente: "heka" | "envia" | "estatico";
+  fuente: ShippingFuente;
   seleccionada: ShippingQuoteOption | null;
   opciones: ShippingQuoteOption[];
 };

@@ -34,6 +34,11 @@ export const KNOWN_FLAGS: { key: string; label: string; blurb: string }[] = [
     label: "Espíritus legendarios",
     blurb: "Vínculo muestra «Cambiar mi espíritu»: la persona canjea un código y recibe un espíritu legendario sin perder nivel ni progreso.",
   },
+  {
+    key: "morita",
+    label: "Morita",
+    blurb: "Morita: lectura semanal con IA en la Home de las apps.",
+  },
 ];
 
 const FLAG_KEY = /^[a-z][a-z0-9_]{1,39}$/;

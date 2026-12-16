@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { productPath } from "@/lib/catalog";
-import { RING_SIZES, aroundLabel, diameterLabel, type RingSizeRow } from "@/lib/ringSizes";
+import { RING_SIZES, aroundLabel, diameterLabel, ringSize, type RingSizeRow } from "@/lib/ringSizes";
 import {
   CARD_CORNER_MM,
   CARD_WIDTH_MM,
@@ -22,7 +22,8 @@ import "./medidor.css";
 
 const D_MIN = 14;
 const D_MAX = 25;
-const D_START = 18.3;
+/** Abre en la talla 8: un dedo índice corriente, no el más chico. */
+const D_START = ringSize(8)!.diameterMm;
 /** Hasta aquí de diferencia con la ficha se lee como «coincide». */
 const EXACT_MM = 0.15;
 /** Fuera de la tabla, pero tan cerca que la talla del borde aún sirve. */

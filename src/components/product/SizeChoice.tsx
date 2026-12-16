@@ -32,7 +32,6 @@ function SizeTable({ active }: { active: number }) {
       <thead>
         <tr className="text-[11px] text-[#8e8e93]">
           <th className="pb-1.5 pl-2 font-normal">Talla</th>
-          <th className="pb-1.5 font-normal">Por dentro</th>
           <th className="pb-1.5 pr-2 text-right font-normal">Contorno</th>
         </tr>
       </thead>
@@ -42,8 +41,7 @@ function SizeTable({ active }: { active: number }) {
           return (
             <tr key={row.size} className={on ? "bg-white" : ""}>
               <td className="rounded-l-lg py-1.5 pl-2 text-[14px] tabular-nums text-[#1d1d1f]">{row.size}</td>
-              <td className="py-1.5 text-[13px] tabular-nums text-[#1d1d1f]">{diameterLabel(row)}</td>
-              <td className="rounded-r-lg py-1.5 pr-2 text-right text-[13px] tabular-nums text-[#6e6e73]">{aroundLabel(row)}</td>
+              <td className="rounded-r-lg py-1.5 pr-2 text-right text-[13px] tabular-nums text-[#1d1d1f]">{aroundLabel(row)}</td>
             </tr>
           );
         })}
@@ -116,7 +114,7 @@ function SizeEquivalence({
         </>
       )}
       <p className="mt-2.5 px-2 text-[11px] leading-4 text-[#8e8e93]">
-        Medidas aproximadas, del anillo por dentro.
+        Contorno del dedo índice, en centímetros.
       </p>
     </div>
   );
@@ -197,7 +195,7 @@ export function SizeChoice({
                       blocked
                         ? `Talla ${item}, agotada`
                         : row
-                          ? `Talla ${item}, ${diameterLabel(row)} por dentro${note ? `, ${note}` : ""}`
+                          ? `Talla ${item}, ${aroundLabel(row)} de contorno${note ? `, ${note}` : ""}`
                           : `Talla ${item}${note ? `, ${note}` : ""}`
                     }
                     onClick={() => onSize(item)}

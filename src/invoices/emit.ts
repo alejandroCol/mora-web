@@ -53,15 +53,9 @@ function saleLines(order: MoraOrder): InvoiceLineInput[] {
     }))
     .filter((line) => line.gross > 0);
 
-  if (order.totals.shipping > 0) {
-    lines.push({
-      description: "Envío",
-      code: "ENVIO",
-      gross: Math.round(order.totals.shipping),
-    });
-  }
-
-  const payable = Math.round(order.totals.total);
+  // El flete se cobra en el pedido, pero no se factura.
+  const shipping = Math.max(0, Math.round(order.totals.shipping ?? 0));
+  const payable = Math.max(0, Math.round(order.totals.total) - shipping);
   const sum = lines.reduce((total, line) => total + line.gross, 0);
   if (sum <= 0 || sum === payable) return lines;
 

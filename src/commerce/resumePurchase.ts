@@ -42,41 +42,18 @@ export type ResumePurchaseRow = {
 };
 
 /**
- * Sacada del CRM el 14 de dic. de 2026. La tanda del 9 ya se envió; esta es gente
- * nueva de Ventas que eligió color, talla o forma de pago y no compró. Quien ya
- * recibió la plantilla sigue en `settings/resumePurchase` y no se repite.
+ * Sacada del CRM el 17 de dic. de 2026. La tanda del 14 ya se envió; esta es gente
+ * de Ventas de esta semana que eligió color o estaba armando el pedido y no compró.
+ * Quien ya recibió la plantilla sigue en `settings/resumePurchase` y no se repite.
+ * Fuera: quien ya pagó, quien solo pidió el precio, y quien escribió hace menos de
+ * un día (el vendedor sigue en ese chat).
  */
 export const RESUME_PURCHASE_RECIPIENTS: ResumePurchaseRecipient[] = [
-  { id: "573105705515", reason: "Rosa Perla; «sí, por Addi»; se le pidieron datos" },
-  { id: "573113450818", reason: "Eligió un color; se le pidieron datos" },
-  { id: "CO.3983788331772350", reason: "Quiere pagar con Sistecrédito; se le pidieron datos" },
-  { id: "573108109996", reason: "Eligió negro; preguntó las cuotas de Sistecrédito", greet: null },
-  { id: "573132250176", reason: "Eligió un modelo; se le pidieron datos", greet: null },
-  { id: "573203911557", reason: "Talla 8; dijo que confirmaba la compra al día siguiente" },
-  { id: "CO.1618936419422201", reason: "Pedido MORA-1112 cancelado; iba a pagar de contado o validar Addi" },
-  { id: "573208066515", reason: "Talla de joyería 5; preguntó cómo pagar" },
-  { id: "573214160483", reason: "Eligió Ultra plateado" },
-  { id: "CO.2678418259303338", reason: "Ultra plateado; preguntó si el medidor cuesta" },
-  { id: "573008118694", reason: "Talla 7 en dorado; no había y no eligió otro" },
-  { id: "573008749560", reason: "Talla 8; eligió dorado", greet: "Carolina" },
-  { id: "CO.1922616472231838", reason: "Talla 7; dijo que lo iba a analizar" },
-  { id: "573227631886", reason: "Eligió Rosa Perla" },
-  { id: "CO.1021466487100668", reason: "Eligió rosado" },
-  { id: "CO.1127800010258167", reason: "Eligió Rosa Perla" },
-  { id: "CO.2458367674909121", reason: "Eligió Rosa Perla", greet: null },
-  { id: "573023971311", reason: "Eligió rosado; preguntó el envío a Maicao", greet: null },
-  { id: "573117289756", reason: "Eligió rosado; talla de joyería 4 y 6", greet: null },
-  { id: "CO.1829782261639815", reason: "Eligió rosado; preguntó cómo mide el estrés" },
-  { id: "CO.2702649353502135", reason: "Eligió rosado; preguntó la talla" },
-  { id: "CO.1850594969474269", reason: "Busca el dorado", greet: null },
-  { id: "CO.2969822736729254", reason: "Eligió rosa; no sabe la talla", greet: null },
-  { id: "CO.2455065282004426", reason: "Preguntó si es contraentrega" },
-  { id: "573012770608", reason: "Le gustó el tamaño; preguntó por contraentrega", greet: null },
-  { id: "CO.2060957131283342", reason: "«En estos días te lo compro»" },
-  { id: "573246872686", reason: "Preguntó cómo saber la talla", greet: null },
-  { id: "CO.1037285895297966", reason: "Preguntó las tallas" },
-  { id: "CO.1520963936587392", reason: "Pidió ayuda con la talla" },
-  { id: "573146478035", reason: "Pro vs Ultra; cuál material es más resistente" },
+  { id: "573212402347", reason: "Eligió rosa; preguntó si Pro y Ultra cuestan igual", greet: null },
+  { id: "573183729238", reason: "Carrito; preguntó el tiempo a Chía, es un regalo" },
+  { id: "CO.4721235798109189", reason: "Eligió rosa" },
+  { id: "573045274801", reason: "Preguntó por el plateado; se le mostró Ultra Silver" },
+  { id: "573245026409", reason: "Eligió Rosa Perla" },
 ];
 
 /**

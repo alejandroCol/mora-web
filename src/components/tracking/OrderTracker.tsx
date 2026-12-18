@@ -6,6 +6,7 @@ import { type FormEvent, Suspense, useEffect, useRef, useState } from "react";
 import { BRAND } from "@/brand";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { CartLineVisual } from "@/components/cart/CartLineVisual";
+import type { CourtesyKind } from "@/commerce/courtesy";
 import { trackingSteps } from "@/commerce/orderMachine";
 import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/commerce/labels";
 import type { CatalogId, LineKind, OrderStatus, PaymentStatus } from "@/commerce/types";
@@ -55,6 +56,7 @@ type PublicOrder = {
   deliveredAt: number | null;
   purchaseEventId?: string | null;
   gift?: boolean;
+  courtesy?: CourtesyKind | null;
 };
 
 /** Compra del navegador solo en las primeras 24 h tras el pago; el servidor ya la envió. */
@@ -361,6 +363,7 @@ function OrderStatusCard({
     sizerStatus: order.sizerStatus,
     deliveryLabel: sales.mode === "presale" ? sales.deliveryLabel : undefined,
     gift: order.gift,
+    courtesy: order.courtesy,
   });
   const current = steps.findIndex((step) => !step.done);
   const sizerHeadline =
@@ -380,7 +383,7 @@ function OrderStatusCard({
         <div>
           <p className="kicker">{order.orderNumber}</p>
           <p className="mt-2 text-[1.35rem] tracking-[-0.03em] text-ink">
-            {order.gift && order.status === "paid" ? "Pedido confirmado" : ORDER_STATUS_LABEL[order.status]}
+            {(order.courtesy || order.gift) && order.status === "paid" ? "Pedido confirmado" : ORDER_STATUS_LABEL[order.status]}
           </p>
           <p className="mt-1 text-[13px] text-soft">
             {order.ciudad}

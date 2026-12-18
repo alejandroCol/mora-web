@@ -5473,6 +5473,21 @@ a.crm-ad-card.is-compact:hover {
 .oe-item > .oe-picker .sale-add,
 .sale-step > .oe-picker .sale-add { margin-top: 0.9rem; }
 
+.oe-ship-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.7rem;
+}
+.oe-ship-choices .sale-add { margin-top: 0; width: auto; }
+.oe-ship-choices .sale-add.is-on { background: #0e0d14; color: #fff; border-style: solid; }
+.oe-ship-warn {
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  background: #fff7e6;
+  color: #7a4b00;
+}
+
 .oe-foot-note {
   margin-top: 0.35rem;
   font-size: 12px;

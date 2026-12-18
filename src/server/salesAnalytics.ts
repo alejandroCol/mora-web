@@ -1,3 +1,4 @@
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { COLLECTIONS } from "@/commerce/paths";
 import { SOLD_STATUSES, type AnalyticsRing, type SalesAnalyticsPayload } from "@/commerce/salesAnalytics";
 import type { MoraOrder } from "@/commerce/types";
@@ -36,8 +37,8 @@ export async function loadSalesAnalytics(withExpenses: boolean): Promise<SalesAn
 
   const sales = snap.docs
     .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<MoraOrder, "id">) }) as MoraOrder)
-    // Cortesías no son venta: total en cero y no suman ingresos.
-    .filter((order) => !order.meta?.gift)
+    // Cortesías (regalo o garantía) no son venta: no suman ingresos.
+    .filter((order) => !isCourtesyOrder(order))
     .map((order) => ({
       id: order.id,
       d: bogotaDay.format(new Date(order.paidAt ?? order.createdAt ?? Date.now())),

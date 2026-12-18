@@ -1,5 +1,6 @@
 import { BRAND } from "@/brand";
 import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
+import { courtesyKind, courtesyLabel, isCourtesyOrder } from "@/commerce/courtesy";
 import { isLocalLeg } from "@/commerce/shipments";
 import { orderNeedsSize, sizeCopy, tallaPath } from "@/commerce/sizing";
 import { caseColor } from "@/lib/cases";
@@ -429,20 +430,29 @@ export async function sendPaidCustomerEmail(order: MoraOrder) {
   const sizeLink = withSizer
     ? `<p style="margin:22px 0 0;text-align:center;font-family:${FONT};font-size:13px;line-height:1.6;color:${SOFT}">¿Ya tienes tu talla? <a href="${escapeHtml(`${siteUrl()}${tallaPath(order.orderNumber)}`)}" style="color:${ACCENT};text-decoration:none;font-weight:500">Cuéntanos aquí</a></p>`
     : "";
-  const gift = order.meta?.gift === true;
+  const courtesy = courtesyKind(order);
   const html = shell({
-    preheader: gift
-      ? `Tu pedido está confirmado. Pedido ${order.orderNumber}.`
-      : `Tu pago quedó aprobado. Pedido ${order.orderNumber}.`,
-    kicker: "Pedido confirmado",
-    title: gift
-      ? "Tu pedido está confirmado"
-      : name
-        ? `¡Gracias, ${order.customer.firstName.trim()}!`
-        : "¡Gracias por tu compra!",
-    intro: gift
-      ? "Tu pedido está confirmado. Es un regalo, no tiene costo. Aquí tienes todo el detalle; guarda este correo para seguir cada paso."
-      : "Tu pago quedó aprobado y tu pedido está confirmado. Aquí tienes todo el detalle; guarda este correo para seguir cada paso.",
+    preheader:
+      courtesy === "warranty"
+        ? `Tu reposición por garantía está confirmada. Pedido ${order.orderNumber}.`
+        : courtesy === "gift"
+          ? `Tu pedido está confirmado. Pedido ${order.orderNumber}.`
+          : `Tu pago quedó aprobado. Pedido ${order.orderNumber}.`,
+    kicker: courtesy === "warranty" ? "Reposición confirmada" : "Pedido confirmado",
+    title:
+      courtesy === "warranty"
+        ? "Tu reposición está confirmada"
+        : courtesy === "gift"
+          ? "Tu pedido está confirmado"
+          : name
+            ? `¡Gracias, ${order.customer.firstName.trim()}!`
+            : "¡Gracias por tu compra!",
+    intro:
+      courtesy === "warranty"
+        ? "Confirmamos tu reposición por garantía de fábrica. No tiene costo. Aquí tienes todo el detalle; guarda este correo para seguir cada paso."
+        : courtesy === "gift"
+          ? "Tu pedido está confirmado. Es un regalo, no tiene costo. Aquí tienes todo el detalle; guarda este correo para seguir cada paso."
+          : "Tu pago quedó aprobado y tu pedido está confirmado. Aquí tienes todo el detalle; guarda este correo para seguir cada paso.",
     body: `${orderSummary(order, photos)}
       ${sectionTitle("Lo que sigue")}
       ${nextSteps(steps)}`,
@@ -451,7 +461,9 @@ export async function sendPaidCustomerEmail(order: MoraOrder) {
   });
   return sendResend(
     order.customer.email,
-    `¡Listo! Tu pedido ${order.orderNumber} está confirmado · ${EMAIL_BRAND}`,
+    courtesy === "warranty"
+      ? `Tu reposición ${order.orderNumber} está confirmada · ${EMAIL_BRAND}`
+      : `¡Listo! Tu pedido ${order.orderNumber} está confirmado · ${EMAIL_BRAND}`,
     html,
   );
 }
@@ -524,7 +536,7 @@ function refundHow(order: MoraOrder) {
 export async function sendCancelledCustomerEmail(order: MoraOrder) {
   const photos = await linePhotos(order.items);
   const name = firstNameOf(order);
-  const paid = !order.meta?.gift && (Boolean(order.paidAt) || order.payment.status === "approved");
+  const paid = !isCourtesyOrder(order) && (Boolean(order.paidAt) || order.payment.status === "approved");
   const hello = name ? `Hola, ${name}. ` : "";
   const refund = order.refund && order.refund.amountCop > 0 ? order.refund : null;
   const creditNote = refund?.creditNote?.status === "success";
@@ -648,18 +660,23 @@ export async function sendPaidStaffEmail(order: MoraOrder) {
         <tr><td style="padding:14px 18px;font-family:${FONT};font-size:14px;line-height:1.5;color:${INK}">Pidió <strong style="font-weight:500">medidor de tallas</strong>: primero sale el medidor y luego el anillo.</td></tr>
       </table>`
     : "";
+  const courtesy = courtesyLabel(order);
   const html = shell({
-    preheader: `${fullName} · ${formatMoney(order.totals.total)} · ${method}`,
-    kicker: "Nueva venta",
-    title: `Entró una venta de ${formatMoney(order.totals.total)}`,
-    intro: `${escapeHtml(fullName)} compró ${pieces} ${pieces === 1 ? "pieza" : "piezas"} con ${escapeHtml(method)}.`,
+    preheader: courtesy
+      ? `${courtesy} · ${fullName} · ${order.orderNumber}`
+      : `${fullName} · ${formatMoney(order.totals.total)} · ${method}`,
+    kicker: courtesy ? `Nuevo pedido · ${courtesy}` : "Nueva venta",
+    title: courtesy ? `Salió un pedido de ${courtesy.toLowerCase()}` : `Entró una venta de ${formatMoney(order.totals.total)}`,
+    intro: courtesy
+      ? `${escapeHtml(fullName)} recibe ${pieces} ${pieces === 1 ? "pieza" : "piezas"} sin costo (${courtesy.toLowerCase()}). No es una venta.`
+      : `${escapeHtml(fullName)} compró ${pieces} ${pieces === 1 ? "pieza" : "piezas"} con ${escapeHtml(method)}.`,
     body: `${sectionTitle("Cliente")}
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
         ${detailRow("Nombre", escapeHtml(fullName))}
         ${detailRow("Correo", `<a href="mailto:${escapeHtml(customer.email)}" style="color:${ACCENT};text-decoration:none">${escapeHtml(customer.email)}</a>`)}
         ${detailRow("Teléfono", wa ? `<a href="${escapeHtml(wa)}" style="color:${ACCENT};text-decoration:none">${escapeHtml(customer.phone)}</a>` : escapeHtml(customer.phone ?? ""))}
         ${customer.documentNumber ? detailRow("Documento", escapeHtml(`${customer.documentType ?? "CC"} ${customer.documentNumber}`)) : ""}
-        ${detailRow("Pago", escapeHtml(method))}
+        ${detailRow("Pago", escapeHtml(courtesy ?? method))}
       </table>
       ${sizerNote}
       <div style="height:24px;line-height:24px;font-size:0">&nbsp;</div>
@@ -669,7 +686,9 @@ export async function sendPaidStaffEmail(order: MoraOrder) {
   });
   return sendResend(
     staffRecipients(),
-    `Nueva venta ${order.orderNumber} · ${formatMoney(order.totals.total)} · ${EMAIL_BRAND}`,
+    courtesy
+      ? `${courtesy} ${order.orderNumber} · ${EMAIL_BRAND}`
+      : `Nueva venta ${order.orderNumber} · ${formatMoney(order.totals.total)} · ${EMAIL_BRAND}`,
     html,
     { replyTo: looksLikeEmail(customer.email ?? "") ? customer.email : undefined },
   );

@@ -1,3 +1,4 @@
+import type { CourtesyKind } from "./courtesy";
 import type { OrderStatus } from "./types";
 
 const FLOW: Record<OrderStatus, OrderStatus[]> = {
@@ -53,12 +54,18 @@ export function trackingSteps(order: {
   sizerStatus?: string | null;
   deliveryLabel?: string;
   gift?: boolean;
+  /** Pedido que no es venta. Gana sobre `gift` si vienen ambos. */
+  courtesy?: CourtesyKind | null;
 }): TrackingStep[] {
   const rank = order.status === "cancelled" ? -1 : RANK[order.status];
   const paid = rank >= RANK.paid;
-  const paidDescription = order.gift
-    ? "Tu pedido está confirmado. Es un regalo, no tiene costo."
-    : order.deliveryLabel
+  const courtesy: CourtesyKind | null = order.courtesy ?? (order.gift ? "gift" : null);
+  const paidDescription =
+    courtesy === "warranty"
+      ? "Tu reposición está confirmada. Es por garantía de fábrica, no tiene costo."
+      : courtesy === "gift"
+        ? "Tu pedido está confirmado. Es un regalo, no tiene costo."
+        : order.deliveryLabel
       ? `Tu pago quedó aprobado. Tu anillo llega el ${order.deliveryLabel}.`
       : "Tu pago quedó aprobado.";
 
@@ -73,7 +80,7 @@ export function trackingSteps(order: {
     },
     {
       key: "paid",
-      label: order.gift ? "Pedido confirmado" : "Pedido pagado",
+      label: courtesy ? "Pedido confirmado" : "Pedido pagado",
       description: paidDescription,
       done: paid,
     },

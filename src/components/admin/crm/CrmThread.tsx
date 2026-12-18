@@ -67,6 +67,7 @@ export function CrmThread({
   onSale,
   order,
   onUseInSale,
+  useInLabel = "Usar en venta",
   authorizedFetch,
 }: {
   conversation: WhatsAppConversation;
@@ -85,6 +86,8 @@ export function CrmThread({
   order?: MoraOrder | null;
   /** Con la venta abierta: pasa los datos de un mensaje del cliente a la venta. */
   onUseInSale?: (data: OrderData) => void;
+  /** Texto del botón de cada mensaje con datos: «Usar en venta» o «Usar en entrega». */
+  useInLabel?: string;
   authorizedFetch: (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -304,11 +307,11 @@ export function CrmThread({
               className="crm-chat-chip crm-chat-order"
               title={`${order.orderNumber} · ${ORDER_STATUS_LABEL[order.status]}`}
             >
-              Ver venta
+              {order.meta?.gift ? "Ver entrega" : "Ver venta"}
             </Link>
           ) : null}
           <button type="button" onClick={onSale} className="crm-chat-sale">
-            Venta
+            {creators ? "Enviar regalo" : "Venta"}
           </button>
           <button
             type="button"
@@ -499,7 +502,7 @@ export function CrmThread({
                   className="crm-use-sale"
                   onClick={() => onUseInSale(saleData.get(message.id)!)}
                 >
-                  Usar en venta
+                  {useInLabel}
                 </button>
               ) : null}
               <p className={`mt-1 text-[10px] ${message.direction === "out" ? "text-white/50" : "text-white/35"}`}>

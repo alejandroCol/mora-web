@@ -1,4 +1,5 @@
 import { formatMoney } from "@/lib/catalog";
+import { isCourtesyOrder } from "./courtesy";
 import type { MoraOrder, PaymentMethod, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
 import { isLocalDelivery, isLocalLeg, legFromShipping, ringsGuideId, sizerSent } from "./shipments";
@@ -24,7 +25,7 @@ const REFUND_HOW: Partial<Record<PaymentMethod, string>> = {
 export type JourneyState = "done" | "current" | "todo";
 
 export type JourneyStep = {
-  id: "paid" | "sizer" | "size" | "rings" | "delivered";
+  id: "paid" | "damaged" | "sizer" | "size" | "rings" | "delivered";
   title: string;
   state: JourneyState;
   /** Fecha del hito cuando ya pasó. */
@@ -103,12 +104,24 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       ? "Pago"
       : !paid
         ? "Esperando el pago"
-        : order.meta?.gift
+        : isCourtesyOrder(order)
           ? "Pedido confirmado"
           : "Pago recibido",
     state: paid ? "done" : "current",
     at: paid ? order.paidAt ?? timelineAt(order, "paid") : undefined,
   });
+
+  // Garantía: paso informativo, no bloquea el envío del anillo nuevo.
+  if (order.meta?.warranty) {
+    const damagedAt = order.meta.warranty.damagedReceivedAt;
+    steps.push({
+      id: "damaged",
+      title: "Anillo dañado",
+      state: damagedAt ? "done" : "todo",
+      at: damagedAt,
+      detail: damagedAt ? "Recibido" : "Pendiente de recibir",
+    });
+  }
 
   if (hasSizer) {
     steps.push({

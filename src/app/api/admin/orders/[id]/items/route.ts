@@ -10,6 +10,7 @@ type Ctx = { params: Promise<{ id: string }> };
 /**
  * Edita las piezas de una venta pagada: cambiar una pieza (la nueva sale del inventario,
  * la anterior vuelve) y añadir o quitar obsequios ($0, sí descuentan inventario).
+ * También corrige cómo salió el envío (`shipFlow`: talla → medidor, o medidor → anillo).
  * Solo super admin.
  */
 export async function POST(request: Request, ctx: Ctx) {
@@ -30,6 +31,7 @@ export async function POST(request: Request, ctx: Ctx) {
         swaps: Array.isArray(body.swaps) ? body.swaps : [],
         addBonus: Array.isArray(body.addBonus) ? body.addBonus : [],
         removeBonus: Array.isArray(body.removeBonus) ? body.removeBonus : [],
+        ...(body.shipFlow && typeof body.shipFlow === "object" ? { shipFlow: body.shipFlow } : {}),
       },
     });
     return Response.json({ ok: true, order });

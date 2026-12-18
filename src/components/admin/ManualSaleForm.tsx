@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
 import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
@@ -9,6 +10,7 @@ import { cartHasRing, isCaseLine, lineSwatch, lineUnitPrice } from "@/commerce/l
 import {
   isCreditMethod,
   isLinkMethod,
+  adminOrderPath,
   payLinkPath,
   looksLikeEmail,
   MANUAL_PAY_LABEL,
@@ -23,6 +25,7 @@ import {
 } from "@/commerce/manualSale";
 import { commerceLineLabel } from "@/commerce/sizing";
 import { cartLineKey, stockSku } from "@/commerce/sku";
+import type { GiftShipRequest } from "@/commerce/gifts";
 import type { CartLine, MoraOrder } from "@/commerce/types";
 import {
   catalog,
@@ -75,6 +78,7 @@ export function ManualSaleForm({
   onPeek,
   chatData,
   onSendChat,
+  gift = false,
   ref,
 }: {
   onClose: () => void;
@@ -98,6 +102,11 @@ export function ManualSaleForm({
   chatData?: ChatOrderData;
   /** Envía un texto al chat de esta venta. Devuelve el error, o "" si salió. */
   onSendChat?: (text: string) => Promise<string>;
+  /**
+   * Regalo con envío (desk de creadoras): sin pago, factura ni descuento. Crea un pedido en cero
+   * marcado como regalo; la guía se crea después, en Ventas.
+   */
+  gift?: boolean;
   ref?: React.Ref<ManualSaleHandle>;
 }) {
   // Venta desde un chat: casi siempre se envía y se paga por transferencia.
@@ -124,7 +133,8 @@ export function ManualSaleForm({
   const [documentNumber, setDocumentNumber] = useState(seed.documentNumber ?? "");
 
   // 3 · Entrega
-  const [ship, setShip] = useState(fromChat);
+  const [ship, setShip] = useState(fromChat || gift);
+  const [notifyEmail, setNotifyEmail] = useState(true);
   const [departamento, setDepartamento] = useState(seed.departamento ?? "");
   const [ciudad, setCiudad] = useState(seed.ciudad ?? "");
   const [direccion, setDireccion] = useState(seed.direccion ?? "");
@@ -306,7 +316,7 @@ export function ManualSaleForm({
   const { discountCop, promoApplied } = manualDiscountOf(subtotal, manualCop, promoCop);
 
   // Envío: gratis si lleva anillo. Solo case se cotiza con Dropi y ese flete entra en el total.
-  const needsQuote = ship && lines.length > 0 && !hasRing && Boolean(departamento && ciudad);
+  const needsQuote = !gift && ship && lines.length > 0 && !hasRing && Boolean(departamento && ciudad);
   const quoteKey = needsQuote ? JSON.stringify({ items: lines, departamento, ciudad }) : "";
   const quoteKeyDebounced = useDebounced(quoteKey, 350);
 
@@ -338,10 +348,10 @@ export function ManualSaleForm({
   const quoteError = needsQuote && quoted?.key === quoteKey ? quoted.error : undefined;
   const quoting = needsQuote && !quote && !quoteError;
   const option = quote?.opciones.find((item) => item.carrier === carrier) ?? quote?.seleccionada ?? null;
-  const envio = !ship || hasRing || freeShipping ? 0 : (option?.totalPriceCop ?? quote?.envioCop ?? 0);
+  const envio = gift || !ship || hasRing || freeShipping ? 0 : (option?.totalPriceCop ?? quote?.envioCop ?? 0);
   const total = Math.max(0, subtotal + envio - discountCop);
 
-  const link = !paid && isLinkMethod(method);
+  const link = !gift && !paid && isLinkMethod(method);
   const methodReady = (item: ManualPayMethod) =>
     !context ||
     (item === "bold"
@@ -363,7 +373,9 @@ export function ManualSaleForm({
   if (lines.length === 0) missing.push("Añade al menos un producto.");
   if (ship) {
     if (!firstName.trim()) missing.push("Nombre de quien recibe.");
-    if (digits(phone).length < 7) missing.push("Teléfono de quien recibe.");
+    if (digits(phone).length < 7 || (gift && digits(phone).length > 10)) {
+      missing.push(gift ? "Teléfono de 7 a 10 dígitos." : "Teléfono de quien recibe.");
+    }
     if (!departamento || !ciudad || !direccion.trim()) missing.push("Departamento, ciudad y dirección del envío.");
   }
   if (email.trim() && !looksLikeEmail(email)) missing.push("Revisa el correo.");
@@ -384,7 +396,9 @@ export function ManualSaleForm({
     else if (envio <= 0) missing.push("Dropi no devolvió un precio de envío.");
   }
 
-  const cta = paid
+  const cta = gift
+    ? "Crear regalo con envío"
+    : paid
     ? `Registrar venta · ${formatMoney(total)}`
     : link
       ? `Crear pedido y enlace · ${formatMoney(total)}`
@@ -395,6 +409,37 @@ export function ManualSaleForm({
     if (missing.length > 0) return;
     setBusy(true);
     setError("");
+    if (gift) {
+      const request: GiftShipRequest = {
+        items: lines,
+        customer: {
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: email.trim(),
+          phone: digits(phone),
+          documentNumber: digits(documentNumber),
+        },
+        shipping: { departamento, ciudad, direccion: direccion.trim(), referencia: referencia.trim() },
+        conversationId: initial?.conversationId,
+        notes: notes.trim(),
+        notifyEmail: Boolean(email.trim()) && notifyEmail,
+      };
+      try {
+        const res = await authorizedFetch("/api/admin/gifts/ship", {
+          method: "POST",
+          body: JSON.stringify(request),
+        });
+        const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+        if (!data.ok || !data.order) throw new Error(data.error || "No se pudo crear el regalo.");
+        setCreated({ order: data.order });
+        onCreated();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "No se pudo crear el regalo.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const payload: ManualSaleRequest = {
       items: lines,
       customer: {
@@ -455,6 +500,13 @@ export function ManualSaleForm({
   }
 
   if (created) {
+    if (gift) {
+      return (
+        <SaleShell onClose={onClose} title="Regalo con envío" docked={docked} peeking={peeking} onPeek={onPeek}>
+          <GiftShipDone order={created.order} onAnother={startOver} onClose={onClose} />
+        </SaleShell>
+      );
+    }
     return (
       <SaleShell onClose={onClose} title="Venta creada" docked={docked} peeking={peeking} onPeek={onPeek}>
         <SaleDone
@@ -475,7 +527,7 @@ export function ManualSaleForm({
   return (
     <SaleShell
       onClose={onClose}
-      title="Nueva venta"
+        title={gift ? "Regalo con envío" : "Nueva venta"}
       docked={docked}
       peeking={peeking}
       onPeek={onPeek}
@@ -483,16 +535,22 @@ export function ManualSaleForm({
         <>
           <dl className="sale-totals">
             <div>
-              <dt>Subtotal</dt>
+              <dt>{gift ? "Valor comercial" : "Subtotal"}</dt>
               <dd>{formatMoney(subtotal)}</dd>
             </div>
-            {discountCop > 0 ? (
+            {gift ? (
+              <div>
+                <dt>Regalo</dt>
+                <dd>{formatMoney(0)}</dd>
+              </div>
+            ) : null}
+            {!gift && discountCop > 0 ? (
               <div>
                 <dt>{promoApplied && promo ? `${promo.label} −${promo.percent} %` : "Descuento"}</dt>
                 <dd>−{formatMoney(discountCop)}</dd>
               </div>
             ) : null}
-            <div>
+            {gift ? null : <div>
               <dt>Envío</dt>
               <dd>
                 {!ship
@@ -505,7 +563,7 @@ export function ManualSaleForm({
                         ? "Gratis"
                         : formatMoney(envio)}
               </dd>
-            </div>
+            </div>}
           </dl>
           {error ? (
             <p className="sale-error" role="alert">
@@ -539,10 +597,19 @@ export function ManualSaleForm({
           data={chatData.data}
           form={{ firstName, lastName, phone, email, documentNumber, departamento, ciudad, direccion, referencia }}
           onFill={fill}
+          noun={gift ? "el regalo" : "la venta"}
         />
       ) : null}
 
-      <Step n={1} title="Productos" hint="Solo se puede añadir lo que hay en stock.">
+      <Step
+        n={1}
+        title="Productos"
+        hint={
+          gift
+            ? "Con talla sale del inventario al crear. Con medidor no descuenta hasta confirmar la talla."
+            : "Solo se puede añadir lo que hay en stock."
+        }
+      >
         <div className="sale-seg" role="tablist" aria-label="Producto">
           {catalog.map((item) => (
             <button
@@ -739,7 +806,11 @@ export function ManualSaleForm({
         ) : null}
       </Step>
 
-      <Step n={2} title="Cliente" hint="Con correo le llega la confirmación, igual que en la tienda.">
+      <Step
+        n={2}
+        title={gift ? "Quien recibe" : "Cliente"}
+        hint={gift ? "Nombre, celular y dirección. Sin eso no se puede hacer la guía." : "Con correo le llega la confirmación, igual que en la tienda."}
+      >
         <div className="sale-card sale-grid">
           <Field label="Nombre">
             <input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="off" />
@@ -764,16 +835,18 @@ export function ManualSaleForm({
               autoComplete="off"
             />
           </Field>
-          <Field label="Documento">
-            <select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
-              {DOCUMENT_TYPES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label={invoice || (link && isCreditMethod(method)) ? "Número" : "Número (opcional)"}>
+          {gift ? null : (
+            <Field label="Documento">
+              <select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
+                {DOCUMENT_TYPES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label={gift ? "Cédula (opcional)" : invoice || (link && isCreditMethod(method)) ? "Número" : "Número (opcional)"}>
             <input
               value={documentNumber}
               onChange={(event) => setDocumentNumber(event.target.value)}
@@ -784,15 +857,17 @@ export function ManualSaleForm({
         </div>
       </Step>
 
-      <Step n={3} title="Entrega">
-        <div className="sale-seg">
-          <button type="button" className={!ship ? "is-on" : ""} onClick={() => setShip(false)}>
-            Entrega en mano
-          </button>
-          <button type="button" className={ship ? "is-on" : ""} onClick={() => setShip(true)}>
-            Envío a domicilio
-          </button>
-        </div>
+      <Step n={3} title={gift ? "Dirección de envío" : "Entrega"}>
+        {gift ? null : (
+          <div className="sale-seg">
+            <button type="button" className={!ship ? "is-on" : ""} onClick={() => setShip(false)}>
+              Entrega en mano
+            </button>
+            <button type="button" className={ship ? "is-on" : ""} onClick={() => setShip(true)}>
+              Envío a domicilio
+            </button>
+          </div>
+        )}
         {ship ? (
           <>
             <div className="sale-card sale-geo">
@@ -819,7 +894,11 @@ export function ManualSaleForm({
               </div>
             </div>
 
-            <div className="sale-quote" aria-live="polite">
+            {gift ? (
+              <p className="sale-note">Envío sin costo. La guía se crea después, en Ventas.</p>
+            ) : null}
+
+            <div className="sale-quote" aria-live="polite" hidden={gift}>
               {lines.length === 0 ? (
                 <p>Añade productos para saber el envío.</p>
               ) : hasRing ? (
@@ -882,6 +961,31 @@ export function ManualSaleForm({
         )}
       </Step>
 
+      {gift ? (
+        <Step n={4} title="Aviso">
+          <p className="sale-note">
+            No suma como venta, no cobra ni factura. La guía se crea después en Ventas, con el pedido que
+            queda marcado como Regalo.
+          </p>
+          <label className={`sale-check is-card ${looksLikeEmail(email) ? "" : "is-off"}`}>
+            <input
+              type="checkbox"
+              checked={notifyEmail && looksLikeEmail(email)}
+              disabled={!looksLikeEmail(email)}
+              onChange={(event) => setNotifyEmail(event.target.checked)}
+            />
+            <span>
+              Enviar correo de confirmación
+              <small>{looksLikeEmail(email) ? "Le llega el pedido confirmado, como regalo." : "Escribe un correo para avisarle."}</small>
+            </span>
+          </label>
+          <div className="sale-card">
+            <Field label="Nota interna (opcional)">
+              <input value={notes} onChange={(event) => setNotes(event.target.value)} autoComplete="off" />
+            </Field>
+          </div>
+        </Step>
+      ) : (
       <Step n={4} title="Pago">
         <div className="sale-chips">
           {MANUAL_PAY_METHODS.map((item) => (
@@ -981,6 +1085,7 @@ export function ManualSaleForm({
           </Field>
         </div>
       </Step>
+      )}
     </SaleShell>
   );
 }
@@ -1174,6 +1279,54 @@ function SaleDone({
   );
 }
 
+/** Regalo con envío creado: queda en Ventas, donde se crea la guía. */
+function GiftShipDone({
+  order,
+  onAnother,
+  onClose,
+}: {
+  order: MoraOrder;
+  onAnother: () => void;
+  onClose: () => void;
+}) {
+  const pieces = cartCount(order.items);
+  const kit = order.items.some((item) => (item.sizing ?? "self") === "kit" && !item.sku);
+  return (
+    <div className="sale-done">
+      <p className="sale-done-kicker">Regalo</p>
+      <p className="sale-done-number">{order.orderNumber}</p>
+      <p className="sale-done-total">
+        {pieces} {pieces === 1 ? "pieza" : "piezas"} · {order.shipping.ciudad}
+      </p>
+      <ul className="sale-done-list">
+        <li>No suma como venta.</li>
+        <li>
+          {kit
+            ? "Lo que va con medidor descuenta stock cuando se confirme la talla."
+            : "Ya se descontó del inventario."}
+        </li>
+        <li>
+          {order.emails?.paidSentAt
+            ? `Le enviamos la confirmación a ${order.customer.email}.`
+            : "No se envió correo."}
+        </li>
+        <li>Falta la guía: créala en Ventas, en este pedido.</li>
+      </ul>
+      <div className="sale-done-actions">
+        <Link href={adminOrderPath(order.id)} className="admin-cta">
+          Crear guía en Ventas
+        </Link>
+        <button type="button" onClick={onAnother} className="order-soft-btn">
+          Otro regalo
+        </button>
+        <button type="button" onClick={onClose} className="order-soft-btn">
+          Listo
+        </button>
+      </div>
+    </div>
+  );
+}
+
 type ChatDataForm = {
   firstName: string;
   lastName: string;
@@ -1191,10 +1344,12 @@ function ChatDataCard({
   data,
   form,
   onFill,
+  noun = "la venta",
 }: {
   data: OrderData;
   form: ChatDataForm;
   onFill: (data: OrderData) => void;
+  noun?: string;
 }) {
   const same = (a: string, b?: string) => a.trim().toLowerCase() === (b ?? "").toLowerCase();
   const rows: { id: string; label: string; value: string; applied: boolean; data: OrderData }[] = [
@@ -1254,7 +1409,7 @@ function ChatDataCard({
       <section className="sale-step sale-chat">
         <h3>Del chat</h3>
         <p className="sale-hint">
-          Envíale «Datos del pedido». Cuando responda, sus datos aparecen aquí y los pasas a la venta con un toque.
+          Envíale «Datos del pedido». Cuando responda, sus datos aparecen aquí y los pasas a {noun} con un toque.
         </p>
       </section>
     );
@@ -1270,10 +1425,10 @@ function ChatDataCard({
             Usar todo
           </button>
         ) : (
-          <span className="sale-chat-done">Todo en la venta</span>
+          <span className="sale-chat-done">Todo en {noun}</span>
         )}
       </div>
-      <p className="sale-hint">Lo que escribió el cliente. Toca un dato para pasarlo a la venta.</p>
+      <p className="sale-hint">Lo que escribió. Toca un dato para pasarlo a {noun}.</p>
       <ul className="sale-card">
         {rows.map((row) => (
           <li key={row.id}>
@@ -1281,13 +1436,13 @@ function ChatDataCard({
               type="button"
               onClick={() => onFill(row.data)}
               className={`sale-chat-row ${row.applied ? "is-on" : ""}`}
-              title={row.applied ? "Ya está en la venta" : `Usar ${row.label.toLowerCase()}`}
+              title={row.applied ? `Ya está en ${noun}` : `Usar ${row.label.toLowerCase()}`}
             >
               <span className="sale-chat-text">
                 <small>{row.label}</small>
                 <strong>{row.value}</strong>
               </span>
-              <em className="sale-chat-use">{row.applied ? "✓ En la venta" : "Usar"}</em>
+              <em className="sale-chat-use">{row.applied ? `✓ En ${noun}` : "Usar"}</em>
             </button>
           </li>
         ))}

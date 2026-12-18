@@ -6,6 +6,7 @@ import type {
   AdsAudiencesState,
   AdsForeignAudience,
 } from "@/ads/types";
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { COLLECTIONS } from "@/commerce/paths";
 import type { AbandonedCart, MoraOrder } from "@/commerce/types";
 import type { MoraLead, WhatsAppConversation } from "@/growth/types";
@@ -208,7 +209,7 @@ function splitName(name: string) {
 }
 
 function isPaid(order: MoraOrder) {
-  return Boolean(order.paidAt) && order.status !== "cancelled";
+  return Boolean(order.paidAt) && order.status !== "cancelled" && !isCourtesyOrder(order);
 }
 
 /** Quién va en cada lista. Quien ya compró sale de las otras dos. */

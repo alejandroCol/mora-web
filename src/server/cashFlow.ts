@@ -4,6 +4,7 @@ import {
   type CashFlowOutRow,
   type CashFlowSalesRow,
 } from "@/commerce/finance";
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import { COLLECTIONS } from "@/commerce/paths";
 import { paymentFeeOf } from "@/commerce/rings";
@@ -42,7 +43,7 @@ async function soldOrdersIn(from: string, to: string): Promise<MoraOrder[]> {
     if (doc.data().paidAt && !paidIds.has(doc.id)) continue;
     seen.add(doc.id);
     if (!SOLD_STATUSES.includes(order.status)) continue;
-    if (order.meta?.gift) continue;
+    if (isCourtesyOrder(order)) continue;
     out.push(order);
   }
   return out;

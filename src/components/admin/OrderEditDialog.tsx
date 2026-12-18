@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
 import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
-import { BONUS_MAX_PER_LINE, type OrderEditRequest } from "@/commerce/orderEdit";
+import { BONUS_MAX_PER_LINE, type OrderEditRequest, type ShipFlowRequest } from "@/commerce/orderEdit";
+import { legFromShipping, ringsTrackingNumber } from "@/commerce/shipments";
 import { isAccessoryLine, lineSwatch, lineUnitPrice } from "@/commerce/lines";
-import { commerceLineLabel, isSizePending, PENDING_SIZE } from "@/commerce/sizing";
+import { commerceLineLabel, isSizePending, orderHasSizer, PENDING_SIZE } from "@/commerce/sizing";
 import { availableUnits, cartLineKey, stockSku } from "@/commerce/sku";
 import type { CartLine, InventoryDoc, MoraOrder, OrderItem } from "@/commerce/types";
 import {
@@ -23,6 +24,23 @@ type ProductPick = ModelId | "case" | "combo";
 type Fetcher = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
 const LOW_STOCK = 3;
+
+/** Estados en los que se puede corregir cómo salió el envío. */
+const SHIP_FLOW_STATUSES: MoraOrder["status"][] = ["paid", "sizer_transit", "in_transit"];
+
+const SIZER_TARGETS: { id: ShipFlowRequest["target"]; label: string }[] = [
+  { id: "sizer_transit", label: "Medidor en camino" },
+  { id: "sizer_delivered", label: "Medidor entregado, falta el anillo" },
+];
+const RINGS_TARGETS: { id: ShipFlowRequest["target"]; label: string }[] = [
+  { id: "paid", label: "Por enviar" },
+  { id: "in_transit", label: "En camino" },
+  { id: "delivered", label: "Entregado" },
+];
+
+function legHasGuide(leg: { hekaGuideId?: string; trackingNumber?: string } | undefined) {
+  return Boolean(leg?.hekaGuideId?.trim() || leg?.trackingNumber?.trim());
+}
 
 function skuOf(line: { kind?: string; modelId: string; finishId: string; size: number; sizing?: CartLine["sizing"] }) {
   return stockSku(line) ?? "";
@@ -54,6 +72,11 @@ export function OrderEditDialog({
   const [picking, setPicking] = useState<number | "bonus" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** Corregir el envío: qué se envió en realidad, hacia dónde queda el pedido, tallas y guía. */
+  const [flow, setFlow] = useState<ShipFlowRequest["to"] | null>(null);
+  const [flowTarget, setFlowTarget] = useState<ShipFlowRequest["target"] | null>(null);
+  const [flowSizes, setFlowSizes] = useState<Record<number, number>>({});
+  const [flowTracking, setFlowTracking] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -78,6 +101,64 @@ export function OrderEditDialog({
     };
   }, [authorizedFetch, reload]);
 
+  const flowRings = useMemo(
+    () => order.items.flatMap((item, index) => (isAccessoryLine(item) ? [] : [{ item, index }])),
+    [order.items],
+  );
+  const flowStatusOk = SHIP_FLOW_STATUSES.includes(order.status) && flowRings.length > 0;
+  const hasSizer = orderHasSizer(order.items);
+  const sizerLeg = order.shipments?.sizer;
+  const ringsLeg = order.shipments?.rings;
+  // La venta tenía talla y no hay guía de medidor: se puede decir que salió con medidor.
+  const canSizerFlow =
+    flowStatusOk && flowRings.every(({ item }) => item.size > 0) && !(hasSizer && legHasGuide(sizerLeg));
+  // Solo si ya salió (o hay guía de) el medidor. Si solo falta la talla, se pone en la venta.
+  const sizerPackageOut =
+    order.status === "sizer_transit" ||
+    order.status === "in_transit" ||
+    legHasGuide(sizerLeg) ||
+    Boolean(sizerLeg?.trackingNumber?.trim());
+  const canRingsFlow = flowStatusOk && hasSizer && sizerPackageOut;
+  /** Guía que se reutiliza: la del tramo de origen (la talla ya trae la de anillos; el medidor, la suya). */
+  const originLeg =
+    flow === "sizer"
+      ? ringsLeg ?? (hasSizer ? undefined : legFromShipping(order, "rings", "pending"))
+      : flow === "rings"
+        ? sizerLeg ?? legFromShipping(order, "sizer", "pending")
+        : undefined;
+  const reuseTracking =
+    flow === "sizer"
+      ? (ringsLeg?.trackingNumber?.trim() || (hasSizer ? "" : ringsTrackingNumber(order))) || ""
+      : flow === "rings"
+        ? originLeg?.trackingNumber?.trim() || ""
+        : "";
+  const reuseGuide = legHasGuide(originLeg);
+  const effectiveTarget: ShipFlowRequest["target"] | null =
+    flow === null
+      ? null
+      : flowTarget && (flow === "sizer" ? flowTarget.startsWith("sizer") : !flowTarget.startsWith("sizer"))
+        ? flowTarget
+        : flow === "sizer"
+          ? "sizer_transit"
+          : reuseGuide
+            ? "in_transit"
+            : "paid";
+  const trackingNeeded = flow === "sizer" ? !reuseTracking : flow === "rings" && effectiveTarget !== "paid" && !reuseTracking;
+  /** Anillos que aún no tienen talla (contando los cambios de pieza del borrador). */
+  const flowUnsized =
+    flow === "rings"
+      ? flowRings.flatMap(({ item, index }) => {
+          const swap = swaps[index];
+          const line = swap ?? item;
+          if (line.size) return [];
+          return [{ item: { ...item, ...line, qty: item.qty }, index }];
+        })
+      : [];
+  const flowReady =
+    flow === null ||
+    (flowUnsized.every(({ index }) => (flowSizes[index] ?? 0) > 0) &&
+      (!trackingNeeded || flowTracking.trim().length > 0));
+
   /** Lo que este borrador saca (+) o devuelve (−) del inventario, por referencia. */
   const pending = useMemo(() => {
     const net: Record<string, number> = {};
@@ -95,8 +176,18 @@ export function OrderEditDialog({
       if (item) bump(item.sku, -item.qty);
     }
     for (const line of bonus) bump(skuOf(line), line.qty);
+    // «Ese paquete lleva el anillo»: cada talla elegida sale del inventario.
+    if (flow === "rings") {
+      for (const [raw, size] of Object.entries(flowSizes)) {
+        const item = order.items[Number(raw)];
+        const swap = swaps[Number(raw)];
+        if (item && size > 0 && !swap?.size) {
+          bump(skuOf({ ...(swap ?? item), size, sizing: "self" }), item.qty);
+        }
+      }
+    }
     return net;
-  }, [bonus, order.items, removing, swaps]);
+  }, [bonus, flow, flowSizes, order.items, removing, swaps]);
 
   /** Libres para elegir ahora, contando lo que ya va en el borrador. */
   function left(sku: string) {
@@ -106,7 +197,7 @@ export function OrderEditDialog({
 
   const outCount = Object.values(pending).reduce((sum, qty) => sum + Math.max(0, qty), 0);
   const backCount = Object.values(pending).reduce((sum, qty) => sum + Math.max(0, -qty), 0);
-  const changes = Object.keys(swaps).length + removing.length + bonus.length;
+  const changes = Object.keys(swaps).length + removing.length + bonus.length + (flow ? 1 : 0);
   const bonusValue = bonus.reduce((sum, line) => sum + lineUnitPrice(line) * line.qty, 0);
 
   function addBonus(line: CartLine) {
@@ -128,14 +219,34 @@ export function OrderEditDialog({
     );
   }
 
+  function pickFlow(next: ShipFlowRequest["to"]) {
+    setFlow((current) => (current === next ? null : next));
+    setFlowTarget(null);
+    setFlowSizes({});
+    setFlowTracking("");
+    setError("");
+  }
+
   async function save() {
-    if (busy || changes === 0) return;
+    if (busy || changes === 0 || !flowReady) return;
     setBusy(true);
     setError("");
     const body: OrderEditRequest = {
       swaps: Object.entries(swaps).map(([index, line]) => ({ index: Number(index), line })),
       addBonus: bonus,
       removeBonus: removing,
+      ...(flow && effectiveTarget
+        ? {
+            shipFlow: {
+              to: flow,
+              target: effectiveTarget,
+              sizes: flowUnsized.map(({ index }) => ({ index, size: flowSizes[index] })),
+              ...(trackingNeeded || (flow === "rings" && !reuseTracking && flowTracking.trim())
+                ? { trackingNumber: flowTracking.trim() }
+                : {}),
+            },
+          }
+        : {}),
     };
     try {
       const res = await authorizedFetch(`/api/admin/orders/${order.id}/items`, {
@@ -331,6 +442,136 @@ export function OrderEditDialog({
               </button>
             )}
           </section>
+
+          {canSizerFlow || canRingsFlow ? (
+            <section className="sale-step">
+              <h3>
+                <span aria-hidden>3</span>
+                Corregir el envío
+              </h3>
+              <p className="sale-hint">
+                Úsalo si el paquete que ya salió no lleva lo que dice la venta. Si solo te dieron la talla, ponla en la venta.
+              </p>
+              <div className="oe-ship-choices">
+                {canSizerFlow ? (
+                  <button
+                    type="button"
+                    className={`sale-add ${flow === "sizer" ? "is-on" : ""}`}
+                    aria-pressed={flow === "sizer"}
+                    onClick={() => pickFlow("sizer")}
+                  >
+                    Salió el medidor, no el anillo
+                  </button>
+                ) : null}
+                {canRingsFlow ? (
+                  <button
+                    type="button"
+                    className={`sale-add ${flow === "rings" ? "is-on" : ""}`}
+                    aria-pressed={flow === "rings"}
+                    onClick={() => pickFlow("rings")}
+                  >
+                    Salió el anillo, no el medidor
+                  </button>
+                ) : null}
+              </div>
+
+              {flow === "sizer" ? (
+                <p className="sale-hint">
+                  La talla se conserva y el inventario no cambia. Lo siguiente es enviar el anillo.
+                </p>
+              ) : null}
+              {flow === "rings" ? (
+                <p className="sale-hint">
+                  El pedido deja de llevar medidor. La talla que elijas sale del inventario.
+                </p>
+              ) : null}
+
+              {flow && effectiveTarget ? (
+                <div className="oe-picker">
+                  <div className="sale-seg" role="tablist" aria-label="Cómo queda el envío">
+                    {(flow === "sizer" ? SIZER_TARGETS : RINGS_TARGETS).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={effectiveTarget === item.id}
+                        className={effectiveTarget === item.id ? "is-on" : ""}
+                        onClick={() => setFlowTarget(item.id)}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {flowUnsized.map(({ item, index }) => {
+                    const product = products[item.modelId as ModelId];
+                    const picked = flowSizes[index] ?? 0;
+                    return (
+                      <div key={`${item.key}-${index}`}>
+                        <p className="sale-label">
+                          Talla · <strong>{commerceLineLabel({ ...item, size: 0, sizing: "kit", qty: item.qty })}</strong>
+                        </p>
+                        <div className="sale-sizes">
+                          {(product?.sizes ?? []).map((size) => {
+                            const sku = skuOf({ ...item, size, sizing: "self" });
+                            const free = left(sku) + (picked === size ? item.qty : 0);
+                            return (
+                              <button
+                                key={size}
+                                type="button"
+                                disabled={free < item.qty}
+                                onClick={() => setFlowSizes((current) => ({ ...current, [index]: size }))}
+                                className={`sale-size ${picked === size ? "is-on" : ""}`}
+                                aria-pressed={picked === size}
+                                title={stock && free < item.qty ? "Agotada" : undefined}
+                              >
+                                {size}
+                                {stock && free < item.qty ? <small>agotada</small> : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {reuseGuide ? (
+                    <p className="sale-note oe-ship-warn">
+                      Se reutiliza la guía{reuseTracking ? ` ${reuseTracking}` : ""}. Esa guía se creó para el otro
+                      contenido; el equipo decide reutilizarla.
+                    </p>
+                  ) : null}
+                  {originLeg?.status === "delivered" &&
+                  (effectiveTarget === "in_transit" || effectiveTarget === "sizer_transit") ? (
+                    <p className="sale-note oe-ship-warn">
+                      Esa guía ya figura entregada. Al actualizar el rastreo, el pedido puede pasar a entregado.
+                    </p>
+                  ) : null}
+
+                  {trackingNeeded || (flow === "rings" && !reuseTracking) ? (
+                    <div className="sale-card">
+                      <label className="sale-field">
+                        <span>
+                          {flow === "sizer"
+                            ? "Guía del medidor"
+                            : trackingNeeded
+                              ? "Guía del anillo"
+                              : "Guía del anillo (opcional)"}
+                        </span>
+                        <input
+                          value={flowTracking}
+                          onChange={(event) => setFlowTracking(event.target.value)}
+                          placeholder="Número de guía"
+                          inputMode="text"
+                          autoComplete="off"
+                        />
+                      </label>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
         </div>
 
         <footer className="sale-foot">
@@ -358,12 +599,20 @@ export function OrderEditDialog({
           ) : null}
           <button
             type="button"
-            disabled={busy || changes === 0 || !stock}
+            disabled={busy || changes === 0 || !stock || !flowReady}
             onClick={() => void save()}
             className="admin-cta sale-cta"
           >
             {busy ? <span className="btn-spin" aria-hidden /> : null}
-            {busy ? "Guardando…" : changes === 0 ? "Sin cambios" : "Guardar cambios"}
+            {busy
+              ? "Guardando…"
+              : changes === 0
+                ? "Sin cambios"
+                : !flowReady
+                  ? flowUnsized.some(({ index }) => !(flowSizes[index] > 0))
+                    ? "Falta la talla"
+                    : "Falta la guía"
+                  : "Guardar cambios"}
           </button>
         </footer>
       </div>

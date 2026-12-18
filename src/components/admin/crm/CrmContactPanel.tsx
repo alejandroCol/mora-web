@@ -376,7 +376,7 @@ export function CrmContactPanel({
           <div className="flex items-center justify-between">
             <p className="text-[11px] text-white/35">Regalos</p>
             <button type="button" onClick={onGift} className="text-[11px] text-white/40">
-              Registrar regalo
+              Regalo en mano
             </button>
           </div>
           {gifts.length ? (

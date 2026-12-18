@@ -3,8 +3,10 @@ import { after } from "next/server";
 import { COLLECTIONS, DOCS, ORDER_SEQ_START, PENDING_TTL_MS } from "@/commerce/paths";
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
+import { courtesyKind } from "@/commerce/courtesy";
 import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
-import { inventorySku, lineToOrderItem } from "@/commerce/sku";
+import { GIFT_MAX_PER_LINE } from "@/commerce/gifts";
+import { cartLinesError, inventorySku, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
 import { orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import { isLocalLeg, legFromShipping, sizerSent } from "@/commerce/shipments";
 import {
@@ -27,7 +29,7 @@ import type {
 } from "@/commerce/types";
 import { isInstagramConversationId } from "@/crm/channel";
 import { isModelId, products, type FinishId } from "@/lib/catalog";
-import { isAccessoryLine } from "@/commerce/lines";
+import { comboWithoutRingError, isAccessoryLine } from "@/commerce/lines";
 import { adminDb } from "@/lib/firebaseAdmin";
 import {
   consumeInTransaction,
@@ -498,6 +500,448 @@ export async function createGiftOrder(input: {
     order.emails = emails;
   }
   return order;
+}
+
+function giftBad(message: string): never {
+  throw Object.assign(new Error(message), { status: 400 });
+}
+
+function giftText(value: unknown, max: number) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+/**
+ * Regalo con envío: se crea como una venta pagada en cero y marcada `meta.gift`, para que la
+ * guía salga después, en Ventas, por el camino de siempre. No es una venta: no suma estadísticas,
+ * no registra compra en Meta, no factura y no marca el chat como vendido.
+ *
+ * Inventario: las piezas con talla salen ya. El anillo con medidor no descuenta hasta
+ * `confirmOrderSizes`, igual que una venta. El regalo EN MANO es `GiftRecord` (server/gifts.ts).
+ */
+export async function createGiftShipment(input: {
+  items: CartLine[];
+  customer: Partial<CustomerSnapshot>;
+  shipping: Partial<ShippingSnapshot>;
+  conversationId?: string;
+  notes?: string;
+  createdBy: string;
+  /** Manda el correo de pedido confirmado (solo si hay correo). */
+  notifyEmail?: boolean;
+}): Promise<MoraOrder> {
+  await Promise.all([releaseExpiredCheckouts().catch(() => undefined), ensurePricing()]);
+
+  const merged = new Map<string, CartLine>();
+  for (const raw of Array.isArray(input.items) ? input.items : []) {
+    if (!raw || !(raw.qty > 0)) continue;
+    const line = normalizeCartLine(raw);
+    const current = merged.get(line.key);
+    merged.set(line.key, current ? { ...current, qty: current.qty + line.qty } : line);
+  }
+  const lines = [...merged.values()];
+  if (lines.length === 0) giftBad("Añade al menos una pieza.");
+  const invalid = cartLinesError(lines) ?? comboWithoutRingError(lines);
+  if (invalid) giftBad(invalid);
+  if (lines.some((line) => line.qty > GIFT_MAX_PER_LINE)) {
+    giftBad(`Máximo ${GIFT_MAX_PER_LINE} unidades por referencia.`);
+  }
+
+  const firstName = giftText(input.customer?.firstName, 80);
+  const lastName = giftText(input.customer?.lastName, 80);
+  const phone = giftText(input.customer?.phone, 30);
+  const phoneDigits = phone.replace(/\D/g, "");
+  const email = giftText(input.customer?.email, 120).toLowerCase();
+  const documentNumber = giftText(input.customer?.documentNumber, 20).replace(/\D/g, "");
+  const departamento = giftText(input.shipping?.departamento, 80);
+  const ciudad = giftText(input.shipping?.ciudad, 80);
+  const direccion = giftText(input.shipping?.direccion, 200);
+  const referencia = giftText(input.shipping?.referencia, 200);
+  if (!firstName) giftBad("Falta el nombre de quien recibe.");
+  if (phoneDigits.length < 7 || phoneDigits.length > 10) giftBad("El teléfono debe tener entre 7 y 10 dígitos.");
+  if (!departamento || !ciudad || !direccion) giftBad("Faltan departamento, ciudad y dirección.");
+  if (email && !looksLikeEmail(email)) giftBad("Ese correo no sirve.");
+
+  const db = adminDb();
+  const orderItems = lines.map(lineToOrderItem);
+  // Kit sin talla no tiene referencia de stock: no suma demanda hasta confirmar la talla.
+  const demand = demandBySku(lines);
+  await consumeWithoutReservation(db, demand);
+
+  const now = Date.now();
+  const ref = db.collection(COLLECTIONS.orders).doc();
+  let orderNumber: string;
+  try {
+    orderNumber = await nextOrderNumber(db);
+  } catch (error) {
+    await restoreUnits(db, demand).catch(() => undefined);
+    throw error;
+  }
+  const conversationId = giftText(input.conversationId, 120) || undefined;
+  const notes = giftText(input.notes, 300);
+  const order: MoraOrder = {
+    id: ref.id,
+    orderNumber,
+    status: "paid",
+    channel: !conversationId
+      ? "manual"
+      : isInstagramConversationId(conversationId)
+        ? "instagram"
+        : "whatsapp",
+    payment: { method: "efectivo", status: "approved", reference: "Regalo" },
+    customer: {
+      firstName,
+      lastName,
+      email,
+      phone,
+      ...(documentNumber ? { documentType: "CC", documentNumber } : {}),
+    },
+    shipping: {
+      departamento,
+      ciudad,
+      direccion,
+      envioCop: 0,
+      fuente: "estatico",
+      ...(referencia ? { referencia } : {}),
+    },
+    items: orderItems,
+    // Subtotal al precio comercial, descuento total: la guía declara el valor real.
+    totals: totalsOf(orderItems, 0, orderItems.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)),
+    timeline: [
+      { status: "awaiting_payment", at: now, by: input.createdBy },
+      { status: "paid", at: now, by: input.createdBy, note: "Regalo con envío" },
+    ],
+    meta: { gift: true, offerCode: "Regalo" },
+    createdAt: now,
+    updatedAt: now,
+    paidAt: now,
+    createdBy: input.createdBy,
+    ...(notes ? { notes } : {}),
+    ...(conversationId ? { conversationId } : {}),
+  };
+
+  try {
+    await ref.set(order);
+    await db.collection(COLLECTIONS.orderNumbers).doc(orderNumber).set({ orderId: ref.id, createdAt: now });
+  } catch (error) {
+    await restoreUnits(db, demand).catch(() => undefined);
+    await ref.delete().catch(() => undefined);
+    throw error;
+  }
+
+  if (conversationId) {
+    // Sin `status: "sold"`: un regalo no cierra la venta del chat.
+    await updateConversation(conversationId, {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+    }).catch(() => undefined);
+    const { addCrmNote } = await import("./crm");
+    await addCrmNote({
+      phone: conversationId,
+      text: `Regalo ${order.orderNumber}`,
+      by: input.createdBy,
+      byName: "Regalos",
+      kind: "system",
+    }).catch(() => undefined);
+  }
+
+  if (email && input.notifyEmail) {
+    const sent = await sendPaidCustomerEmail(order).catch((error) => {
+      console.error("[email regalo]", error);
+      return null;
+    });
+    if (sent?.ok) {
+      const emails = { paidSentAt: Date.now() };
+      await ref.set({ emails, updatedAt: Date.now() }, { merge: true }).catch(() => undefined);
+      order.emails = emails;
+    }
+  }
+  return order;
+}
+
+type WarrantyActor = { uid: string; name?: string };
+
+function warrantyFail(message: string, status = 400): never {
+  throw Object.assign(new Error(message), { status });
+}
+
+/** Anillos vendidos de la venta (sin cases, combos ni obsequios), juntos por referencia. */
+function warrantyRingLines(order: MoraOrder, picks?: { index: number; qty: number }[]): CartLine[] {
+  const sold = order.items.flatMap((item, index) =>
+    item.bonus || isAccessoryLine(item) || !isModelId(item.modelId) ? [] : [{ item, index }],
+  );
+  const units = sold.reduce((sum, row) => sum + Math.max(0, Math.round(row.item.qty || 0)), 0);
+  let chosen = sold.map((row) => ({ item: row.item, qty: Math.max(0, Math.round(row.item.qty || 0)) }));
+  if (picks && picks.length > 0) {
+    const byIndex = new Map<number, number>();
+    for (const pick of picks) {
+      const index = Number(pick?.index);
+      const qty = Math.round(Number(pick?.qty) || 0);
+      const row = sold.find((entry) => entry.index === index);
+      if (!row || qty < 1) warrantyFail("Elige qué anillo se repone.");
+      if (qty > Math.max(1, Math.round(row.item.qty || 1))) warrantyFail("Esa cantidad no está en la venta.");
+      const next = (byIndex.get(index) ?? 0) + qty;
+      if (next > Math.max(1, Math.round(row.item.qty || 1))) warrantyFail("Esa cantidad no está en la venta.");
+      byIndex.set(index, next);
+    }
+    chosen = sold
+      .filter((row) => byIndex.has(row.index))
+      .map((row) => ({ item: row.item, qty: byIndex.get(row.index) ?? 0 }));
+  } else if (units > 1) {
+    warrantyFail("Elige qué anillo se repone.");
+  }
+  const merged = new Map<string, CartLine>();
+  for (const { item, qty } of chosen) {
+    if (qty <= 0) continue;
+    const line = normalizeCartLine({
+      key: "",
+      kind: "ring",
+      modelId: item.modelId,
+      finishId: item.finishId,
+      size: 0,
+      sizing: "kit",
+      qty,
+    });
+    const current = merged.get(line.key);
+    merged.set(line.key, current ? { ...current, qty: current.qty + qty } : line);
+  }
+  return [...merged.values()];
+}
+
+/** Por qué esta venta no admite garantía, o null. */
+function warrantyParentIssue(order: MoraOrder): string | null {
+  if (courtesyKind(order)) return "Un regalo o una garantía no abre otra garantía.";
+  if (order.status !== "delivered") return "La garantía se abre sobre una venta entregada.";
+  if (!order.items.some((item) => !item.bonus && !isAccessoryLine(item) && isModelId(item.modelId))) {
+    return "Esta venta no tiene anillos.";
+  }
+  if (
+    !order.shipping.direccion?.trim() ||
+    !order.shipping.ciudad?.trim() ||
+    !order.shipping.departamento?.trim() ||
+    !order.customer.phone?.trim()
+  ) {
+    return "Faltan dirección, ciudad, departamento o teléfono en la venta. No se puede guiar.";
+  }
+  return null;
+}
+
+/**
+ * Garantía de fábrica: abre un pedido hijo en cero que repone los anillos de una venta entregada.
+ * Nace pagado y con anillos con medidor sin talla, así que primero sale el medidor (guía nueva) y
+ * luego el anillo de reposición. El anillo nuevo descuenta inventario al confirmar la talla
+ * (`confirmOrderSizes`), igual que cualquier kit. No es una venta: sin estadísticas, Meta, factura
+ * ni chat vendido. El anillo dañado NO vuelve al inventario.
+ */
+export async function createFactoryWarranty(input: {
+  orderId: string;
+  actor: WarrantyActor;
+  /** Qué anillos reponer. Si la venta tiene uno solo, se puede omitir. */
+  lines?: { index: number; qty: number }[];
+}): Promise<{ order: MoraOrder; parent: MoraOrder }> {
+  await Promise.all([releaseExpiredCheckouts().catch(() => undefined), ensurePricing()]);
+  const db = adminDb();
+  const parentRef = orderRef(db, input.orderId);
+
+  const first = await getOrder(input.orderId);
+  if (!first) warrantyFail("Pedido no encontrado.", 404);
+  const issue = warrantyParentIssue(first);
+  if (issue) warrantyFail(issue, 409);
+
+  // Antes de la transacción: si ésta falla se pierde un número, no queda un hijo a medias.
+  const orderNumber = await nextOrderNumber(db);
+  const childRef = db.collection(COLLECTIONS.orders).doc();
+  const now = Date.now();
+  const by = input.actor.uid;
+
+  const { child, parent } = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(parentRef);
+    if (!snap.exists) warrantyFail("Pedido no encontrado.", 404);
+    const current = serializeOrder(snap.id, snap.data()!);
+    const recheck = warrantyParentIssue(current);
+    if (recheck) warrantyFail(recheck, 409);
+    const openId = current.meta?.warrantyOrderId;
+    if (openId) {
+      const open = await tx.get(orderRef(db, openId));
+      const openStatus = open.exists ? String(open.data()?.status ?? "") : "cancelled";
+      if (openStatus !== "cancelled" && openStatus !== "delivered") {
+        warrantyFail("Esta venta ya tiene una garantía.", 409);
+      }
+    }
+
+    const items = warrantyRingLines(current, input.lines).map(lineToOrderItem);
+    if (items.some((item) => !item.unitPrice || item.sku)) {
+      warrantyFail("La garantía tiene que salir sin talla, para mandar el medidor primero.", 409);
+    }
+    const customer = current.customer;
+    const shipping = current.shipping;
+    const conversationId = current.conversationId;
+    const built: MoraOrder = {
+      id: childRef.id,
+      orderNumber,
+      status: "paid",
+      channel: !conversationId
+        ? "manual"
+        : isInstagramConversationId(conversationId)
+          ? "instagram"
+          : "whatsapp",
+      payment: { method: "efectivo", status: "approved", reference: "Garantía" },
+      customer: {
+        firstName: customer.firstName,
+        lastName: customer.lastName,
+        email: customer.email ?? "",
+        phone: customer.phone,
+        ...(customer.documentType ? { documentType: customer.documentType } : {}),
+        ...(customer.documentNumber ? { documentNumber: customer.documentNumber } : {}),
+      },
+      shipping: {
+        departamento: shipping.departamento,
+        ciudad: shipping.ciudad,
+        direccion: shipping.direccion,
+        envioCop: 0,
+        fuente: shipping.fuente ?? "estatico",
+        ...(shipping.referencia ? { referencia: shipping.referencia } : {}),
+      },
+      items,
+      // Subtotal al precio comercial, descuento total: la guía declara el valor real.
+      totals: totalsOf(items, 0, items.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)),
+      notes: `Garantía de fábrica de ${current.orderNumber}. Primero el medidor; la talla se confirma después.`,
+      timeline: [
+        { status: "awaiting_payment", at: now, by },
+        { status: "paid", at: now, by, note: `Garantía de ${current.orderNumber}` },
+      ],
+      meta: { warranty: { parentOrderId: current.id }, offerCode: "Garantía" },
+      createdAt: now,
+      updatedAt: now,
+      paidAt: now,
+      createdBy: by,
+      ...(conversationId ? { conversationId } : {}),
+    };
+    const parentTimeline = [
+      ...current.timeline,
+      { status: current.status, at: now, by, note: `Garantía ${orderNumber}` },
+    ];
+    tx.set(childRef, built);
+    tx.set(db.collection(COLLECTIONS.orderNumbers).doc(orderNumber), { orderId: childRef.id, createdAt: now });
+    tx.update(parentRef, {
+      "meta.warrantyOrderId": childRef.id,
+      "meta.warrantyDamagedAt": FieldValue.delete(),
+      timeline: parentTimeline,
+      updatedAt: now,
+    });
+    return {
+      child: built,
+      parent: {
+        ...current,
+        meta: { ...current.meta, warrantyOrderId: childRef.id, warrantyDamagedAt: undefined },
+        timeline: parentTimeline,
+        updatedAt: now,
+      } as MoraOrder,
+    };
+  });
+
+  if (parent.conversationId) {
+    const { addCrmNote } = await import("./crm");
+    await addCrmNote({
+      phone: parent.conversationId,
+      text: `Garantía ${child.orderNumber} de ${parent.orderNumber}`,
+      by,
+      byName: input.actor.name || "Garantías",
+      kind: "system",
+    }).catch(() => undefined);
+  }
+
+  const email = child.customer.email.trim();
+  if (email && looksLikeEmail(email)) {
+    const sent = await sendPaidCustomerEmail(child).catch((error) => {
+      console.error("[email garantía]", error);
+      return null;
+    });
+    if (sent?.ok) {
+      const emails = { paidSentAt: Date.now() };
+      await childRef.set({ emails, updatedAt: Date.now() }, { merge: true }).catch(() => undefined);
+      child.emails = emails;
+    }
+  }
+  return { order: child, parent };
+}
+
+/**
+ * El anillo dañado llegó. Se llama desde la venta original o desde el hijo; escribe la fecha una
+ * sola vez. No bloquea el envío del anillo nuevo. El anillo dañado no vuelve al inventario.
+ */
+export async function markWarrantyRingReceived(input: {
+  orderId: string;
+  actor: WarrantyActor;
+}): Promise<{ order: MoraOrder; child: MoraOrder; parent: MoraOrder | null }> {
+  const db = adminDb();
+  const asked = await getOrder(input.orderId);
+  if (!asked) warrantyFail("Pedido no encontrado.", 404);
+  const childId = asked.meta?.warranty ? asked.id : asked.meta?.warrantyOrderId;
+  if (!childId) warrantyFail("Este pedido no tiene garantía.", 409);
+  const childRef = orderRef(db, childId);
+
+  const { child, parent } = await db.runTransaction(async (tx) => {
+    const childSnap = await tx.get(childRef);
+    if (!childSnap.exists) warrantyFail("No encontramos la garantía.", 404);
+    const current = serializeOrder(childSnap.id, childSnap.data()!);
+    const parentId = current.meta?.warranty?.parentOrderId;
+    if (!parentId) warrantyFail("Este pedido no es una garantía.", 409);
+    if (current.status === "cancelled") warrantyFail("Esa garantía está cancelada.", 409);
+    const parentRef = orderRef(db, parentId);
+    const parentSnap = await tx.get(parentRef);
+    const parentCurrent = parentSnap.exists ? serializeOrder(parentSnap.id, parentSnap.data()!) : null;
+    if (current.meta?.warranty?.damagedReceivedAt) {
+      return { child: current, parent: parentCurrent };
+    }
+
+    const now = Date.now();
+    const by = input.actor.uid;
+    const childTimeline = [
+      ...current.timeline,
+      { status: current.status, at: now, by, note: "Anillo dañado recibido" },
+    ];
+    tx.update(childRef, {
+      "meta.warranty.damagedReceivedAt": now,
+      timeline: childTimeline,
+      updatedAt: now,
+    });
+    let nextParent = parentCurrent;
+    if (parentCurrent) {
+      const parentTimeline = [
+        ...parentCurrent.timeline,
+        {
+          status: parentCurrent.status,
+          at: now,
+          by,
+          note: `Anillo dañado recibido · garantía ${current.orderNumber}`,
+        },
+      ];
+      tx.update(parentRef, {
+        "meta.warrantyDamagedAt": now,
+        timeline: parentTimeline,
+        updatedAt: now,
+      });
+      nextParent = {
+        ...parentCurrent,
+        meta: { ...parentCurrent.meta, warrantyDamagedAt: now },
+        timeline: parentTimeline,
+        updatedAt: now,
+      };
+    }
+    return {
+      child: {
+        ...current,
+        meta: {
+          ...current.meta,
+          warranty: { ...current.meta!.warranty!, damagedReceivedAt: now },
+        },
+        timeline: childTimeline,
+        updatedAt: now,
+      } as MoraOrder,
+      parent: nextParent,
+    };
+  });
+
+  return { order: asked.id === child.id ? child : (parent ?? asked), child, parent };
 }
 
 /** Une el chat con el pedido. Con el pago adentro, el chat queda como vendido. */
@@ -1290,6 +1734,7 @@ export function publicOrderView(order: MoraOrder) {
     deliveredAt: order.deliveredAt ?? null,
     purchaseEventId: order.meta?.purchaseEventId ?? null,
     gift: order.meta?.gift === true,
+    courtesy: courtesyKind(order),
   };
 }
 

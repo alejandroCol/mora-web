@@ -7,8 +7,9 @@ import {
   type OrderEditRequest,
 } from "@/commerce/orderEdit";
 import { COLLECTIONS } from "@/commerce/paths";
+import { planShipFlow } from "@/commerce/shipFlow";
 import { sizerSent } from "@/commerce/shipments";
-import { commerceLineLabel, isSizePending } from "@/commerce/sizing";
+import { commerceLineLabel, isSizePending, orderHasSizer } from "@/commerce/sizing";
 import {
   availableUnits,
   cartLineKey,
@@ -175,7 +176,56 @@ export async function editOrderItems(input: {
     const snap = await tx.get(ref);
     if (!snap.exists) fail("Pedido no encontrado.", 404);
     const order = serializeOrder(snap.id, snap.data()!);
-    const plan = planOrderEdit(order, input.body);
+    const body = input.body;
+    const shipFlow = body.shipFlow;
+    const hasEdits =
+      (body.swaps?.length ?? 0) > 0 || (body.addBonus?.length ?? 0) > 0 || (body.removeBonus?.length ?? 0) > 0;
+    const now = Date.now();
+
+    // Con `shipFlow`, primero los cambios de pieza (si hay) y luego el envío sobre esos ítems.
+    // Sin cambios de pieza no se llama a `planOrderEdit` (exige al menos una nota).
+    let items = order.items;
+    let net = new Map<string, number>();
+    let notes: string[] = [];
+    let sized = false;
+    let removed: number[] = [];
+    if (hasEdits || !shipFlow) {
+      const edit = planOrderEdit(order, body);
+      items = edit.items;
+      net = edit.net;
+      notes = [edit.note];
+      sized = edit.sized;
+      removed = (body.removeBonus ?? []).map(Number);
+    } else {
+      const blocker = orderEditBlocker(order);
+      if (blocker) fail(blocker, 409);
+    }
+
+    const flow = shipFlow
+      ? planShipFlow(
+          { ...order, items },
+          {
+            ...shipFlow,
+            // `index` llega según el pedido guardado; al quitar obsequios las posiciones corren.
+            sizes: (Array.isArray(shipFlow.sizes) ? shipFlow.sizes : [])
+              .filter((entry) => entry && !removed.includes(Number(entry.index)))
+              .map((entry) => ({
+                ...entry,
+                index: Number(entry.index) - removed.filter((gone) => gone < Number(entry.index)).length,
+              })),
+          },
+          now,
+          orderHasSizer(order.items),
+        )
+      : null;
+    if (flow) {
+      items = flow.items;
+      notes.push(flow.note);
+      sized = sized || flow.sized;
+      for (const [sku, qty] of flow.net) net.set(sku, (net.get(sku) ?? 0) + qty);
+      for (const [sku, qty] of net) if (qty === 0) net.delete(sku);
+    }
+    const plan = { items, net, note: notes.join(" · "), sized };
 
     const refs = [...plan.net.keys()].map((sku) => inventoryRef(db, sku));
     const stock = await Promise.all(refs.map((item) => tx.get(item)));
@@ -189,7 +239,6 @@ export async function editOrderItems(input: {
       }
     });
 
-    const now = Date.now();
     for (const [sku, qty] of plan.net) {
       tx.set(
         inventoryRef(db, sku),
@@ -201,7 +250,7 @@ export async function editOrderItems(input: {
     const timeline = [
       ...order.timeline,
       {
-        status: order.status,
+        status: flow?.status ?? order.status,
         at: now,
         by: input.actor.uid,
         note: `Venta editada${input.actor.name ? ` por ${input.actor.name}` : ""}: ${plan.note}`.slice(0, 600),
@@ -209,22 +258,49 @@ export async function editOrderItems(input: {
     ];
     // Antes de despachar, lo alistado ya no es lo que va en la caja.
     const beforeDispatch = order.status === "paid" || order.status === "sizer_transit";
-    tx.set(
-      ref,
-      {
-        items: plan.items,
-        timeline,
-        updatedAt: now,
-        ...(beforeDispatch && order.alistar ? { alistar: FieldValue.delete() } : {}),
-        // Con la talla nueva, los anillos se alistan desde cero (como al poner la talla).
-        ...(beforeDispatch && plan.sized && order.enCurso ? { enCurso: FieldValue.delete() } : {}),
-      },
-      { merge: true },
-    );
+    const dropMarks = Boolean(flow) || beforeDispatch;
+    const del = FieldValue.delete();
+    // `update` (no `set` con merge): `shipments` se reemplaza entero y el tramo viejo desaparece.
+    const patch: Record<string, unknown> = {
+      items: plan.items,
+      timeline,
+      updatedAt: now,
+      ...(dropMarks && order.alistar ? { alistar: del } : {}),
+      // Con la talla nueva, los anillos se alistan desde cero (como al poner la talla).
+      ...((flow || (beforeDispatch && plan.sized)) && order.enCurso ? { enCurso: del } : {}),
+    };
+    if (flow) {
+      patch.status = flow.status;
+      patch.shipments = flow.shipments;
+      for (const [field, value] of Object.entries(flow.shipping)) {
+        patch[`shipping.${field}`] = value === undefined ? del : value;
+      }
+      patch.dispatchedAt = flow.dispatchedAt === null ? del : flow.dispatchedAt;
+      patch.deliveredAt = flow.deliveredAt === null ? del : flow.deliveredAt;
+      for (const key of flow.clearEmails) patch[`emails.${key}`] = del;
+    }
+    tx.update(ref, patch);
+
     const next: MoraOrder = { ...order, items: plan.items, timeline, updatedAt: now };
-    if (beforeDispatch) {
-      delete next.alistar;
-      if (plan.sized) delete next.enCurso;
+    if (dropMarks) delete next.alistar;
+    if (flow || (beforeDispatch && plan.sized)) delete next.enCurso;
+    if (flow) {
+      next.status = flow.status;
+      next.shipments = flow.shipments;
+      next.shipping = { ...order.shipping };
+      for (const [field, value] of Object.entries(flow.shipping)) {
+        const shipping = next.shipping as Record<string, unknown>;
+        if (value === undefined) delete shipping[field];
+        else shipping[field] = value;
+      }
+      if (flow.dispatchedAt === null) delete next.dispatchedAt;
+      else next.dispatchedAt = flow.dispatchedAt;
+      if (flow.deliveredAt === null) delete next.deliveredAt;
+      else next.deliveredAt = flow.deliveredAt;
+      if (order.emails) {
+        next.emails = { ...order.emails };
+        for (const key of flow.clearEmails) delete next.emails[key];
+      }
     }
     return next;
   });

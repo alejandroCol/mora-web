@@ -9,6 +9,7 @@ import type {
   AdsReport,
   CampaignRow,
 } from "@/ads/types";
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { COLLECTIONS } from "@/commerce/paths";
 import type { MoraOrder } from "@/commerce/types";
 import type { WhatsAppConversation } from "@/growth/types";
@@ -117,7 +118,7 @@ function fromMeta(order: MoraOrder) {
 }
 
 function isPaid(order: MoraOrder | undefined): order is MoraOrder {
-  return Boolean(order?.paidAt) && order?.status !== "cancelled" && order?.meta?.gift !== true;
+  return Boolean(order?.paidAt) && order?.status !== "cancelled" && !(order && isCourtesyOrder(order));
 }
 
 type CrmByAd = Map<string, AdsOutcome>;

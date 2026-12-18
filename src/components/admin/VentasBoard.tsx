@@ -15,6 +15,8 @@ import type {
   RefundPreview,
   ShippingQuoteOption,
 } from "@/commerce/types";
+import { courtesyLabel } from "@/commerce/courtesy";
+import { isAccessoryLine } from "@/commerce/lines";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { isPrivilegedRole } from "@/commerce/roles";
 import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
@@ -251,6 +253,7 @@ export function VentasBoard() {
     run: () => Promise<void>;
   } | null>(null);
   const [editing, setEditing] = useState<MoraOrder | null>(null);
+  const [warrantyPick, setWarrantyPick] = useState<MoraOrder | null>(null);
 
   /** La respuesta del servidor entra a la lista ya, sin esperar la recarga. */
   const putOrder = useCallback((order: MoraOrder) => {
@@ -715,6 +718,76 @@ export function VentasBoard() {
     askSure(order, "¿Guardar la talla?", "El pedido sigue con esa talla.", "Sí, guardar", () => saveSizes(order, sizes));
   }
 
+  /** Abre otro pedido en el cajón (la garantía o su venta original). */
+  async function openOrder(id: string) {
+    setHekaError("");
+    try {
+      const res = await authorizedFetch(`/api/admin/orders/${encodeURIComponent(id)}`);
+      const data = (await res.json()) as { ok?: boolean; error?: string; order?: MoraOrder };
+      if (!data.ok || !data.order) throw new Error(data.error);
+      setSelected(data.order);
+      setTracking(pendingGuideFor(data.order));
+    } catch (error) {
+      setHekaError(error instanceof Error && error.message ? error.message : "No se pudo abrir el pedido.");
+    }
+  }
+
+  async function createWarranty(order: MoraOrder, lines?: { index: number; qty: number }[]) {
+    const res = await authorizedFetch(`/api/admin/orders/${order.id}/warranty`, {
+      method: "POST",
+      body: JSON.stringify(lines ? { lines } : {}),
+    });
+    const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder; parent?: MoraOrder };
+    if (!data.ok || !data.order) throw new Error(data.error || "No se pudo crear la garantía.");
+    if (data.parent) putOrder(data.parent);
+    setSelected(data.order);
+    setTracking(pendingGuideFor(data.order));
+    setHekaError("");
+    setWarrantyPick(null);
+    void load();
+  }
+
+  function askWarranty(order: MoraOrder) {
+    const units = order.items.reduce(
+      (sum, item) => sum + (!item.bonus && !isAccessoryLine(item) ? Math.max(0, Math.round(item.qty || 0)) : 0),
+      0,
+    );
+    if (units > 1) {
+      setWarrantyPick(order);
+      return;
+    }
+    const ring = order.items.find((item) => !item.bonus && !isAccessoryLine(item));
+    askSure(
+      order,
+      "¿Crear garantía de fábrica?",
+      `Repone ${ring ? commerceLineLabel({ ...ring, qty: 1 }) : "el anillo"} en un pedido en cero. Primero sale el medidor; si ya sabes la talla, la pones en la garantía. No cuenta como venta. El anillo dañado no vuelve al inventario.`,
+      "Sí, crear garantía",
+      () => createWarranty(order),
+    );
+  }
+
+  function askWarrantyReceived(order: MoraOrder) {
+    askSure(
+      order,
+      "¿Marcar el anillo dañado como recibido?",
+      "Queda anotado en la venta y en la garantía. No frena el envío del anillo nuevo y no vuelve al inventario.",
+      "Sí, recibido",
+      async () => {
+        const res = await authorizedFetch(`/api/admin/orders/${order.id}/warranty/received`, { method: "POST" });
+        const data = (await res.json()) as {
+          ok: boolean;
+          error?: string;
+          child?: MoraOrder;
+          parent?: MoraOrder | null;
+        };
+        if (!data.ok || !data.child) throw new Error(data.error || "No se pudo marcar el anillo dañado.");
+        putOrder(data.child);
+        if (data.parent) putOrder(data.parent);
+        void load();
+      },
+    );
+  }
+
   function askFollow(order: MoraOrder, action: FollowUpAction) {
     const who = order.customer.firstName.trim() || "el cliente";
     const copy: Record<FollowUpAction, [string, string, string, boolean]> = {
@@ -1020,6 +1093,18 @@ export function VentasBoard() {
           onEnCurso={() => askEnCurso(selectedFresh)}
           onEnCamino={() => askEnCamino(selectedFresh, tracking)}
           onSize={(sizes) => askSize(selectedFresh, sizes)}
+          linkedNumber={
+            orders.find(
+              (item) =>
+                item.id === (selectedFresh.meta?.warranty?.parentOrderId ?? selectedFresh.meta?.warrantyOrderId),
+            )?.orderNumber ?? ""
+          }
+          linkedStatus={
+            orders.find((item) => item.id === selectedFresh.meta?.warrantyOrderId)?.status ?? ""
+          }
+          onWarranty={() => askWarranty(selectedFresh)}
+          onWarrantyReceived={() => askWarrantyReceived(selectedFresh)}
+          onOpenOrder={(id) => void openOrder(id)}
           onEdit={
             canRefund && !orderEditBlocker(selectedFresh) ? () => setEditing(selectedFresh) : undefined
           }
@@ -1096,6 +1181,14 @@ export function VentasBoard() {
           danger
           onClose={() => setAsk(null)}
           onConfirm={() => confirmStatus(ask.order, "cancelled")}
+        />
+      ) : null}
+
+      {warrantyPick ? (
+        <WarrantyPickDialog
+          order={warrantyPick}
+          onClose={() => setWarrantyPick(null)}
+          onConfirm={(lines) => createWarranty(warrantyPick, lines)}
         />
       ) : null}
 
@@ -1384,6 +1477,101 @@ function ConfirmDialog({
       >
         <Spin on={running} />
         {confirmLabel}
+      </button>
+      <button
+        type="button"
+        disabled={running}
+        onClick={onClose}
+        className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)] disabled:opacity-40"
+      >
+        Volver
+      </button>
+    </Sheet>
+  );
+}
+
+/** Venta con más de un anillo: se elige cuáles se reponen. */
+function WarrantyPickDialog({
+  order,
+  onClose,
+  onConfirm,
+}: {
+  order: MoraOrder;
+  onClose: () => void;
+  onConfirm: (lines: { index: number; qty: number }[]) => Promise<void>;
+}) {
+  const rings = order.items.flatMap((item, index) =>
+    item.bonus || isAccessoryLine(item) ? [] : [{ item, index, max: Math.max(1, Math.round(item.qty || 1)) }],
+  );
+  const [qty, setQty] = useState<Record<number, number>>({});
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const lines = rings
+    .map((row) => ({ index: row.index, qty: qty[row.index] ?? 0 }))
+    .filter((row) => row.qty > 0);
+
+  async function run() {
+    if (lines.length === 0) {
+      setError("Elige qué anillo se repone.");
+      return;
+    }
+    setRunning(true);
+    setError("");
+    try {
+      await onConfirm(lines);
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "No se pudo crear la garantía.");
+      setRunning(false);
+    }
+  }
+
+  return (
+    <Sheet busy={running} onClose={onClose}>
+      <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">{order.orderNumber}</p>
+      <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">¿Qué anillo se repone?</h2>
+      <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+        Pedido en cero. Primero sale el medidor. No cuenta como venta. El anillo dañado no vuelve al inventario.
+      </p>
+      <ul className="mt-4 space-y-2">
+        {rings.map((row) => {
+          const current = qty[row.index] ?? 0;
+          return (
+            <li key={row.index} className="flex items-center justify-between gap-3 text-[14px]">
+              <span>{commerceLineLabel(row.item)}</span>
+              <span className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="h-8 w-8 rounded-full bg-[var(--admin-field)]"
+                  disabled={running || current <= 0}
+                  onClick={() => setQty((prev) => ({ ...prev, [row.index]: Math.max(0, current - 1) }))}
+                  aria-label="Quitar uno"
+                >
+                  −
+                </button>
+                <output className="w-4 text-center">{current}</output>
+                <button
+                  type="button"
+                  className="h-8 w-8 rounded-full bg-[var(--admin-field)]"
+                  disabled={running || current >= row.max}
+                  onClick={() => setQty((prev) => ({ ...prev, [row.index]: Math.min(row.max, current + 1) }))}
+                  aria-label="Añadir uno"
+                >
+                  +
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {error ? <p className="order-error">{error}</p> : null}
+      <button
+        type="button"
+        disabled={running}
+        onClick={() => void run()}
+        className="admin-cta mt-5 h-11 w-full disabled:opacity-40"
+      >
+        <Spin on={running} />
+        Crear garantía
       </button>
       <button
         type="button"
@@ -1850,7 +2038,7 @@ function OrderCard({
               {order.shipping.ciudad || "Sin ciudad"} · {ORDER_CHANNEL_LABEL[order.channel]}
             </p>
             <p className="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--admin-muted)]">
-              <span>{order.meta?.gift ? "Regalo" : PAYMENT_METHOD_LABEL[order.payment.method]}</span>
+              <span>{courtesyLabel(order) ?? PAYMENT_METHOD_LABEL[order.payment.method]}</span>
               <span>·</span>
               <span>{when ?? ago(order.updatedAt)}</span>
               {latestGuide ? (
@@ -2307,6 +2495,92 @@ function FollowUpCard({
   );
 }
 
+/** Venta entregada, que no es regalo ni garantía, con al menos un anillo: admite garantía de fábrica. */
+function canOpenWarranty(order: MoraOrder) {
+  return (
+    order.status === "delivered" &&
+    !courtesyLabel(order) &&
+    order.items.some((item) => !item.bonus && !isAccessoryLine(item))
+  );
+}
+
+/**
+ * Garantía de fábrica. En la venta original: crear, ver la garantía y marcar el anillo dañado.
+ * En la garantía: enlace a la venta y el mismo botón. Los botones son del super admin.
+ */
+function WarrantyCard({
+  order,
+  linkedNumber,
+  linkedStatus,
+  busy,
+  canManage,
+  onCreate,
+  onReceived,
+  onOpen,
+}: {
+  order: MoraOrder;
+  linkedNumber: string;
+  linkedStatus: string;
+  busy: string;
+  canManage: boolean;
+  onCreate: () => void;
+  onReceived: () => void;
+  onOpen: (id: string) => void;
+}) {
+  const parentId = order.meta?.warranty?.parentOrderId;
+  const childId = order.meta?.warrantyOrderId;
+  const damagedAt = order.meta?.warranty?.damagedReceivedAt;
+  const warrantyClosed = linkedStatus === "delivered" || linkedStatus === "cancelled";
+  // Si la garantía no está en la lista, el servidor decide si se puede abrir otra.
+  const open = parentId ? order.status !== "cancelled" : Boolean(childId) && !warrantyClosed;
+  const eligible =
+    !parentId && canManage && canOpenWarranty(order) && (!childId || warrantyClosed || linkedStatus === "");
+  if (!parentId && !childId && !eligible) return null;
+
+  // El hijo lo trae en su meta. La venta original guarda la fecha de la garantía abierta, no la del historial.
+  const received = parentId ? Boolean(damagedAt) : Boolean(order.meta?.warrantyDamagedAt);
+
+  return (
+    <section className="mt-4 rounded-2xl bg-[var(--admin-field)] p-4 text-[13px]">
+      <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">Garantía</p>
+      {parentId ? (
+        <button type="button" onClick={() => onOpen(parentId)} className="order-step-link mt-2">
+          Ver venta original{linkedNumber ? ` ${linkedNumber}` : ""}
+        </button>
+      ) : null}
+      {childId ? (
+        <button type="button" onClick={() => onOpen(childId)} className="order-step-link mt-2">
+          Ver garantía{linkedNumber ? ` ${linkedNumber}` : ""}
+        </button>
+      ) : null}
+      {childId && order.status === "cancelled" ? (
+        <p className="mt-2 text-[12px] text-amber-900">
+          Esta venta está cancelada y su garantía sigue abierta.
+        </p>
+      ) : null}
+      {open && canManage && !(parentId && order.status === "cancelled") ? (
+        received ? (
+          <p className="mt-2 text-[var(--admin-muted)]">Anillo dañado recibido</p>
+        ) : (
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={onReceived}
+            className="order-soft-btn mt-3"
+          >
+            Llegó el anillo dañado
+          </button>
+        )
+      ) : null}
+      {eligible ? (
+        <button type="button" disabled={Boolean(busy)} onClick={onCreate} className="order-soft-btn mt-3">
+          Crear garantía de fábrica
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 function OrderDrawer({
   order,
   tracking,
@@ -2327,6 +2601,11 @@ function OrderDrawer({
   onEnCamino,
   onSize,
   onEdit,
+  linkedNumber,
+  linkedStatus,
+  onWarranty,
+  onWarrantyReceived,
+  onOpenOrder,
 }: {
   order: MoraOrder;
   tracking: string;
@@ -2348,6 +2627,12 @@ function OrderDrawer({
   onSize: (sizes: { index: number; size: number }[]) => void;
   /** Solo super admin y con la venta pagada: cambiar piezas y añadir obsequios. */
   onEdit?: () => void;
+  /** Número de la venta o de la garantía enlazada, si ya está en la lista. */
+  linkedNumber: string;
+  linkedStatus: string;
+  onWarranty: () => void;
+  onWarrantyReceived: () => void;
+  onOpenOrder: (id: string) => void;
 }) {
   const phone = order.customer.phone.replace(/\D/g, "");
   const crmHref =
@@ -2413,7 +2698,7 @@ function OrderDrawer({
         </button>
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
-            {order.meta?.gift ? "Regalo · " : ""}
+            {courtesyLabel(order) ? `${courtesyLabel(order)} · ` : ""}
             {statusLabel(order)}
           </p>
           {movingCarrierLabel(order) ? <CarrierTag label={movingCarrierLabel(order)} /> : null}
@@ -2608,6 +2893,17 @@ function OrderDrawer({
 
           {hekaError ? <p className="order-error">{hekaError}</p> : null}
         </section>
+
+        <WarrantyCard
+          order={order}
+          linkedNumber={linkedNumber}
+          linkedStatus={linkedStatus}
+          busy={busy}
+          canManage={canRefund}
+          onCreate={onWarranty}
+          onReceived={onWarrantyReceived}
+          onOpen={onOpenOrder}
+        />
 
         {order.refund ? (
           <RefundCard order={order} busy={busy} canRefund={canRefund} onRefund={onRefund} />

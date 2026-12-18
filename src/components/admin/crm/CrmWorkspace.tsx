@@ -209,6 +209,7 @@ export function CrmWorkspace() {
   const [pane, setPane] = useState<Pane>(search.get("c") ? "thread" : "list");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sale, setSale] = useState(false);
+  const [saleGift, setSaleGift] = useState(false);
   // Celular: la venta se esconde para leer el chat sin perder lo escrito.
   const [salePeek, setSalePeek] = useState(false);
   const saleForm = useRef<ManualSaleHandle>(null);
@@ -814,7 +815,9 @@ export function CrmWorkspace() {
     ? (contact?.orders.find((order) => order.status !== "cancelled") ?? contact?.orders[0] ?? null)
     : null;
 
-  function openSale() {
+  /** `asGift`: regalo con envío (botón del hilo de creadoras). La ficha abre la venta normal. */
+  function openSale(asGift = false) {
+    setSaleGift(asGift);
     setSale(true);
     setSalePeek(false);
   }
@@ -1213,15 +1216,16 @@ export function CrmWorkspace() {
                   }}
                   onFicha={() => setPane(pane === "ficha" ? "thread" : "ficha")}
                   onPatch={(body) => void patch(active.id, body)}
-                  onSale={openSale}
+                  onSale={() => openSale(active.desk === "creators")}
                   order={chatOrder}
                   onUseInSale={sale ? fillSale : undefined}
+                  useInLabel={saleGift ? "Usar en entrega" : "Usar en venta"}
                   authorizedFetch={authorizedFetch}
                 />
                 {sale && salePeek ? (
                   <button type="button" className="sale-return" onClick={() => setSalePeek(false)}>
-                    <span>Venta en curso</span>
-                    Volver a la venta
+                    <span>{saleGift ? "Regalo en curso" : "Venta en curso"}</span>
+                    {saleGift ? "Volver al regalo" : "Volver a la venta"}
                   </button>
                 ) : null}
                 <CrmComposer
@@ -1262,7 +1266,7 @@ export function CrmWorkspace() {
             onClose={() => setPane("thread")}
             onPatch={(body) => (active ? void patch(active.id, body) : undefined)}
             onNote={(text) => void addNote(text)}
-            onSale={openSale}
+            onSale={() => openSale(false)}
             onGift={() => setGift(true)}
             onOpenChat={openChat}
           />
@@ -1332,8 +1336,9 @@ export function CrmWorkspace() {
 
       {sale && active ? (
         <ManualSaleForm
-          key={active.id}
+          key={`${active.id}:${saleGift ? "gift" : "sale"}`}
           ref={saleForm}
+          gift={saleGift}
           docked
           peeking={salePeek}
           onPeek={() => setSalePeek(true)}
@@ -1349,7 +1354,9 @@ export function CrmWorkspace() {
             firstName: active.name,
             phone: active.phone,
             email: active.email || contact?.lead?.email,
-            notes: active.referral?.headline
+            notes: saleGift
+              ? "Regalo con envío"
+              : active.referral?.headline
               ? `${CHANNEL_LABEL[activeChannel]} / ${referralKindLabel(active.referral).toLowerCase()}: ${active.referral.headline}`
               : desk === "support"
                 ? "Pedido desde soporte"

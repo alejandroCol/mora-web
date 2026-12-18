@@ -8,6 +8,7 @@ import {
   type FinanceExpense,
   type FinancePurchaseOrder,
 } from "@/commerce/finance";
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import { isAccessoryLine } from "@/commerce/lines";
 import type { MoraOrder, OrderStatus, PaymentMethod } from "@/commerce/types";
@@ -171,8 +172,8 @@ export function isCostLineKey(value: unknown): value is CostLineKey {
   );
 }
 
-export function ringSold(order: Pick<MoraOrder, "status"> & { meta?: { gift?: boolean } }) {
-  if (order.meta?.gift) return false;
+export function ringSold(order: Pick<MoraOrder, "status"> & { meta?: { gift?: boolean; warranty?: unknown } }) {
+  if (isCourtesyOrder(order)) return false;
   return RING_SOLD_STATUSES.includes(order.status);
 }
 

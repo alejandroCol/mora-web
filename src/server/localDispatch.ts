@@ -1,3 +1,4 @@
+import { courtesyLabel } from "@/commerce/courtesy";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import {
   LOCAL_CARRIER,
@@ -107,7 +108,7 @@ export function renderLocalLabel(order: MoraOrder, kind: ShipmentKind, settings:
       : order.items.map((item) => `${item.qty > 1 ? `${item.qty} × ` : ""}${commerceLineLabel(item)}`).join(" · ");
   const origin = settings.origin;
   const from = [origin.name || "Mora Ring", origin.direccion, origin.ciudad].filter(Boolean).join(" · ");
-  const paid = order.meta?.gift ? "Regalo" : `Pagado · ${PAYMENT_METHOD_LABEL[order.payment.method]}`;
+  const paid = courtesyLabel(order) ?? `Pagado · ${PAYMENT_METHOD_LABEL[order.payment.method]}`;
   const today = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short", year: "numeric" }).format(Date.now());
 
   return `<!doctype html>

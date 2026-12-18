@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { todayISO } from "@/commerce/finance";
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { COLLECTIONS } from "@/commerce/paths";
@@ -44,13 +45,13 @@ export async function refundPreview(orderId: string): Promise<RefundPreview> {
   if (!order) throw fail("Pedido no encontrado.", 404);
   if (!cancelNeedsRefund(order)) throw fail("Este pedido no está pagado.");
   const config = await loadRingsConfig();
-  const gift = order.meta?.gift === true;
-  const feeRate = gift ? 0 : (config.paymentFees[order.payment.method] ?? 0);
+  const courtesy = isCourtesyOrder(order);
+  const feeRate = courtesy ? 0 : (config.paymentFees[order.payment.method] ?? 0);
   return {
-    amountCop: gift ? 0 : order.totals.total,
+    amountCop: courtesy ? 0 : order.totals.total,
     method: order.payment.method,
     feeRate,
-    feeCop: gift ? 0 : paymentFeeOf(config, order.payment.method, order.totals.total),
+    feeCop: courtesy ? 0 : paymentFeeOf(config, order.payment.method, order.totals.total),
     invoice: invoiceNeedsCreditNote(order)
       ? "credit_note"
       : invoiceInFlight(order)
@@ -93,16 +94,20 @@ export async function cancelPaidOrder(input: {
     if (invoiceInFlight(current)) {
       throw fail("La factura se está emitiendo. Espera dos minutos y vuelve a intentarlo.");
     }
+    // Garantía de fábrica: al cancelar el hijo, la venta original queda libre para abrir otra.
+    const warrantyParentId = current.meta?.warranty?.parentOrderId;
+    const warrantyParentRef = warrantyParentId ? orderRef(warrantyParentId) : null;
+    const warrantyParentSnap = warrantyParentRef ? await tx.get(warrantyParentRef) : null;
     const now = Date.now();
-    const gift = current.meta?.gift === true;
+    const courtesy = isCourtesyOrder(current);
     const refund: OrderRefund = {
       at: now,
       by: input.actor.uid,
       ...(input.actor.name ? { byName: input.actor.name } : {}),
       fromStatus: current.status,
       ...(reason ? { reason } : {}),
-      amountCop: gift ? 0 : current.totals.total,
-      feeCop: gift ? 0 : feeCop,
+      amountCop: courtesy ? 0 : current.totals.total,
+      feeCop: courtesy ? 0 : feeCop,
       shippingCop,
       restocked: input.restock,
       expenseIds: [],
@@ -124,6 +129,20 @@ export async function cancelPaidOrder(input: {
       { status: "cancelled", cancelledAt: now, updatedAt: now, refund, timeline },
       { merge: true },
     );
+    if (warrantyParentRef && warrantyParentSnap?.exists) {
+      const parent = serializeOrder(warrantyParentSnap.id, warrantyParentSnap.data()!);
+      if (parent.meta?.warrantyOrderId === current.id) {
+        tx.update(warrantyParentRef, {
+          "meta.warrantyOrderId": FieldValue.delete(),
+          "meta.warrantyDamagedAt": FieldValue.delete(),
+          updatedAt: now,
+          timeline: [
+            ...parent.timeline,
+            { status: parent.status, at: now, by: input.actor.uid, note: `Garantía ${current.orderNumber} cancelada` },
+          ],
+        });
+      }
+    }
     if (input.restock) {
       for (const [sku, qty] of demandFromItems(current.items)) {
         if (qty <= 0) continue;
@@ -138,7 +157,7 @@ export async function cancelPaidOrder(input: {
   });
 
   const refund = order.refund!;
-  if (!order.meta?.gift) {
+  if (!isCourtesyOrder(order)) {
     await revertDailyStats(order).catch((error) => console.error("[stats devolución]", error));
   }
 

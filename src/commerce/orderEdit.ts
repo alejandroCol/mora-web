@@ -15,6 +15,23 @@ export type OrderEditRequest = {
   addBonus?: CartLine[];
   /** Índices de obsequios que se quitan (vuelven al inventario). */
   removeBonus?: number[];
+  /**
+   * Corrige cómo salió el envío (acción aparte de poner la talla): lo que iba con talla en
+   * realidad salió con medidor, o el paquete del medidor en realidad llevaba el anillo.
+   * Ver `planShipFlow`. Si viene junto con `swaps`, los cambios de pieza van primero.
+   */
+  shipFlow?: ShipFlowRequest;
+};
+
+export type ShipFlowTarget = "sizer_transit" | "sizer_delivered" | "paid" | "in_transit" | "delivered";
+
+export type ShipFlowRequest = {
+  to: "sizer" | "rings";
+  /** sizer: sizer_transit | sizer_delivered. rings: paid | in_transit | delivered */
+  target: ShipFlowTarget;
+  /** Talla por anillo. `index` es la posición en `order.items` del pedido guardado (antes de la edición). */
+  sizes?: { index: number; size: number }[];
+  trackingNumber?: string;
 };
 
 /** Estados en los que la pieza ya salió del inventario: ahí se puede editar. */

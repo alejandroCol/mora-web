@@ -62,3 +62,28 @@ export const GIFT_MAX_PER_LINE = 20;
 export function giftPieces(gift: Pick<GiftRecord, "items">) {
   return gift.items.reduce((sum, item) => sum + item.qty, 0);
 }
+
+/**
+ * Regalo con envío: un pedido en cero marcado `meta.gift`, con guía normal.
+ * Contrato entre el formulario del chat y `POST /api/admin/gifts/ship`.
+ */
+export type GiftShipRequest = {
+  items: CartLine[];
+  customer: {
+    firstName: string;
+    lastName?: string;
+    email?: string;
+    phone: string;
+    documentNumber?: string;
+  };
+  shipping: {
+    departamento: string;
+    ciudad: string;
+    direccion: string;
+    referencia?: string;
+  };
+  conversationId?: string;
+  notes?: string;
+  /** Correo de pedido confirmado (solo si hay correo). */
+  notifyEmail?: boolean;
+};

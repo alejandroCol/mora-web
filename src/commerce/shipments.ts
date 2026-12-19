@@ -68,17 +68,27 @@ function sizedAfterPaying(order: MoraOrder) {
 /**
  * Transportadora del tramo que toca despachar (medidor o anillos). Manda la de su guía;
  * sin guía todavía, la que eligió el cliente al comprar.
- * Con la talla puesta después de pagar tocan los anillos desde cero: ni la transportadora
- * del medidor ni la de la compra se arrastran, así que no hay etiqueta hasta que los
- * anillos tengan su guía.
+ * Flujo normal: con la talla puesta después de pagar tocan los anillos desde cero, y la
+ * transportadora del medidor (ni la de la compra) se arrastra: no hay etiqueta hasta que los
+ * anillos tengan su guía. Solo la corrección de envío (medidor ↔ talla, `corrected` en el tramo
+ * o `meta.shipCorrected`) la conserva, mientras los anillos no tengan guía.
  * Vacío si el pedido no está por despachar o nadie ha elegido transportadora.
  */
 export function dispatchCarrierLabel(order: MoraOrder) {
   if (!awaitsDispatch(order)) return "";
   const fromOrder = isLocalDelivery(order) ? LOCAL_CARRIER_LABEL : order.shipping.carrierLabel?.trim() || "";
   if (sizerPending(order)) return order.shipments?.sizer?.carrierLabel?.trim() || fromOrder;
+  const rings = order.shipments?.rings;
+  const sizer = order.shipments?.sizer;
+  const ringsCarrier = rings?.carrierLabel?.trim();
+  if (ringsCarrier) return ringsCarrier;
+  const noRingsGuide = !(ringsGuideId(order) || ringsTrackingNumber(order));
+  if (noRingsGuide) {
+    const corrected = Boolean(rings?.corrected || sizer?.corrected || order.meta?.shipCorrected);
+    if (corrected) return sizer?.carrierLabel?.trim() || fromOrder;
+  }
   const stale = sizerLegUsed(order) || sizedAfterPaying(order);
-  return order.shipments?.rings?.carrierLabel?.trim() || (stale && !isLocalDelivery(order) ? "" : fromOrder);
+  return stale && !isLocalDelivery(order) ? "" : fromOrder;
 }
 
 /**

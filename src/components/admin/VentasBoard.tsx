@@ -39,6 +39,7 @@ import { orderGuides, type LegGuide } from "@/commerce/tracking";
 import { canFollowUp, followUpPreview } from "@/commerce/followUp";
 import { canAlistar, canMarkEnCurso, daysSince, hasGuide, showsGuideTag } from "@/commerce/orderTags";
 import { payLinkPath } from "@/commerce/manualSale";
+import { ORDER_NOTES_MAX } from "@/commerce/orderNotes";
 import { formatMoney, isModelId, products, type ModelId } from "@/lib/catalog";
 import { useAdminAuth } from "./AdminAuth";
 import type { GiftRecord } from "@/commerce/gifts";
@@ -422,6 +423,17 @@ export function VentasBoard() {
     } finally {
       setBusy("");
     }
+  }
+
+  /** Observación interna. Lanza el error para que la tarjeta lo muestre junto al campo. */
+  async function saveNotes(order: MoraOrder, notes: string) {
+    const res = await authorizedFetch(`/api/admin/orders/${order.id}/notes`, {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; order?: MoraOrder };
+    if (!data.ok || !data.order) throw new Error(data.error || "No se pudo guardar la observación.");
+    putOrder(data.order);
   }
 
   async function setTag(order: MoraOrder, tag: "alistar" | "en_curso", on: boolean) {
@@ -1092,6 +1104,7 @@ export function VentasBoard() {
           onHeka={(action) => (action === "create" ? askGuide(selectedFresh) : askRefresh(selectedFresh))}
           onView={(leg) => void viewGuide(selectedFresh, leg)}
           onAlistar={() => askAlistar(selectedFresh)}
+          onSaveNotes={(notes) => saveNotes(selectedFresh, notes)}
           onEnCurso={() => askEnCurso(selectedFresh)}
           onEnCamino={() => askEnCamino(selectedFresh, tracking)}
           onSize={(sizes) => askSize(selectedFresh, sizes)}
@@ -2326,6 +2339,88 @@ function LogisticsCard({
   );
 }
 
+/**
+ * Observación interna de la venta. El cliente no la ve (no sale en la vista pública ni en la
+ * línea de tiempo). Si la venta se actualiza por otra acción, el borrador sin guardar se respeta.
+ */
+function NotesCard({ order, onSave }: { order: MoraOrder; onSave: (notes: string) => Promise<void> }) {
+  const saved = order.notes ?? "";
+  const [draft, setDraft] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const [error, setError] = useState("");
+  const base = useRef(saved);
+
+  useEffect(() => {
+    if (saved === base.current) return;
+    const previous = base.current;
+    base.current = saved;
+    setDraft((current) => (current === previous ? saved : current));
+  }, [saved]);
+
+  const length = draft.trim().length;
+  const tooLong = length > ORDER_NOTES_MAX;
+  const dirty = draft.trim() !== saved.trim();
+
+  async function save() {
+    const sent = draft;
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(sent.trim());
+      setDraft((current) => (current === sent ? sent.trim() : current));
+      setSavedFlash(true);
+      window.setTimeout(() => setSavedFlash(false), 2000);
+    } catch (failure) {
+      setError(
+        failure instanceof Error && failure.message ? failure.message : "No se pudo guardar la observación.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="order-notes">
+      <div className="flex items-center justify-between gap-3">
+        <p className="order-follow-title">Observaciones</p>
+        <span className={`order-notes-count ${tooLong ? "is-over" : ""}`}>
+          {length}/{ORDER_NOTES_MAX}
+        </span>
+      </div>
+      <textarea
+        className="order-notes-field"
+        rows={3}
+        value={draft}
+        disabled={saving}
+        placeholder="Comentario interno. El cliente no lo ve."
+        aria-label="Observaciones de la venta"
+        onChange={(event) => {
+          setDraft(event.target.value);
+          if (error) setError("");
+          if (savedFlash) setSavedFlash(false);
+        }}
+      />
+      {tooLong ? (
+        <p className="order-follow-note">La observación puede tener hasta {ORDER_NOTES_MAX} caracteres.</p>
+      ) : null}
+      {error ? <p className="order-error">{error}</p> : null}
+      <div className="mt-3 flex items-center justify-end gap-3">
+        {savedFlash && !dirty ? <p className="order-follow-note">Guardada</p> : null}
+        <button
+          type="button"
+          disabled={!dirty || tooLong || saving}
+          onClick={() => void save()}
+          className="order-manual-btn is-soft"
+        >
+          <Spin on={saving} />
+          {saving ? "Guardando…" : !draft.trim() && saved.trim() ? "Borrar observación" : "Guardar"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 /** Cédula del cliente con copia en un toque (facturas, transportadora, domiciliario). */
 function DocumentLine({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
@@ -2599,6 +2694,7 @@ function OrderDrawer({
   onHeka,
   onView,
   onAlistar,
+  onSaveNotes,
   onEnCurso,
   onEnCamino,
   onSize,
@@ -2624,6 +2720,7 @@ function OrderDrawer({
   onHeka: (action: "create" | "refresh") => void;
   onView: (leg?: "sizer" | "rings") => void;
   onAlistar: () => void;
+  onSaveNotes: (notes: string) => Promise<void>;
   onEnCurso: () => void;
   onEnCamino: () => void;
   onSize: (sizes: { index: number; size: number }[]) => void;
@@ -2679,6 +2776,8 @@ function OrderDrawer({
   const caminoReady = enCaminoHasGuide(order) || Boolean(tracking.trim());
   const sizerLocal = isLocalLeg(order.shipments?.sizer);
   const ringsLocal = isLocalLeg(order.shipments?.rings);
+  // Misma transportadora que ve la lista.
+  const drawerCarrier = dispatchCarrierLabel(order) || movingCarrierLabel(order);
   const idDocument = order.customer.documentNumber?.trim()
     ? `${order.customer.documentType?.trim() || "CC"} ${order.customer.documentNumber.trim()}`
     : "";
@@ -2703,7 +2802,7 @@ function OrderDrawer({
             {courtesyLabel(order) ? `${courtesyLabel(order)} · ` : ""}
             {statusLabel(order)}
           </p>
-          {movingCarrierLabel(order) ? <CarrierTag label={movingCarrierLabel(order)} /> : null}
+          {drawerCarrier ? <CarrierTag label={drawerCarrier} /> : null}
         </div>
         <h2 className="mt-2 font-display text-3xl tracking-[-0.04em]">{order.orderNumber}</h2>
         <p className="mt-1 text-[13px] text-[var(--admin-muted)]">
@@ -2910,6 +3009,8 @@ function OrderDrawer({
         {order.refund ? (
           <RefundCard order={order} busy={busy} canRefund={canRefund} onRefund={onRefund} />
         ) : null}
+
+        <NotesCard order={order} onSave={onSaveNotes} />
 
         {order.alistar || canAlistar(order) || showsGuideTag(order) || canMarkEnCurso(order) ? (
           <LogisticsCard order={order} busy={busy} onAlistar={onAlistar} onEnCurso={onEnCurso} />

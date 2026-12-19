@@ -997,6 +997,26 @@ export async function getOrder(id: string) {
   return serializeOrder(snap.id, snap.data()!);
 }
 
+/**
+ * Observación interna de la venta (`notes`). Vacía la borra. Sin cambios no escribe.
+ * No toca el timeline (es público), ni el estado, ni el inventario, ni el envío.
+ */
+export async function updateOrderNotes(orderId: string, notes: string) {
+  const order = await getOrder(orderId);
+  if (!order) throw Object.assign(new Error("Pedido no encontrado."), { status: 404 });
+  const next = notes.trim();
+  if (next === (order.notes ?? "").trim()) return order;
+  const now = Date.now();
+  await orderRef(adminDb(), order.id).update({
+    notes: next ? next : FieldValue.delete(),
+    updatedAt: now,
+  });
+  const updated: MoraOrder = { ...order, updatedAt: now };
+  if (next) updated.notes = next;
+  else delete updated.notes;
+  return updated;
+}
+
 export async function getOrderByNumber(orderNumber: string) {
   const db = adminDb();
   const index = await db

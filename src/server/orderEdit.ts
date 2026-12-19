@@ -258,7 +258,13 @@ export async function editOrderItems(input: {
     ];
     // Antes de despachar, lo alistado ya no es lo que va en la caja.
     const beforeDispatch = order.status === "paid" || order.status === "sizer_transit";
-    const dropMarks = Boolean(flow) || beforeDispatch;
+    // Cambiar piezas u obsequios cambia la caja. Corregir solo el envío no, salvo talla → medidor:
+    // ahí el paquete que sale es otro (el medidor), así que se alista desde cero aunque ya fuera en camino.
+    const dropMarks = flow
+      ? shipFlow?.to === "sizer" || (hasEdits && beforeDispatch)
+      : beforeDispatch;
+    // Sin corrección de envío, el en curso solo se borra al poner la talla por primera vez.
+    const dropEnCurso = flow ? dropMarks : beforeDispatch && plan.sized;
     const del = FieldValue.delete();
     // `update` (no `set` con merge): `shipments` se reemplaza entero y el tramo viejo desaparece.
     const patch: Record<string, unknown> = {
@@ -266,15 +272,16 @@ export async function editOrderItems(input: {
       timeline,
       updatedAt: now,
       ...(dropMarks && order.alistar ? { alistar: del } : {}),
-      // Con la talla nueva, los anillos se alistan desde cero (como al poner la talla).
-      ...((flow || (beforeDispatch && plan.sized)) && order.enCurso ? { enCurso: del } : {}),
+      ...(dropEnCurso && order.enCurso ? { enCurso: del } : {}),
     };
     if (flow) {
       patch.status = flow.status;
       patch.shipments = flow.shipments;
+      // Solo los campos que el plan trae: lo que no viene (p. ej. la transportadora) se conserva.
       for (const [field, value] of Object.entries(flow.shipping)) {
-        patch[`shipping.${field}`] = value === undefined ? del : value;
+        if (value !== undefined) patch[`shipping.${field}`] = value;
       }
+      if (flow.shipCorrected) patch["meta.shipCorrected"] = true;
       patch.dispatchedAt = flow.dispatchedAt === null ? del : flow.dispatchedAt;
       patch.deliveredAt = flow.deliveredAt === null ? del : flow.deliveredAt;
       for (const key of flow.clearEmails) patch[`emails.${key}`] = del;
@@ -283,16 +290,15 @@ export async function editOrderItems(input: {
 
     const next: MoraOrder = { ...order, items: plan.items, timeline, updatedAt: now };
     if (dropMarks) delete next.alistar;
-    if (flow || (beforeDispatch && plan.sized)) delete next.enCurso;
+    if (dropEnCurso) delete next.enCurso;
     if (flow) {
       next.status = flow.status;
       next.shipments = flow.shipments;
       next.shipping = { ...order.shipping };
       for (const [field, value] of Object.entries(flow.shipping)) {
-        const shipping = next.shipping as Record<string, unknown>;
-        if (value === undefined) delete shipping[field];
-        else shipping[field] = value;
+        if (value !== undefined) (next.shipping as Record<string, unknown>)[field] = value;
       }
+      if (flow.shipCorrected) next.meta = { ...order.meta, shipCorrected: true };
       if (flow.dispatchedAt === null) delete next.dispatchedAt;
       else next.dispatchedAt = flow.dispatchedAt;
       if (flow.deliveredAt === null) delete next.deliveredAt;

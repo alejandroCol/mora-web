@@ -17,7 +17,7 @@ import { products, type FinishId, type ModelId } from "@/lib/catalog";
  * Puro: no lee Firestore ni manda correos. El que lo llama escribe el resultado.
  */
 
-/** Campos de `order.shipping` que viajan con la guía de un tramo. `undefined` = borrar el campo. */
+/** Campos de `order.shipping` que viajan con la guía de un tramo. Solo se escriben los definidos: lo que el tramo no trae se conserva. */
 export type ShipFlowShippingPatch = Partial<
   Pick<
     ShippingSnapshot,
@@ -49,6 +49,11 @@ export type ShipFlowPlan = {
   net: Map<string, number>;
   /** Algún anillo recibió su talla por primera vez. */
   sized: boolean;
+  /**
+   * La corrección no dejó tramo con guía (medidor → talla, «por enviar»): el pedido se marca
+   * `meta.shipCorrected` para que `shipping.carrierLabel` siga a la vista.
+   */
+  shipCorrected: boolean;
   note: string;
 };
 
@@ -89,15 +94,43 @@ function validSize(item: OrderItem, size: number) {
 }
 
 function shippingFromLeg(leg: ShipmentLeg): ShipFlowShippingPatch {
+  const patch: ShipFlowShippingPatch = {};
+  // Solo campos definidos: si el tramo no trae uno, el que ya tenía el pedido (p. ej. la transportadora) se queda.
+  if (leg.trackingNumber !== undefined) patch.trackingNumber = leg.trackingNumber;
+  if (leg.hekaGuideId !== undefined) patch.hekaGuideId = leg.hekaGuideId;
+  if (leg.hekaStatus !== undefined) patch.hekaStatus = leg.hekaStatus;
+  if (leg.hekaStatusLabel !== undefined) patch.hekaStatusLabel = leg.hekaStatusLabel;
+  if (leg.guideProvider !== undefined) patch.guideProvider = leg.guideProvider;
+  if (leg.dropiOrderId !== undefined) patch.dropiOrderId = leg.dropiOrderId;
+  if (leg.carrier) patch.carrier = leg.carrier;
+  if (leg.carrierLabel) patch.carrierLabel = leg.carrierLabel;
+  return patch;
+}
+
+/**
+ * El tramo destino conserva la transportadora: la que ya trae, o la de `order.shipping`.
+ * La de `order.shipping` solo vale si ahí no hay guía (la eligió el cliente, o es la de la guía
+ * que se escribe a mano en esta corrección) o si es la misma guía. Con otra guía distinta no se pega.
+ */
+function withCarrier(leg: ShipmentLeg, order: MoraOrder): ShipmentLeg {
+  const shipping = order.shipping;
+  const shipTracking = shipping.trackingNumber?.trim() || "";
+  const shipGuide = shipping.hekaGuideId?.trim() || "";
+  const legTracking = leg.trackingNumber?.trim() || "";
+  const legGuide = leg.hekaGuideId?.trim() || "";
+  const shippingHasGuide = Boolean(shipTracking || shipGuide);
+  const sameGuide =
+    (Boolean(legTracking) && legTracking === shipTracking) || (Boolean(legGuide) && legGuide === shipGuide);
+  if (shippingHasGuide && !sameGuide) return leg;
+
+  const legLabel = leg.carrierLabel?.trim() || "";
+  const carrierLabel = legLabel || shipping.carrierLabel?.trim() || "";
+  // Si el tramo ya trae su transportadora, no se completa el código con el de otra.
+  const carrier = leg.carrier || (legLabel ? undefined : shipping.carrier);
   return {
-    trackingNumber: leg.trackingNumber,
-    hekaGuideId: leg.hekaGuideId,
-    hekaStatus: leg.hekaStatus,
-    hekaStatusLabel: leg.hekaStatusLabel,
-    guideProvider: leg.guideProvider,
-    dropiOrderId: leg.dropiOrderId,
-    ...(leg.carrier ? { carrier: leg.carrier } : {}),
-    ...(leg.carrierLabel ? { carrierLabel: leg.carrierLabel } : {}),
+    ...leg,
+    ...(carrierLabel ? { carrierLabel } : {}),
+    ...(carrier ? { carrier } : {}),
   };
 }
 
@@ -168,24 +201,31 @@ export function planShipFlow(
     const delivered = target === "sizer_delivered";
     const dispatchedAt = base.dispatchedAt ?? now;
     const leg: ShipmentLeg = {
-      ...base,
-      kind: "sizer",
-      status: delivered ? "delivered" : "in_transit",
-      trackingNumber: tracking,
-      dispatchedAt,
-      deliveredAt: delivered ? base.deliveredAt ?? now : undefined,
+      ...withCarrier(
+        {
+          ...base,
+          kind: "sizer",
+          status: delivered ? "delivered" : "in_transit",
+          trackingNumber: tracking,
+          dispatchedAt,
+          deliveredAt: delivered ? base.deliveredAt ?? now : undefined,
+        },
+        order,
+      ),
+      corrected: true,
     };
 
     return {
       items,
       status: "sizer_transit",
       shipments: { sizer: leg },
-      shipping: {},
+      shipping: shippingFromLeg(leg),
       dispatchedAt: null,
       deliveredAt: null,
       clearEmails: ["dispatchedSentAt", "guideReadySentAt", "deliveredSentAt"],
       net: withoutZero(net),
       sized,
+      shipCorrected: false,
       note: shipFlowNote(from, "sizer", target, "sizer_transit"),
     };
   }
@@ -257,7 +297,7 @@ export function planShipFlow(
       legBase.deliveredAt = base.deliveredAt ?? now;
       deliveredAt = legBase.deliveredAt;
     }
-    leg = legBase;
+    leg = { ...withCarrier(legBase, order), corrected: true };
   }
 
   return {
@@ -270,6 +310,7 @@ export function planShipFlow(
     clearEmails: [],
     net: withoutZero(net),
     sized,
+    shipCorrected: !leg,
     note: shipFlowNote(from, "rings", target, status),
   };
 

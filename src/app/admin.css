@@ -2967,6 +2967,49 @@ a.crm-ad-card.is-compact:hover {
   color: #1d1d1f;
 }
 
+/* Observación interna de la venta. */
+.order-notes {
+  margin-top: 0.75rem;
+  border-radius: 1.1rem;
+  padding: 0.9rem 1rem 1rem;
+  background: var(--admin-field);
+  color: #1d1d1f;
+}
+
+.order-notes-field {
+  display: block;
+  width: 100%;
+  margin-top: 0.6rem;
+  resize: vertical;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+  padding: 0.6rem 0.8rem;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #1d1d1f;
+}
+
+.order-notes-field:focus {
+  outline: none;
+  border-color: #1d1d1f;
+}
+
+.order-notes-field:disabled {
+  opacity: 0.6;
+}
+
+.order-notes-count {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--admin-muted);
+}
+
+.order-notes-count.is-over {
+  color: var(--admin-danger);
+}
+
 .order-logistics-tag {
   display: inline-flex;
   align-items: center;

@@ -478,11 +478,15 @@ export function OrderEditDialog({
               {flow === "sizer" ? (
                 <p className="sale-hint">
                   La talla se conserva y el inventario no cambia. Lo siguiente es enviar el anillo.
+                  {order.alistar || order.enCurso
+                    ? " Se quitan Alistado y Sigue en curso. La transportadora se conserva."
+                    : " La transportadora se conserva."}
                 </p>
               ) : null}
               {flow === "rings" ? (
                 <p className="sale-hint">
-                  El pedido deja de llevar medidor. La talla que elijas sale del inventario.
+                  El pedido deja de llevar medidor. La talla que elijas sale del inventario. La
+                  transportadora se conserva.
                 </p>
               ) : null}
 

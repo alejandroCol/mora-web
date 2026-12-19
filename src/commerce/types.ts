@@ -114,6 +114,8 @@ export type ShipmentLeg = {
   dropiOrderId?: string;
   carrier?: string;
   carrierLabel?: string;
+  /** Tramo destino de una corrección de envío (medidor ↔ talla): conserva su transportadora en «por despachar». */
+  corrected?: boolean;
   dispatchedAt?: number;
   deliveredAt?: number;
 };
@@ -335,6 +337,11 @@ export type MoraOrder = {
     holdUntil?: number;
     /** Pagó cuando ya no había stock (aprobación tardía): reponer la pieza o reembolsar. */
     oversold?: boolean;
+    /**
+     * Corrección de envío medidor → talla sin tramo (por enviar, sin guía): el pedido conserva
+     * la transportadora de `shipping` en «por despachar» mientras los anillos no tengan guía.
+     */
+    shipCorrected?: boolean;
   };
   conversationId?: string;
   followUp?: OrderFollowUp;

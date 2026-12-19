@@ -1,6 +1,11 @@
-import { isCourtesyOrder } from "@/commerce/courtesy";
 import { COLLECTIONS } from "@/commerce/paths";
-import { SOLD_STATUSES, type AnalyticsRing, type SalesAnalyticsPayload } from "@/commerce/salesAnalytics";
+import {
+  SOLD_STATUSES,
+  isSale,
+  saleTotal,
+  type AnalyticsRing,
+  type SalesAnalyticsPayload,
+} from "@/commerce/salesAnalytics";
 import type { MoraOrder } from "@/commerce/types";
 import { isFinishId, isModelId } from "@/lib/catalog";
 import { adminDb } from "@/lib/firebaseAdmin";
@@ -28,6 +33,15 @@ function ringsOf(order: MoraOrder): AnalyticsRing[] {
   return out;
 }
 
+/** Ingresos históricos: suma de todas las ventas cobradas (sin cortesías), sin límite de pedidos. */
+export async function loadSoldRevenue(): Promise<number> {
+  const snap = await adminDb().collection(COLLECTIONS.orders).where("status", "in", SOLD_STATUSES).get();
+  return snap.docs
+    .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<MoraOrder, "id">) }) as MoraOrder)
+    .filter(isSale)
+    .reduce((sum, order) => sum + saleTotal(order), 0);
+}
+
 export async function loadSalesAnalytics(withExpenses: boolean): Promise<SalesAnalyticsPayload> {
   const [snap, expenses, categories] = await Promise.all([
     adminDb().collection(COLLECTIONS.orders).where("status", "in", SOLD_STATUSES).get(),
@@ -38,11 +52,11 @@ export async function loadSalesAnalytics(withExpenses: boolean): Promise<SalesAn
   const sales = snap.docs
     .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<MoraOrder, "id">) }) as MoraOrder)
     // Cortesías (regalo o garantía) no son venta: no suman ingresos.
-    .filter((order) => !isCourtesyOrder(order))
+    .filter(isSale)
     .map((order) => ({
       id: order.id,
       d: bogotaDay.format(new Date(order.paidAt ?? order.createdAt ?? Date.now())),
-      total: Math.max(0, Number(order.totals?.total) || 0),
+      total: saleTotal(order),
       channel: order.channel ?? "online",
       method: order.payment?.method ?? "bold",
       rings: ringsOf(order),

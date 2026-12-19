@@ -1,9 +1,26 @@
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import type { ExpenseCategoryDef } from "@/commerce/finance";
 import type { FinishId, ModelId } from "@/lib/catalog";
 import type { OrderChannel, OrderStatus, PaymentMethod } from "@/commerce/types";
 
 /** Estados que cuentan como venta: pagado en adelante. Cancelado (y devuelto) no suma. */
 export const SOLD_STATUSES: OrderStatus[] = ["paid", "sizer_transit", "in_transit", "delivered"];
+
+type SaleOrder = {
+  status: OrderStatus;
+  meta?: { gift?: boolean; warranty?: unknown };
+  totals?: { total?: number };
+};
+
+/** Venta cobrada: estado vendido y no es cortesía (regalo o garantía). */
+export function isSale(order: SaleOrder): boolean {
+  return SOLD_STATUSES.includes(order.status) && !isCourtesyOrder(order);
+}
+
+/** Total de una venta en COP, sin redondear. */
+export function saleTotal(order: SaleOrder): number {
+  return Math.max(0, Number(order.totals?.total) || 0);
+}
 
 export type AnalyticsRing = {
   /** Modelo, acabado, talla (0 = aún con medidor), unidades. */

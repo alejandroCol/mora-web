@@ -3,12 +3,19 @@ import { requestOrigin } from "@/payments";
 import { jsonError, requirePermission } from "@/server/adminAuth";
 import { createManualSale } from "@/server/manualSale";
 import { listOrders } from "@/server/orders";
+import { loadSoldRevenue } from "@/server/salesAnalytics";
 
 export async function GET(request: Request) {
   try {
     await requirePermission(request, "sales");
-    const orders = await listOrders(120);
-    return Response.json({ ok: true, orders });
+    const [orders, revenue] = await Promise.all([
+      listOrders(120),
+      loadSoldRevenue().catch((error: unknown) => {
+        console.error("[ventas ingresos]", error);
+        return null;
+      }),
+    ]);
+    return Response.json({ ok: true, orders, revenue });
   } catch (error) {
     return jsonError(error);
   }

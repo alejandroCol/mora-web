@@ -223,6 +223,8 @@ export function VentasBoard() {
   // `?pedido=<id>` (p. ej. desde el chat del CRM) abre ese pedido aunque no esté en la vista.
   const wanted = useSearchParams().get("pedido");
   const [orders, setOrders] = useState<MoraOrder[]>([]);
+  /** Ingresos históricos (ventas cobradas): no depende de la lista de 120 ni de los filtros. */
+  const [revenue, setRevenue] = useState<number | null>(null);
   const [selected, setSelected] = useState<MoraOrder | null>(null);
   const [manual, setManual] = useState(false);
   const [gifts, setGifts] = useState<GiftRecord[] | null>(null);
@@ -263,8 +265,11 @@ export function VentasBoard() {
 
   const load = useCallback(async () => {
     const res = await authorizedFetch("/api/admin/orders");
-    const data = (await res.json()) as { ok: boolean; orders?: MoraOrder[] };
-    if (data.ok) setOrders(data.orders ?? []);
+    const data = (await res.json()) as { ok: boolean; orders?: MoraOrder[]; revenue?: number | null };
+    if (data.ok) {
+      setOrders(data.orders ?? []);
+      setRevenue(typeof data.revenue === "number" ? data.revenue : null);
+    }
   }, [authorizedFetch]);
 
   const loadGifts = useCallback(async () => {
@@ -348,13 +353,10 @@ export function VentasBoard() {
     const paid = orders.filter((o) => pipelineColumn(o) === "ready").length;
     const transit = orders.filter((o) => pipelineColumn(o) === "transit").length;
     const awaiting = orders.filter((o) => o.status === "awaiting_payment").length;
-    const revenue = orders
-      .filter((o) => o.status !== "cancelled" && o.status !== "awaiting_payment")
-      .reduce((sum, o) => sum + o.totals.total, 0);
     const needsSize = orders.filter((o) => o.status === "paid" && orderNeedsSize(o.items)).length;
     const followUp = orders.filter(needsFollowUp).length;
     const refunds = orders.filter(refundDue).length;
-    return { paid, transit, awaiting, revenue, needsSize, followUp, refunds };
+    return { paid, transit, awaiting, needsSize, followUp, refunds };
   }, [orders]);
 
   const sortable = tab !== "pipeline" && tab !== "gifts";
@@ -889,7 +891,7 @@ export function VentasBoard() {
           hint={stats.awaiting ? "Revisar hoy" : "Nada pendiente"}
           alert={stats.awaiting > 0}
         />
-        <Kpi label="Ingresos (activos)" value={formatMoney(stats.revenue)} hint="Sin cancelados" />
+        <Kpi label="Ingresos" value={revenue == null ? "—" : formatMoney(revenue)} hint="Ventas cobradas" />
       </div>
 
       {stats.refunds > 0 ? (

@@ -35,6 +35,11 @@ export const KNOWN_FLAGS: { key: string; label: string; blurb: string }[] = [
     blurb: "Vínculo muestra «Cambiar mi espíritu»: la persona canjea un código y recibe un espíritu legendario sin perder nivel ni progreso.",
   },
   {
+    key: "spirit_shop",
+    label: "Tienda de espíritus",
+    blurb: "Vínculo › «Cambiar mi espíritu» muestra las razas a la venta (App Store y Google Play). La flag solo abre la puerta en las apps: quien ya pagó recibe y restaura su espíritu siempre.",
+  },
+  {
     key: "morita",
     label: "Morita",
     blurb: "Morita: lectura semanal con IA en la Home de las apps.",
@@ -76,19 +81,20 @@ export function cleanTesters(raw: unknown): string[] {
 export const GIFT_SPIRITS: { lineage: string; name: string; blurb: string; code: string }[] = [
   { lineage: "cocker", name: "Mimi", blurb: "Cocker spaniel de orejas de seda. Legendaria.", code: "COCKER" },
   { lineage: "maltes", name: "Haku", blurb: "Maltés blanco con moño de ronin. Legendario.", code: "MALTES" },
-  // Mascotas: el código regala la raza y la app le da a cada quien su versión (mujer u hombre).
-  { lineage: "golden", name: "Taiyo", blurb: "Golden retriever. Sol de cuatro patas.", code: "GOLDEN" },
-  { lineage: "husky", name: "Yuki", blurb: "Husky siberiano de ojos de hielo.", code: "HUSKY" },
-  { lineage: "frenchie", name: "Momo", blurb: "Bulldog francés de orejas de murciélago.", code: "FRENCHIE" },
-  { lineage: "pug", name: "Mochi", blurb: "Pug de antifaz y cola de rosquilla.", code: "PUG" },
-  { lineage: "poodle", name: "Kumo", blurb: "Poodle de copete y pompones.", code: "POODLE" },
-  { lineage: "pastor", name: "Kiba", blurb: "Pastor alemán, guardián de lomo negro.", code: "PASTOR" },
-  { lineage: "siames", name: "Sumi", blurb: "Siamés de puntas oscuras y ojos azules.", code: "SIAMES" },
-  { lineage: "persa", name: "Tama", blurb: "Persa naranja de melena esponjosa.", code: "PERSA" },
-  { lineage: "mainecoon", name: "Kuma", blurb: "Maine coon atigrado con mechones de lince.", code: "MAINECOON" },
-  { lineage: "bengali", name: "Tora", blurb: "Bengalí de rosetas, un tigre de bolsillo.", code: "BENGALI" },
-  { lineage: "esfinge", name: "Suna", blurb: "Esfinge sin pelo con collar de oro.", code: "ESFINGE" },
-  { lineage: "scottish", name: "Maru", blurb: "Scottish fold gris de orejas dobladas.", code: "SCOTTISH" },
+  // Mascotas: el código regala la raza y la app le da a cada quien su versión (mujer u hombre). Se llaman como
+  // su raza: la persona les pone el nombre propio en la app.
+  { lineage: "golden", name: "Golden retriever", blurb: "Golden retriever. Sol de cuatro patas.", code: "GOLDEN" },
+  { lineage: "husky", name: "Husky siberiano", blurb: "Husky siberiano de ojos de hielo.", code: "HUSKY" },
+  { lineage: "frenchie", name: "Bulldog francés", blurb: "Bulldog francés de orejas de murciélago.", code: "FRENCHIE" },
+  { lineage: "pug", name: "Pug", blurb: "Pug de antifaz y cola de rosquilla.", code: "PUG" },
+  { lineage: "poodle", name: "Poodle", blurb: "Poodle de copete y pompones.", code: "POODLE" },
+  { lineage: "pastor", name: "Pastor alemán", blurb: "Pastor alemán, guardián de lomo negro.", code: "PASTOR" },
+  { lineage: "siames", name: "Siamés", blurb: "Siamés de puntas oscuras y ojos azules.", code: "SIAMES" },
+  { lineage: "persa", name: "Persa", blurb: "Persa naranja de melena esponjosa.", code: "PERSA" },
+  { lineage: "mainecoon", name: "Maine coon", blurb: "Maine coon atigrado con mechones de lince.", code: "MAINECOON" },
+  { lineage: "bengali", name: "Bengalí", blurb: "Bengalí de rosetas, un tigre de bolsillo.", code: "BENGALI" },
+  { lineage: "esfinge", name: "Esfinge", blurb: "Esfinge sin pelo con collar de oro.", code: "ESFINGE" },
+  { lineage: "scottish", name: "Scottish fold", blurb: "Scottish fold gris de orejas dobladas.", code: "SCOTTISH" },
 ];
 
 export function giftSpiritName(lineage: string) {

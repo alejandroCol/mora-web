@@ -222,3 +222,12 @@ env:
     value: "1"
     availability:
       - RUNTIME
+
+  # Morita (chat con la base de datos y chats calientes). Crea el secreto primero:
+  #   firebase apphosting:secrets:set ANTHROPIC_API_KEY
+  # y luego quita el comentario. Si el secreto no existe, el despliegue falla.
+  # - variable: ANTHROPIC_API_KEY
+  #   secret: ANTHROPIC_API_KEY
+  #   availability:
+  #     - RUNTIME
+  # Opcional: MORITA_MODEL (por defecto claude-haiku-5-5, el más barato).

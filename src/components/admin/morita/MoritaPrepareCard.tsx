@@ -87,7 +87,7 @@ export function MoritaPrepareCard() {
           </span>
         </div>
         <p className="mt-1 max-w-2xl text-[13px] text-[var(--admin-muted)]">
-          Morita revisa el CRM y lista los chats calientes de Ventas (con interés, fuera de la ventana de 24 h, sin
+          Morita revisa el CRM y lista los chats calientes de Ventas (de los últimos 3 días que ya recibieron el formulario de datos, hablaron del medidor o dijeron que van a pagar; fuera de la ventana de 24 h, sin
           comprar y que no hayan recibido la plantilla). Revisa la lista y envía a todos con un clic.
         </p>
         <p className="mt-2 max-w-2xl whitespace-pre-line text-[13px] leading-5">

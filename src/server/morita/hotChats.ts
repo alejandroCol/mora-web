@@ -6,7 +6,7 @@ import type { WhatsAppConversation } from "@/growth/types";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { addCrmNote } from "../crm";
-import { getConversation, sendWhatsAppTemplate } from "../whatsapp";
+import { getConversation, listMessages, sendWhatsAppTemplate } from "../whatsapp";
 import { callLlm, moritaConfigured } from "./llm";
 
 const DOC = `${COLLECTIONS.settings}/moritaPrepare`;
@@ -32,61 +32,81 @@ async function loadState() {
   };
 }
 
-/** Reglas baratas (sin IA): chats de Ventas por WhatsApp con intención, fuera de la ventana de 24 h y no más viejos de 10 días. */
-async function candidates(now: number) {
+/** Solo se miran chats que escribieron en los últimos 3 días (y ya fuera de la ventana de 24 h). */
+const MAX_AGE = 3 * DAY;
+
+type Candidate = { c: WhatsAppConversation; transcript: string; payIntent: boolean; form: boolean };
+
+/** Señales en la conversación: lo que el cliente dijo y lo que Mora ya le mandó. */
+const PAY_RE = /ya (voy a|te voy a|lo voy a|pago|pagué|pague|transfer)|voy a pagar|(te|le) (pago|transfiero)|pagar(é|e) (hoy|ma[ñn]ana)|env[ií]ame el (link|enlace)|c[oó]mo pago|link de pago|nequi|transferencia|quiero (comprar|pedir|el pedido)|lo quiero|me lo llevo/i;
+const FORM_RE = /formulario|nombre completo|c[eé]dula|direcci[oó]n|ciudad|barrio|datos para|medidor|talla|tallas|sizer/i;
+
+/**
+ * Chats de Ventas por WhatsApp de los últimos 3 días, sin la plantilla y sin comprar. Se lee el hilo
+ * (últimos 8 mensajes) y solo pasan los que tienen formulario de datos, charla de medidor/talla o
+ * intención de pagar. Quien solo preguntó el precio se queda fuera sin gastar nada de IA.
+ */
+async function candidates(now: number): Promise<Candidate[]> {
   const { mine, legacySent } = await loadState();
   const snap = await adminDb()
     .collection(COLLECTIONS.whatsappConversations)
-    .where("status", "in", ["interested", "quoted"])
-    .limit(300)
+    .where("lastInboundAt", ">=", now - MAX_AGE)
+    .limit(250)
     .get();
-  return snap.docs
+  const base = snap.docs
     .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<WhatsAppConversation, "id">) }))
     .filter((c) => {
       if (c.channel && c.channel !== "whatsapp") return false;
       if (c.desk && c.desk !== "sales") return false;
+      if (c.status === "sold" || c.status === "closed") return false;
       if (!/^\d{8,15}$/.test(c.id) && !/^[A-Z]{2}\./.test(c.id)) return false;
       if (mine.sent?.[c.id] || legacySent[c.id]) return false;
-      const lastIn = c.lastInboundAt ?? 0;
-      return lastIn > 0 && now - lastIn >= WINDOW_MS && now - lastIn <= 10 * DAY;
+      return now - (c.lastInboundAt ?? 0) >= WINDOW_MS;
     })
-    .map((c) => {
-      const heat = (c.status === "quoted" ? 2 : 1) + (c.interest && c.interest !== "unknown" ? 1 : 0) + (c.orderId ? 1 : 0);
-      return { c, heat };
-    })
-    .sort((a, b) => b.heat - a.heat || (b.c.lastInboundAt ?? 0) - (a.c.lastInboundAt ?? 0))
+    .slice(0, 80);
+
+  const out = await Promise.all(
+    base.map(async (c): Promise<Candidate | null> => {
+      const { messages } = await listMessages(c.id, { limit: 8 });
+      const theirs = messages.filter((m) => m.direction === "in").map((m) => m.text || "").join(" ");
+      const ours = messages.filter((m) => m.direction === "out").map((m) => m.text || "").join(" ");
+      const payIntent = PAY_RE.test(theirs) || /link de pago|enlace de pago|pse/i.test(ours);
+      const form = FORM_RE.test(theirs) || FORM_RE.test(ours);
+      if (!payIntent && !form) return null;
+      const transcript = messages
+        .slice(-6)
+        .map((m) => `${m.direction === "in" ? "C" : "M"}: ${(m.text || `[${m.type}]`).replace(/\s+/g, " ").slice(0, 110)}`)
+        .join("\n");
+      return { c, transcript, payIntent, form };
+    }),
+  );
+  return out
+    .filter((item): item is Candidate => Boolean(item))
+    .sort((a, b) => Number(b.payIntent) - Number(a.payIntent) || (b.c.lastInboundAt ?? 0) - (a.c.lastInboundAt ?? 0))
     .slice(0, MAX_CANDIDATES);
 }
 
-function ruleReason(c: WhatsAppConversation) {
-  const parts = [c.status === "quoted" ? "Ya tiene cotización" : "Mostró interés"];
-  if (c.interest && c.interest !== "unknown") parts.push(`pregunta por ${c.interest}`);
-  if (c.orderId) parts.push("armó pedido");
-  return parts.join("; ");
+function ruleReason(item: Candidate) {
+  if (item.payIntent) return "Habló de pagar o recibió el link de pago";
+  return "Conversó sobre medidor, talla o datos del pedido";
 }
 
-/**
- * Una sola llamada a la IA con líneas compactas (índice en vez de id, mensaje a 90 caracteres)
- * que devuelve calor 0-3 y motivo corto. Si falla, quedan las reglas.
- */
-async function rate(list: { c: WhatsAppConversation; heat: number }[]) {
-  const lines = list
-    .map(({ c }, i) => {
-      const days = Math.round(((Date.now() - (c.lastInboundAt ?? 0)) / DAY) * 10) / 10;
-      const last = (c.lastMessage || "").replace(/\s+/g, " ").slice(0, 90);
-      return `${i}|${c.status}|${c.interest ?? "?"}|${days}d|${c.orderId ? "pedido" : "-"}|${last}`;
-    })
-    .join("\n");
+const RATE_PROMPT = `Calificas chats de ventas de Mora Ring (anillos inteligentes) para retomarlos con una plantilla. C=cliente, M=Mora.
+Calor 3: dijo que va a pagar, pidió el link o ya tiene el link/formulario de datos y no terminó.
+Calor 2: ya recibió el formulario de datos o habló de medidor/talla con intención real de comprar.
+Calor 1: solo preguntó precio o información general, curiosidad, o ya se despidió/no le interesa.
+Calor 0: ya compró, pidió soporte, es un negocio/spam, o dijo que no.
+Responde SOLO JSON: [{"i":idx,"h":0-3,"r":"motivo en ≤8 palabras"}]. Cada chat empieza con "#idx".`;
+
+/** Una sola llamada: calor 0-3 y motivo por chat, con el hilo recortado. Si falla, valen las reglas. */
+async function rate(list: Candidate[]) {
+  const text = list.map((item, i) => `#${i}\n${item.transcript}`).join("\n");
   const response = await callLlm({
     messages: [
-      {
-        role: "system",
-        content:
-          'Calificas chats de ventas de anillos inteligentes. Cada línea: idx|estado|interés|días sin escribir|pedido|último mensaje. Calor 0 (frío/no comprará/ya resuelto) a 3 (muy probable de comprar). Responde SOLO JSON: [{"i":idx,"h":0-3,"r":"motivo en ≤8 palabras"}].',
-      },
-      { role: "user", content: lines },
+      { role: "system", content: RATE_PROMPT },
+      { role: "user", content: text },
     ],
-    maxTokens: 1200,
+    maxTokens: 1500,
   });
   const json = response.content.match(/\[[\s\S]*\]/)?.[0] ?? "[]";
   const parsed = JSON.parse(json) as { i: number; h: number; r: string }[];
@@ -108,18 +128,19 @@ export async function prepareHotChats() {
     }
   }
   const rows = list
-    .map(({ c, heat }, i) => {
+    .map((item, i) => {
       const rating = ratings.get(i);
-      const score = rating ? rating.h : Math.min(3, heat);
+      // Con IA manda su calificación; sin ella, pagar = 3 y formulario/medidor = 2.
+      const score = source === "ai" ? (rating?.h ?? 0) : item.payIntent ? 3 : 2;
       return {
-        id: c.id,
-        name: c.name || c.id,
-        reason: rating?.r || ruleReason(c),
+        id: item.c.id,
+        name: item.c.name || item.c.id,
+        reason: rating?.r || ruleReason(item),
         heat: score as 0 | 1 | 2 | 3,
-        greet: greetingName(c.name),
+        greet: greetingName(item.c.name),
       };
     })
-    .filter((row): row is typeof row & { heat: 1 | 2 | 3 } => row.heat >= (source === "ai" ? 2 : 1))
+    .filter((row): row is typeof row & { heat: 2 | 3 } => row.heat >= 2)
     .sort((a, b) => b.heat - a.heat);
   await adminDb().doc(DOC).set({ preparedAt: now, source, rows, errors: {} }, { merge: true });
   return getPrepared();
@@ -179,9 +200,10 @@ export async function sendPrepared(staff: { uid: string; name: string }) {
     const lastIn = live?.lastInboundAt ?? 0;
     if (
       !live ||
-      (live.status !== "interested" && live.status !== "quoted") ||
+      live.status === "sold" ||
+      live.status === "closed" ||
       now - lastIn < WINDOW_MS ||
-      now - lastIn > 10 * DAY
+      now - lastIn > MAX_AGE
     ) {
       continue;
     }

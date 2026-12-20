@@ -98,7 +98,7 @@ function pick(data: Record<string, unknown>, fields?: string[]) {
   return out;
 }
 
-export const MORITA_TOOLS: ToolDef[] = [
+const RAW_TOOLS: { name: string; description: string; input_schema: Record<string, unknown> }[] = [
   {
     name: "consultar",
     description: `Lee documentos de Firestore (solo lectura). Colecciones: ${Object.keys(READABLE).join(", ")} (según permisos). Pide solo los campos que necesitas en "fields" (rutas con punto, ej. "totals.total"). Máx ${MAX_DOCS} documentos.`,
@@ -155,6 +155,11 @@ export const MORITA_TOOLS: ToolDef[] = [
     },
   },
 ];
+
+export const MORITA_TOOLS: ToolDef[] = RAW_TOOLS.map((tool) => ({
+  type: "function",
+  function: { name: tool.name, description: tool.description, parameters: tool.input_schema },
+}));
 
 async function consultar(input: Record<string, unknown>, role: StaffRole) {
   const collection = assertCollection(input.collection, role);

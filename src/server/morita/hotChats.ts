@@ -7,7 +7,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { addCrmNote } from "../crm";
 import { getConversation, sendWhatsAppTemplate } from "../whatsapp";
-import { callClaude, moritaConfigured, textOf } from "./llm";
+import { callLlm, moritaConfigured } from "./llm";
 
 const DOC = `${COLLECTIONS.settings}/moritaPrepare`;
 const RESUME_DOC = `${COLLECTIONS.settings}/resumePurchase`;
@@ -77,13 +77,18 @@ async function rate(list: { c: WhatsAppConversation; heat: number }[]) {
       return `${i}|${c.status}|${c.interest ?? "?"}|${days}d|${c.orderId ? "pedido" : "-"}|${last}`;
     })
     .join("\n");
-  const response = await callClaude({
-    system:
-      'Calificas chats de ventas de anillos inteligentes. Cada línea: idx|estado|interés|días sin escribir|pedido|último mensaje. Calor 0 (frío/no comprará/ya resuelto) a 3 (muy probable de comprar). Responde SOLO JSON: [{"i":idx,"h":0-3,"r":"motivo en ≤8 palabras"}].',
-    messages: [{ role: "user", content: lines }],
+  const response = await callLlm({
+    messages: [
+      {
+        role: "system",
+        content:
+          'Calificas chats de ventas de anillos inteligentes. Cada línea: idx|estado|interés|días sin escribir|pedido|último mensaje. Calor 0 (frío/no comprará/ya resuelto) a 3 (muy probable de comprar). Responde SOLO JSON: [{"i":idx,"h":0-3,"r":"motivo en ≤8 palabras"}].',
+      },
+      { role: "user", content: lines },
+    ],
     maxTokens: 1200,
   });
-  const json = textOf(response.content).match(/\[[\s\S]*\]/)?.[0] ?? "[]";
+  const json = response.content.match(/\[[\s\S]*\]/)?.[0] ?? "[]";
   const parsed = JSON.parse(json) as { i: number; h: number; r: string }[];
   return new Map(parsed.map((p) => [p.i, { h: Math.min(3, Math.max(0, Math.round(p.h))), r: String(p.r ?? "").slice(0, 80) }]));
 }

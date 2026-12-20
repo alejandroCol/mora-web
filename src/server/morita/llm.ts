@@ -1,66 +1,65 @@
-/** Cliente mínimo de la API de Anthropic (fetch, sin SDK). */
-const API = "https://api.anthropic.com/v1/messages";
+/** Cliente mínimo de OpenAI (chat completions, fetch, sin SDK). Misma clave y modelo que Morita de la app. */
+const API = "https://api.openai.com/v1/chat/completions";
+const TIMEOUT_MS = 45_000;
 
-/** Haiku por defecto: Morita consulta y resume, no razona a fondo. Se cambia con MORITA_MODEL. */
+/** Igual que la Morita de la app (`app-backend`). Se cambia con MORITA_MODEL. */
 export function moritaModel() {
-  return process.env.MORITA_MODEL?.trim() || "claude-haiku-5-5";
+  return process.env.MORITA_MODEL?.trim() || "gpt-6-luna";
 }
 
 export function moritaConfigured() {
-  return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+  return Boolean(process.env.OPENAI_API_KEY?.trim());
 }
 
-export type Block =
-  | { type: "text"; text: string; cache_control?: { type: "ephemeral" } }
-  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 
-export type LlmMessage = { role: "user" | "assistant"; content: string | Block[] };
+export type LlmMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
 
 export type ToolDef = {
-  name: string;
-  description: string;
-  input_schema: Record<string, unknown>;
-  cache_control?: { type: "ephemeral" };
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
 };
 
-export type LlmResponse = { content: Block[]; stop_reason: string };
-
-export async function callClaude(input: {
-  system: string;
+export async function callLlm(input: {
   messages: LlmMessage[];
   tools?: ToolDef[];
   maxTokens: number;
-}): Promise<LlmResponse> {
-  const key = process.env.ANTHROPIC_API_KEY?.trim();
+}): Promise<{ content: string; toolCalls: ToolCall[] }> {
+  const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) {
-    throw Object.assign(new Error("Morita aún no tiene la clave de IA (ANTHROPIC_API_KEY)."), {
-      status: 503,
-    });
+    throw Object.assign(new Error("Morita aún no tiene la clave de IA (OPENAI_API_KEY)."), { status: 503 });
   }
-  const res = await fetch(API, {
-    method: "POST",
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({
-      model: moritaModel(),
-      max_tokens: input.maxTokens,
-      // Prompt y herramientas son fijos: se cachean y las vueltas siguientes cuestan ~10%.
-      system: [{ type: "text", text: input.system, cache_control: { type: "ephemeral" } }],
-      messages: input.messages,
-      ...(input.tools?.length ? { tools: input.tools } : {}),
-    }),
-  });
-  if (!res.ok) {
-    const detail = (await res.text()).slice(0, 200);
-    throw Object.assign(new Error(`La IA no respondió (${res.status}). ${detail}`), { status: 502 });
-  }
-  return (await res.json()) as LlmResponse;
-}
+  const effort = process.env.MORITA_REASONING?.trim() || "none";
+  const body: Record<string, unknown> = {
+    model: moritaModel(),
+    messages: input.messages,
+    max_completion_tokens: input.maxTokens,
+    store: false,
+    ...(input.tools?.length ? { tools: input.tools } : {}),
+  };
+  if (effort !== "off") body.reasoning_effort = effort;
 
-export function textOf(blocks: Block[]) {
-  return blocks
-    .filter((block): block is Extract<Block, { type: "text" }> => block.type === "text")
-    .map((block) => block.text)
-    .join("\n")
-    .trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(API, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw Object.assign(new Error(`La IA no respondió (HTTP ${res.status}).`), { status: 502 });
+    }
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string | null; tool_calls?: ToolCall[] } }[];
+    };
+    const message = data.choices?.[0]?.message;
+    return { content: (message?.content ?? "").trim(), toolCalls: message?.tool_calls ?? [] };
+  } finally {
+    clearTimeout(timer);
+  }
 }

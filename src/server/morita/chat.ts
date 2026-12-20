@@ -1,6 +1,6 @@
 import type { StaffRole } from "@/commerce/roles";
 import type { MoritaMessage } from "@/commerce/morita";
-import { callClaude, textOf, type Block, type LlmMessage } from "./llm";
+import { callLlm, type LlmMessage } from "./llm";
 import { MORITA_TOOLS, runMoritaTool } from "./tools";
 
 /** Prompt corto y fijo (se cachea). Lo no obvio del negocio va aquí; el resto lo averigua con las herramientas. */
@@ -13,41 +13,36 @@ const MAX_TURNS = 5;
 const MAX_HISTORY = 10;
 
 export async function moritaChat(history: MoritaMessage[], role: StaffRole) {
-  const messages: LlmMessage[] = history.slice(-MAX_HISTORY).map((m) => ({
-    role: m.role,
-    content: m.content.slice(0, 2000),
-  }));
-  if (!messages.length || messages[messages.length - 1].role !== "user") {
+  const messages: LlmMessage[] = [
+    { role: "system", content: SYSTEM },
+    ...history.slice(-MAX_HISTORY).map((m): LlmMessage => ({ role: m.role, content: m.content.slice(0, 2000) })),
+  ];
+  if (messages[messages.length - 1].role !== "user") {
     throw Object.assign(new Error("Escribe una pregunta."), { status: 400 });
   }
-  const tools = MORITA_TOOLS.map((tool, index) =>
-    index === MORITA_TOOLS.length - 1 ? { ...tool, cache_control: { type: "ephemeral" as const } } : tool,
-  );
 
   let queries = 0;
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
     // En la última vuelta no hay herramientas: Morita debe contestar con lo que ya tiene.
     const last = turn === MAX_TURNS - 1;
-    const response = await callClaude({ system: SYSTEM, messages, tools: last ? undefined : tools, maxTokens: 900 });
-    const calls = response.content.filter((b): b is Extract<Block, { type: "tool_use" }> => b.type === "tool_use");
-    if (!calls.length) return { reply: textOf(response.content) || "No tengo respuesta.", queries };
+    const response = await callLlm({ messages, tools: last ? undefined : MORITA_TOOLS, maxTokens: 900 });
+    if (!response.toolCalls.length) return { reply: response.content || "No tengo respuesta.", queries };
 
-    messages.push({ role: "assistant", content: response.content });
-    const results: Block[] = [];
-    for (const [index, call] of calls.entries()) {
+    messages.push({ role: "assistant", content: response.content || null, tool_calls: response.toolCalls });
+    for (const [index, call] of response.toolCalls.entries()) {
       if (index >= 2) {
-        results.push({ type: "tool_result", tool_use_id: call.id, content: "Omitida: máximo 2 consultas por vuelta.", is_error: true });
+        messages.push({ role: "tool", tool_call_id: call.id, content: "Omitida: máximo 2 consultas por vuelta." });
         continue;
       }
       queries += 1;
       try {
-        results.push({ type: "tool_result", tool_use_id: call.id, content: await runMoritaTool(call.name, call.input, role) });
+        const input = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+        messages.push({ role: "tool", tool_call_id: call.id, content: await runMoritaTool(call.function.name, input, role) });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Falló la consulta.";
-        results.push({ type: "tool_result", tool_use_id: call.id, content: message.slice(0, 300), is_error: true });
+        messages.push({ role: "tool", tool_call_id: call.id, content: `Error: ${message.slice(0, 300)}` });
       }
     }
-    messages.push({ role: "user", content: results });
   }
   return { reply: "La consulta fue muy larga. Hazla más específica (fechas, un modelo).", queries };
 }

@@ -223,11 +223,12 @@ env:
     availability:
       - RUNTIME
 
-  # Morita (chat con la base de datos y chats calientes). Crea el secreto primero:
-  #   firebase apphosting:secrets:set ANTHROPIC_API_KEY
-  # y luego quita el comentario. Si el secreto no existe, el despliegue falla.
-  # - variable: ANTHROPIC_API_KEY
-  #   secret: ANTHROPIC_API_KEY
+  # Morita (chat con la base de datos y chats calientes): la misma clave de OpenAI de la app.
+  # El secreto OPENAI_API_KEY ya existe en este proyecto; solo falta darle acceso a App Hosting:
+  #   firebase apphosting:secrets:grantaccess OPENAI_API_KEY --backend <id-del-backend>
+  # y luego quitar el comentario. Si App Hosting no puede leerlo, el despliegue falla.
+  # - variable: OPENAI_API_KEY
+  #   secret: OPENAI_API_KEY
   #   availability:
   #     - RUNTIME
-  # Opcional: MORITA_MODEL (por defecto claude-haiku-5-5, el más barato).
+  # Opcional: MORITA_MODEL (por defecto gpt-6-luna, como la app) y MORITA_REASONING.

@@ -15,7 +15,7 @@ import type {
   RefundPreview,
   ShippingQuoteOption,
 } from "@/commerce/types";
-import { courtesyLabel } from "@/commerce/courtesy";
+import { courtesyKind, courtesyLabel } from "@/commerce/courtesy";
 import { isAccessoryLine } from "@/commerce/lines";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { isPrivilegedRole } from "@/commerce/roles";
@@ -121,6 +121,9 @@ const GUIDE_CHECKS = 12;
 function legGuideId(order: MoraOrder, kind: "sizer" | "rings") {
   return kind === "sizer" ? order.shipments?.sizer?.hekaGuideId?.trim() || "" : ringsGuideId(order);
 }
+
+/** Quién paga el flete de una garantía: Mora, o el cliente con el envío por cobrar. */
+type Freight = "mora" | "customer";
 
 type GuideQuote = {
   kind: "sizer" | "rings";
@@ -243,7 +246,8 @@ export function VentasBoard() {
   const [busy, setBusy] = useState("");
   const [hekaError, setHekaError] = useState("");
   const [sandbox, setSandbox] = useState(false);
-  const [picker, setPicker] = useState<{ order: MoraOrder; quote: GuideQuote } | null>(null);
+  const [picker, setPicker] = useState<{ order: MoraOrder; quote: GuideQuote; freight?: Freight } | null>(null);
+  const [freightAsk, setFreightAsk] = useState<MoraOrder | null>(null);
   /** Aviso neutro de la guía que se crea con la ventana de transportadora ya cerrada. */
   const [guideNote, setGuideNote] = useState("");
   /** Cerró la ventana mientras se creaba: al terminar no se le vuelve a abrir la venta. */
@@ -460,17 +464,17 @@ export function VentasBoard() {
   }
 
   /** Cotiza el envío y abre la elección de transportadora; la guía se crea al confirmar. */
-  async function pickCarrier(order: MoraOrder) {
+  async function pickCarrier(order: MoraOrder, freight?: Freight) {
     setBusy(`${order.id}:heka:create`);
     setHekaError("");
     try {
       const res = await authorizedFetch(`/api/admin/orders/${order.id}/heka`, {
         method: "POST",
-        body: JSON.stringify({ action: "quote" }),
+        body: JSON.stringify({ action: "quote", freight }),
       });
       const data = (await res.json()) as { ok: boolean; error?: string; quote?: GuideQuote };
       if (!data.ok || !data.quote) throw new Error(data.error);
-      setPicker({ order, quote: data.quote });
+      setPicker({ order, quote: data.quote, freight });
     } catch (error) {
       setHekaError(error instanceof Error && error.message ? error.message : "No se pudo cotizar el envío.");
     } finally {
@@ -522,7 +526,7 @@ export function VentasBoard() {
   async function createGuide(
     order: MoraOrder,
     kind: "sizer" | "rings",
-    choice: { carrier: string; pickup: boolean },
+    choice: { carrier: string; pickup: boolean; freight?: Freight },
   ) {
     const before = legGuideId(order, kind);
     pickerLeft.current = false;
@@ -708,6 +712,11 @@ export function VentasBoard() {
 
   function askGuide(order: MoraOrder) {
     const local = isLocalDelivery(order);
+    // Garantía: antes de cotizar se define quién paga el flete.
+    if (courtesyKind(order) === "warranty" && !local) {
+      setFreightAsk(order);
+      return;
+    }
     askSure(
       order,
       local ? "¿Crear el rótulo?" : "¿Crear la guía?",
@@ -1150,11 +1159,52 @@ export function VentasBoard() {
         />
       ) : null}
 
+      {freightAsk ? (
+        <Sheet busy={false} onClose={() => setFreightAsk(null)}>
+          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
+            {freightAsk.orderNumber} · Garantía
+          </p>
+          <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">¿Quién paga el envío?</h2>
+          <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+            Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              const order = freightAsk;
+              setFreightAsk(null);
+              void pickCarrier(order, "mora");
+            }}
+            className="admin-cta mt-5 h-11 w-full"
+          >
+            Lo paga Mora
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const order = freightAsk;
+              setFreightAsk(null);
+              void pickCarrier(order, "customer");
+            }}
+            className="order-soft-btn order-soft-btn-outline mt-2 h-11 w-full"
+          >
+            Lo paga el cliente (por cobrar)
+          </button>
+          <button
+            type="button"
+            onClick={() => setFreightAsk(null)}
+            className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)]"
+          >
+            Cancelar
+          </button>
+        </Sheet>
+      ) : null}
       {picker ? (
         <CarrierPicker
           key={picker.order.id}
           order={picker.order}
           quote={picker.quote}
+          freight={picker.freight}
           creating={busy === `${picker.order.id}:heka:create`}
           error={hekaError}
           onClose={() => {
@@ -1166,7 +1216,9 @@ export function VentasBoard() {
             }
             setPicker(null);
           }}
-          onConfirm={(choice) => void createGuide(picker.order, picker.quote.kind, choice)}
+          onConfirm={(choice) =>
+            void createGuide(picker.order, picker.quote.kind, { ...choice, freight: picker.freight })
+          }
         />
       ) : null}
 
@@ -1269,11 +1321,13 @@ function CarrierPicker({
   quote,
   creating,
   error,
+  freight,
   onClose,
   onConfirm,
 }: {
   order: MoraOrder;
   quote: GuideQuote;
+  freight?: Freight;
   creating: boolean;
   error: string;
   onClose: () => void;
@@ -1282,6 +1336,7 @@ function CarrierPicker({
   const [carrier, setCarrier] = useState(quote.suggested || quote.options[0]?.carrier || "");
   const [pickup, setPickup] = useState(true);
   const dropi = quote.provider === "dropi";
+  const byCustomer = freight === "customer";
   const chosen = quote.options.find((option) => option.carrier === carrier);
   if (quote.provider === "mora") {
     return (
@@ -1375,6 +1430,12 @@ function CarrierPicker({
           })}
         </ul>
 
+        {byCustomer ? (
+          <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+            Envío por cobrar: lo paga el cliente al recibir. A Mora no se le cobra el flete.
+          </p>
+        ) : null}
+
         {dropi ? (
           <p className="mt-4 rounded-2xl bg-[var(--admin-field)] px-4 py-3 text-[12px] leading-5 text-[var(--admin-muted)]">
             Dropi no deja pedir la recogida desde aquí. Con recolección fija, la transportadora pasa
@@ -1419,7 +1480,7 @@ function CarrierPicker({
           {creating
             ? "Creando la guía…"
             : chosen
-              ? `Crear guía · ${formatMoney(chosen.totalPriceCop)}`
+              ? `${byCustomer ? "Crear guía por cobrar" : "Crear guía"} · ${formatMoney(chosen.totalPriceCop)}`
               : "Elige una transportadora"}
         </button>
         {/* Cerrar no corta la creación: sigue en el servidor y el botón de crear queda bloqueado. */}
@@ -2160,7 +2221,11 @@ function OrderCard({
               {order.shipping.ciudad || "Sin ciudad"} · {ORDER_CHANNEL_LABEL[order.channel]}
             </p>
             <p className="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--admin-muted)]">
-              <span>{courtesyLabel(order) ?? PAYMENT_METHOD_LABEL[order.payment.method]}</span>
+              {courtesyLabel(order) ? (
+                <span className={`order-courtesy-pill is-${courtesyKind(order)}`}>{courtesyLabel(order)}</span>
+              ) : (
+                <span>{PAYMENT_METHOD_LABEL[order.payment.method]}</span>
+              )}
               <span>·</span>
               <span>{when ?? ago(order.updatedAt)}</span>
               {latestGuide ? (
@@ -2749,7 +2814,7 @@ function WarrantyCard({
   const received = parentId ? Boolean(damagedAt) : Boolean(order.meta?.warrantyDamagedAt);
 
   return (
-    <section className="mt-4 rounded-2xl bg-[var(--admin-field)] p-4 text-[13px]">
+    <section className="order-warranty mt-4 rounded-2xl bg-[var(--admin-field)] p-4 text-[13px]">
       <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">Garantía</p>
       {parentId ? (
         <button type="button" onClick={() => onOpen(parentId)} className="order-step-link mt-2">

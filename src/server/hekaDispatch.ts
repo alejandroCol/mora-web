@@ -16,6 +16,10 @@ import {
 import { attachShippingGuide, getOrder, notifyGuideReadySoon, transitionOrder } from "./orders";
 import { loadCommerceSettings } from "./quoteShipping";
 
+/** type_payment de Heka: flete pagado por Mora (el de siempre) y contraentrega con flete incluido. */
+const HEKA_PAYMENT_PREPAID = 3;
+const HEKA_PAYMENT_COD = 1;
+
 function phoneDigits(raw: string) {
   let digits = raw.replace(/\D/g, "");
   if (digits.startsWith("57") && digits.length === 12) digits = digits.slice(2);
@@ -122,7 +126,7 @@ export async function quoteOrderWithHeka(orderId: string) {
 export async function dispatchOrderWithHeka(
   orderId: string,
   by: string,
-  choice: { carrier?: string; pickup?: boolean } = {},
+  choice: { carrier?: string; pickup?: boolean; freight?: "mora" | "customer" } = {},
 ) {
   await requireHeka();
   const order = await getOrder(orderId);
@@ -146,6 +150,11 @@ export async function dispatchOrderWithHeka(
       );
     }
     const pickup = choice.pickup ?? chosen.carrier === "tcc";
+    // Envío por cobrar: contraentrega con el flete incluido. El cliente paga el flete al recibir.
+    const byCustomer = choice.freight === "customer";
+    if (byCustomer && kind === "sizer") {
+      throw new Error("El envío por cobrar es solo para el anillo de la garantía.");
+    }
 
     const extra = order.items
       .map((item) => `${item.finishTitle}${item.size ? ` talla ${item.size}` : ""}`)
@@ -155,14 +164,14 @@ export async function dispatchOrderWithHeka(
       type: 1,
       city_origin: originDane,
       city_destination: destinationDane,
-      type_payment: 3,
+      type_payment: byCustomer ? HEKA_PAYMENT_COD : HEKA_PAYMENT_PREPAID,
       declared_value: declared,
       weight: pack.weightKg,
       height: pack.heightCm,
       long: pack.longCm,
       width: pack.widthCm,
-      withshipping_cost: false,
-      collection_value: 0,
+      withshipping_cost: byCustomer,
+      collection_value: byCustomer ? chosen.totalPriceCop : 0,
       distributor_id: chosen.carrier,
       quantity: 1,
       note: kind === "sizer" ? `${order.orderNumber} medidor` : order.orderNumber,
@@ -199,7 +208,7 @@ export async function dispatchOrderWithHeka(
         carrierLabel: chosen.carrierLabel,
         fuente: "heka",
       },
-      note: `Guía ${kind === "sizer" ? "del medidor" : "de los anillos"} ${guideNumber} · ${chosen.carrierLabel}${pickup ? " · con recogida" : ""}`,
+      note: `Guía ${kind === "sizer" ? "del medidor" : "de los anillos"} ${guideNumber} · ${chosen.carrierLabel}${pickup ? " · con recogida" : ""}${byCustomer ? ` · envío por cobrar al cliente (${chosen.totalPriceCop})` : ""}`,
       kind,
     });
     await notifyGuideReadySoon(orderId, kind);

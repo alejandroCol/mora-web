@@ -29,6 +29,7 @@ export async function POST(request: Request, ctx: Ctx) {
       action?: string;
       carrier?: string;
       pickup?: boolean;
+      freight?: string;
     };
     const current = await getOrder(id);
     if (!current) throw new Error("Pedido no encontrado.");
@@ -49,7 +50,9 @@ export async function POST(request: Request, ctx: Ctx) {
       return Response.json({ ok: true, order: await dispatchOrderLocal(id, staff.uid) });
     }
 
-    const dropi = orderGuideGoesByDropi(current);
+    // Envío por cobrar (garantía): solo Heka sabe cobrárselo al cliente; Dropi se salta.
+    const byCustomer = body.freight === "customer";
+    const dropi = !byCustomer && orderGuideGoesByDropi(current);
     if (body.action === "quote") {
       const quote = dropi
         ? await quoteOrderWithDropi(id)
@@ -61,6 +64,7 @@ export async function POST(request: Request, ctx: Ctx) {
       : await dispatchOrderWithHeka(id, staff.uid, {
           carrier,
           pickup: typeof body.pickup === "boolean" ? body.pickup : undefined,
+          freight: byCustomer ? "customer" : "mora",
         });
     return Response.json({ ok: true, order });
   } catch (error) {

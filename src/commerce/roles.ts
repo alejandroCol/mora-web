@@ -16,6 +16,8 @@ export type StaffPermission =
   | "insights"
   | "settings"
   | "discounts"
+  /** Morita: chat con la base de datos (solo lectura) y tanda de chats calientes. */
+  | "morita"
   /** Feature flags de las apps y códigos de espíritu. Solo founder. */
   | "developer";
 
@@ -33,6 +35,7 @@ const SUPERADMIN_PERMISSIONS: StaffPermission[] = [
   "rings",
   "insights",
   "settings",
+  "morita",
 ];
 
 export const ROLE_LABEL: Record<StaffRole, string> = {

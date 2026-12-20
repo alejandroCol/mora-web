@@ -1,4 +1,5 @@
 import { COLLECTIONS } from "@/commerce/paths";
+import { SOLD_STATUSES } from "@/commerce/salesAnalytics";
 import type { MoritaChatRow, MoritaPrepared } from "@/commerce/morita";
 import { RESUME_PURCHASE_TEMPLATES, greetingName } from "@/commerce/resumePurchase";
 import { WINDOW_MS } from "@/crm/labels";
@@ -38,6 +39,51 @@ const MAX_AGE = 3 * DAY;
 const MIN_QUIET = 2 * 60 * 60 * 1000;
 
 type SendMode = "template" | "text";
+
+/**
+ * ¿Esta persona ya tiene una venta con el pago completado (pagado, en camino o entregado)?
+ * Mira el pedido ligado al chat y, por teléfono o correo, cualquier pedido cobrado: así no se le
+ * escribe a quien ya compró aunque el chat siga marcado como «Interesado».
+ */
+async function hasPaidOrder(c: Pick<WhatsAppConversation, "id" | "orderId" | "phone" | "email">): Promise<boolean> {
+  const orders = adminDb().collection(COLLECTIONS.orders);
+  const checks: Promise<boolean>[] = [];
+  if (c.orderId) {
+    checks.push(
+      orders
+        .doc(c.orderId)
+        .get()
+        .then((doc) => doc.exists && SOLD_STATUSES.includes((doc.data() as { status: never }).status)),
+    );
+  }
+  const digits = (/^\d+$/.test(c.id) ? c.id : c.phone || "").replace(/\D/g, "");
+  if (digits.length >= 10) {
+    const national = digits.startsWith("57") && digits.length >= 12 ? digits.slice(2) : digits;
+    const variants = [`57${national}`, national, `+57${national}`, `+57 ${national}`];
+    checks.push(
+      orders
+        .where("customer.phone", "in", variants)
+        .where("status", "in", SOLD_STATUSES)
+        .limit(1)
+        .get()
+        .then((snap) => !snap.empty),
+    );
+  }
+  const email = c.email?.trim().toLowerCase();
+  if (email) {
+    checks.push(
+      orders
+        .where("customer.email", "==", email)
+        .where("status", "in", SOLD_STATUSES)
+        .limit(1)
+        .get()
+        .then((snap) => !snap.empty),
+    );
+  }
+  // Si una consulta falla, se trata como «no compró»: el envío igual revisa el estado del chat.
+  const results = await Promise.all(checks.map((check) => check.catch(() => false)));
+  return results.some(Boolean);
+}
 
 /**
  * Cómo se le puede escribir: `template` fuera de las 24 h; `text` dentro de la ventana solo si Mora
@@ -98,8 +144,10 @@ async function candidates(now: number): Promise<Candidate[]> {
       return { c, transcript, payIntent, form };
     }),
   );
-  return out
-    .filter((item): item is Candidate => Boolean(item))
+  const withSignals = out.filter((item): item is Candidate => Boolean(item));
+  const paid = await Promise.all(withSignals.map((item) => hasPaidOrder(item.c)));
+  return withSignals
+    .filter((_, index) => !paid[index])
     .sort((a, b) => Number(b.payIntent) - Number(a.payIntent) || (b.c.lastInboundAt ?? 0) - (a.c.lastInboundAt ?? 0))
     .slice(0, MAX_CANDIDATES);
 }
@@ -176,7 +224,7 @@ export async function getPrepared(): Promise<MoritaPrepared | null> {
       if (sent) return { ...base, state: "sent", sentAt: sent.at };
       const conversation = await getConversation(row.id);
       if (!conversation) return { ...base, state: "missing" };
-      if (conversation.status === "sold") return { ...base, state: "sold" };
+      if (conversation.status === "sold" || (await hasPaidOrder(conversation))) return { ...base, state: "sold" };
       // Dentro de las 24 h, si el cliente escribió de último o Mora escribió hace poco, se deja al vendedor.
       const mode = modeOf(conversation, now);
       if (!mode) return { ...base, state: "recent" };
@@ -219,6 +267,7 @@ export async function sendPrepared(staff: { uid: string; name: string }, mode: S
     const now = Date.now();
     const live = await getConversation(row.id);
     if (!live || live.status === "sold" || live.status === "closed" || modeOf(live, now) !== mode) continue;
+    if (await hasPaidOrder(live)) continue;
     const template = row.greet ? RESUME_PURCHASE_TEMPLATES.named : RESUME_PURCHASE_TEMPLATES.plain;
     const entry = { at: now, template: template.name, by: staff.uid };
     if (!(await claim(row.id, entry))) continue;

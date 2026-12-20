@@ -10,7 +10,7 @@ const STATE_LABEL: Record<MoritaChatRow["state"], string> = {
   pending: "Listo",
   sent: "Enviado",
   sold: "Ya compró",
-  recent: "Escribió hoy",
+  recent: "Muy reciente",
   missing: "Sin chat",
 };
 const HEAT = ["", "Tibio", "Caliente", "Muy caliente"];
@@ -21,7 +21,7 @@ type Reply = { ok: boolean; error?: string; prepared?: MoritaPrepared | null; se
 export function MoritaPrepareCard() {
   const { authorizedFetch } = useAdminAuth();
   const [prepared, setPrepared] = useState<MoritaPrepared | null>(null);
-  const [busy, setBusy] = useState<"prepare" | "send" | null>(null);
+  const [busy, setBusy] = useState<"prepare" | "template" | "text" | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
 
@@ -42,7 +42,7 @@ export function MoritaPrepareCard() {
     return () => window.clearTimeout(start);
   }, [call]);
 
-  async function run(action: "prepare" | "send") {
+  async function run(action: "prepare" | "template" | "text") {
     setBusy(action);
     setError("");
     setNote("");
@@ -50,14 +50,14 @@ export function MoritaPrepareCard() {
       const data = await call({
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify(action === "prepare" ? { action } : { action: "send", mode: action }),
       });
       if (!data.ok) {
         setError(data.error ?? "Morita no pudo hacerlo.");
         return;
       }
       setPrepared(data.prepared ?? null);
-      if (action === "send") {
+      if (action !== "prepare") {
         setNote(`${data.sent ?? 0} enviados${data.failed ? ` · ${data.failed} con fallo` : ""}`);
       } else if (!data.prepared?.rows.length) {
         setNote("No hay chats calientes por ahora.");
@@ -69,12 +69,16 @@ export function MoritaPrepareCard() {
 
   const rows = prepared?.rows ?? [];
   const pending = rows.filter((row) => row.state === "pending");
+  const templates = pending.filter((row) => row.mode === "template");
+  const texts = pending.filter((row) => row.mode === "text");
 
-  function send() {
+  function send(mode: "template" | "text", count: number) {
     const ok = window.confirm(
-      `Se enviará «Retomar compra» por WhatsApp a ${pending.length} ${pending.length === 1 ? "chat" : "chats"}. Cada envío es una plantilla de marketing con costo. ¿Continuar?`,
+      mode === "template"
+        ? `Se enviará la plantilla «Retomar compra» a ${count} ${count === 1 ? "chat" : "chats"} fuera de las 24 h. Cada envío es una plantilla de marketing con costo. ¿Continuar?`
+        : `Se enviará el mensaje a ${count} ${count === 1 ? "chat" : "chats"} dentro de las 24 h (mensaje normal, sin plantilla). ¿Continuar?`,
     );
-    if (ok) void run("send");
+    if (ok) void run(mode);
   }
 
   return (
@@ -87,8 +91,9 @@ export function MoritaPrepareCard() {
           </span>
         </div>
         <p className="mt-1 max-w-2xl text-[13px] text-[var(--admin-muted)]">
-          Morita revisa el CRM y lista los chats calientes de Ventas (de los últimos 3 días que ya recibieron el formulario de datos, hablaron del medidor o dijeron que van a pagar; fuera de la ventana de 24 h, sin
-          comprar y que no hayan recibido la plantilla). Revisa la lista y envía a todos con un clic.
+          Chats de Ventas de los últimos 3 días con formulario de datos, charla de medidor o intención de pagar, sin
+          comprar. Pasadas 24 h va la plantilla; dentro de 24 h, el mismo texto como mensaje normal (solo si Mora
+          escribió de último).
         </p>
         <p className="mt-2 max-w-2xl whitespace-pre-line text-[13px] leading-5">
           {RESUME_PURCHASE_TEMPLATES.named.body.replace("{{1}}", "Sara")}
@@ -115,11 +120,19 @@ export function MoritaPrepareCard() {
         </button>
         <button
           type="button"
-          disabled={busy !== null || !pending.length}
-          onClick={send}
+          disabled={busy !== null || !templates.length}
+          onClick={() => send("template", templates.length)}
           className="admin-cta auto-cta disabled:opacity-40"
         >
-          {busy === "send" ? "Enviando…" : pending.length ? `Enviar a ${pending.length}` : "Nada listo para enviar"}
+          {busy === "template" ? "Enviando…" : `Plantilla a ${templates.length}`}
+        </button>
+        <button
+          type="button"
+          disabled={busy !== null || !texts.length}
+          onClick={() => send("text", texts.length)}
+          className="admin-cta auto-cta disabled:opacity-40"
+        >
+          {busy === "text" ? "Enviando…" : `Mensaje a ${texts.length}`}
         </button>
       </div>
 
@@ -131,7 +144,7 @@ export function MoritaPrepareCard() {
                 <p className="truncate text-[13px]">
                   <span className="font-medium">{row.name}</span>{" "}
                   <span className="text-[var(--admin-muted)]">
-                    · {HEAT[row.heat]} · {row.greet ? `«Hola ${row.greet}»` : "«Hola» sin nombre"}
+                    · {HEAT[row.heat]} · {row.mode === "text" ? "Mensaje" : "Plantilla"} · {row.greet ? `«Hola ${row.greet}»` : "«Hola» sin nombre"}
                   </span>
                 </p>
                 <p className="mt-0.5 text-[11px] text-[var(--admin-muted)]">

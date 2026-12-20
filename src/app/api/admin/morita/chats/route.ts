@@ -15,13 +15,16 @@ export async function GET(request: Request) {
   }
 }
 
-/** `{action: "prepare"}` arma la lista (no envía). `{action: "send"}` manda a los pendientes. */
+/** `{action: "prepare"}` arma la lista (no envía). `{action: "send", mode: "template" | "text"}` manda a los pendientes de ese tipo. */
 export async function POST(request: Request) {
   try {
     const staff = await requirePermission(request, "morita");
-    const body = (await request.json().catch(() => ({}))) as { action?: string };
+    const body = (await request.json().catch(() => ({}))) as { action?: string; mode?: string };
     if (body.action === "send") {
-      const result = await sendPrepared({ uid: staff.uid, name: staff.name || staff.email });
+      const result = await sendPrepared(
+        { uid: staff.uid, name: staff.name || staff.email },
+        body.mode === "text" ? "text" : "template",
+      );
       return Response.json({ ok: true, ...result });
     }
     if (body.action === "prepare") {

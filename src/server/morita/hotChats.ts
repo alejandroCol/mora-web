@@ -6,7 +6,7 @@ import type { WhatsAppConversation } from "@/growth/types";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { addCrmNote } from "../crm";
-import { getConversation, listMessages, sendWhatsAppTemplate } from "../whatsapp";
+import { getConversation, listMessages, sendWhatsAppTemplate, sendWhatsAppText } from "../whatsapp";
 import { callLlm, moritaConfigured } from "./llm";
 
 const DOC = `${COLLECTIONS.settings}/moritaPrepare`;
@@ -34,6 +34,24 @@ async function loadState() {
 
 /** Solo se miran chats que escribieron en los últimos 3 días (y ya fuera de la ventana de 24 h). */
 const MAX_AGE = 3 * DAY;
+/** Dentro de la ventana, que Mora haya escrito hace al menos 2 h para no insistir encima. */
+const MIN_QUIET = 2 * 60 * 60 * 1000;
+
+type SendMode = "template" | "text";
+
+/**
+ * Cómo se le puede escribir: `template` fuera de las 24 h; `text` dentro de la ventana solo si Mora
+ * habló de último (si el cliente es quien escribió, el vendedor debe responderle, no mandarle esto).
+ */
+function modeOf(
+  c: Pick<WhatsAppConversation, "lastInboundAt" | "lastAt" | "lastDirection">,
+  now: number,
+): SendMode | null {
+  const age = now - (c.lastInboundAt ?? 0);
+  if (!c.lastInboundAt || age > MAX_AGE) return null;
+  if (age >= WINDOW_MS) return "template";
+  return c.lastDirection === "out" && now - (c.lastAt ?? now) >= MIN_QUIET ? "text" : null;
+}
 
 type Candidate = { c: WhatsAppConversation; transcript: string; payIntent: boolean; form: boolean };
 
@@ -61,7 +79,7 @@ async function candidates(now: number): Promise<Candidate[]> {
       if (c.status === "sold" || c.status === "closed") return false;
       if (!/^\d{8,15}$/.test(c.id) && !/^[A-Z]{2}\./.test(c.id)) return false;
       if (mine.sent?.[c.id] || legacySent[c.id]) return false;
-      return now - (c.lastInboundAt ?? 0) >= WINDOW_MS;
+      return modeOf(c, now) !== null;
     })
     .slice(0, 80);
 
@@ -138,6 +156,7 @@ export async function prepareHotChats() {
         reason: rating?.r || ruleReason(item),
         heat: score as 0 | 1 | 2 | 3,
         greet: greetingName(item.c.name),
+        mode: modeOf(item.c, now) ?? "template",
       };
     })
     .filter((row): row is typeof row & { heat: 2 | 3 } => row.heat >= 2)
@@ -158,8 +177,10 @@ export async function getPrepared(): Promise<MoritaPrepared | null> {
       const conversation = await getConversation(row.id);
       if (!conversation) return { ...base, state: "missing" };
       if (conversation.status === "sold") return { ...base, state: "sold" };
-      // Si escribió hace poco el vendedor ya está en el chat: la plantilla sobra.
-      if (now - (conversation.lastInboundAt ?? 0) < WINDOW_MS) return { ...base, state: "recent" };
+      // Dentro de las 24 h, si el cliente escribió de último o Mora escribió hace poco, se deja al vendedor.
+      const mode = modeOf(conversation, now);
+      if (!mode) return { ...base, state: "recent" };
+      base.mode = mode;
       const error = mine.errors?.[row.id];
       return error ? { ...base, error } : base;
     }),
@@ -188,40 +209,42 @@ async function release(id: string) {
 }
 
 /** Manda «Retomar compra» a los pendientes de la lista preparada. Solo por el botón del super admin. */
-export async function sendPrepared(staff: { uid: string; name: string }) {
+export async function sendPrepared(staff: { uid: string; name: string }, mode: SendMode) {
   const prepared = await getPrepared();
-  const pending = prepared?.rows.filter((row) => row.state === "pending") ?? [];
+  const pending = prepared?.rows.filter((row) => row.state === "pending" && row.mode === mode) ?? [];
   let sent = 0;
   let failed = 0;
   for (const row of pending) {
     // Revalida justo antes de enviar: el chat pudo cerrarse, comprar o escribir mientras tanto.
     const now = Date.now();
     const live = await getConversation(row.id);
-    const lastIn = live?.lastInboundAt ?? 0;
-    if (
-      !live ||
-      live.status === "sold" ||
-      live.status === "closed" ||
-      now - lastIn < WINDOW_MS ||
-      now - lastIn > MAX_AGE
-    ) {
-      continue;
-    }
+    if (!live || live.status === "sold" || live.status === "closed" || modeOf(live, now) !== mode) continue;
     const template = row.greet ? RESUME_PURCHASE_TEMPLATES.named : RESUME_PURCHASE_TEMPLATES.plain;
     const entry = { at: now, template: template.name, by: staff.uid };
     if (!(await claim(row.id, entry))) continue;
     try {
-      await sendWhatsAppTemplate({
-        phone: row.id,
-        name: template.name,
-        language: template.language,
-        params: row.greet ? [row.greet] : [],
-        preview: template.body,
-        billingCategory: template.billingCategory,
-        by: staff.uid,
-        byName: staff.name,
-        claim: false,
-      });
+      if (mode === "template") {
+        await sendWhatsAppTemplate({
+          phone: row.id,
+          name: template.name,
+          language: template.language,
+          params: row.greet ? [row.greet] : [],
+          preview: template.body,
+          billingCategory: template.billingCategory,
+          by: staff.uid,
+          byName: staff.name,
+          claim: false,
+        });
+      } else {
+        // Dentro de las 24 h no hace falta plantilla: mismo texto como mensaje normal (sin costo de marketing).
+        await sendWhatsAppText({
+          phone: row.id,
+          text: template.body.replace("{{1}}", row.greet ?? ""),
+          by: staff.uid,
+          byName: staff.name,
+          claim: false,
+        });
+      }
     } catch (error) {
       failed += 1;
       const message = error instanceof Error ? error.message : "WhatsApp no aceptó la plantilla.";

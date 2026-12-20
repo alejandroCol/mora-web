@@ -17,6 +17,8 @@ export type MoritaChatRow = {
   /** Saludo: «Hola Sara» o `null` si va sin nombre. */
   greet: string | null;
   state: MoritaChatState;
+  /** `template`: fuera de la ventana de 24 h, va plantilla de Meta. `text`: dentro de la ventana, va mensaje normal. */
+  mode?: "template" | "text";
   sentAt?: number;
   error?: string;
 };

@@ -746,10 +746,13 @@ export function VentasBoard() {
     }
   }
 
-  async function createWarranty(order: MoraOrder, lines?: { index: number; qty: number }[]) {
+  async function createWarranty(
+    order: MoraOrder,
+    opts: { lines?: { index: number; qty: number }[]; reason: "size" | "defect"; size?: number },
+  ) {
     const res = await authorizedFetch(`/api/admin/orders/${order.id}/warranty`, {
       method: "POST",
-      body: JSON.stringify(lines ? { lines } : {}),
+      body: JSON.stringify({ ...(opts.lines ? { lines: opts.lines } : {}), reason: opts.reason, size: opts.size }),
     });
     const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder; parent?: MoraOrder };
     if (!data.ok || !data.order) throw new Error(data.error || "No se pudo crear la garantía.");
@@ -762,22 +765,7 @@ export function VentasBoard() {
   }
 
   function askWarranty(order: MoraOrder) {
-    const units = order.items.reduce(
-      (sum, item) => sum + (!item.bonus && !isAccessoryLine(item) ? Math.max(0, Math.round(item.qty || 0)) : 0),
-      0,
-    );
-    if (units > 1) {
-      setWarrantyPick(order);
-      return;
-    }
-    const ring = order.items.find((item) => !item.bonus && !isAccessoryLine(item));
-    askSure(
-      order,
-      "¿Crear garantía de fábrica?",
-      `Repone ${ring ? commerceLineLabel({ ...ring, qty: 1 }) : "el anillo"} en un pedido en cero. Primero sale el medidor; si ya sabes la talla, la pones en la garantía. No cuenta como venta. El anillo dañado no vuelve al inventario.`,
-      "Sí, crear garantía",
-      () => createWarranty(order),
-    );
+    setWarrantyPick(order);
   }
 
   function askWarrantyReceived(order: MoraOrder) {
@@ -1203,7 +1191,7 @@ export function VentasBoard() {
         <WarrantyPickDialog
           order={warrantyPick}
           onClose={() => setWarrantyPick(null)}
-          onConfirm={(lines) => createWarranty(warrantyPick, lines)}
+          onConfirm={(opts) => createWarranty(warrantyPick, opts)}
         />
       ) : null}
 
@@ -1505,7 +1493,7 @@ function ConfirmDialog({
   );
 }
 
-/** Venta con más de un anillo: se elige cuáles se reponen. */
+/** Garantía: por talla (sale ya con la talla nueva) o por defecto de fábrica (primero el medidor). */
 function WarrantyPickDialog({
   order,
   onClose,
@@ -1513,27 +1501,47 @@ function WarrantyPickDialog({
 }: {
   order: MoraOrder;
   onClose: () => void;
-  onConfirm: (lines: { index: number; qty: number }[]) => Promise<void>;
+  onConfirm: (opts: {
+    lines?: { index: number; qty: number }[];
+    reason: "size" | "defect";
+    size?: number;
+  }) => Promise<void>;
 }) {
   const rings = order.items.flatMap((item, index) =>
-    item.bonus || isAccessoryLine(item) ? [] : [{ item, index, max: Math.max(1, Math.round(item.qty || 1)) }],
+    item.bonus || isAccessoryLine(item) || !isModelId(item.modelId)
+      ? []
+      : [{ item, index, max: Math.max(1, Math.round(item.qty || 1)) }],
   );
+  const totalUnits = rings.reduce((sum, row) => sum + row.max, 0);
+  const [reason, setReason] = useState<"size" | "defect" | null>(null);
   const [qty, setQty] = useState<Record<number, number>>({});
+  const [pickIndex, setPickIndex] = useState<number | null>(rings.length === 1 ? rings[0].index : null);
+  const [size, setSize] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  const lines = rings
+  const defectLines = rings
     .map((row) => ({ index: row.index, qty: qty[row.index] ?? 0 }))
     .filter((row) => row.qty > 0);
+  const sizeRing = rings.find((row) => row.index === pickIndex);
+  const sizeOptions = sizeRing && isModelId(sizeRing.item.modelId) ? products[sizeRing.item.modelId].sizes : [];
 
   async function run() {
-    if (lines.length === 0) {
-      setError("Elige qué anillo se repone.");
+    setError("");
+    if (reason === "size") {
+      if (!sizeRing) return setError("Elige qué anillo se cambia.");
+      if (!size) return setError("Elige la talla que le vas a enviar.");
+    } else if (reason === "defect") {
+      if (totalUnits > 1 && defectLines.length === 0) return setError("Elige qué anillo se repone.");
+    } else {
       return;
     }
     setRunning(true);
-    setError("");
     try {
-      await onConfirm(lines);
+      if (reason === "size") {
+        await onConfirm({ reason: "size", size: size!, lines: [{ index: sizeRing!.index, qty: 1 }] });
+      } else {
+        await onConfirm({ reason: "defect", ...(defectLines.length ? { lines: defectLines } : {}) });
+      }
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "No se pudo crear la garantía.");
       setRunning(false);
@@ -1543,55 +1551,132 @@ function WarrantyPickDialog({
   return (
     <Sheet busy={running} onClose={onClose}>
       <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">{order.orderNumber}</p>
-      <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">¿Qué anillo se repone?</h2>
-      <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
-        Pedido en cero. Primero sale el medidor. No cuenta como venta. El anillo dañado no vuelve al inventario.
-      </p>
-      <ul className="mt-4 space-y-2">
-        {rings.map((row) => {
-          const current = qty[row.index] ?? 0;
-          return (
-            <li key={row.index} className="flex items-center justify-between gap-3 text-[14px]">
-              <span>{commerceLineLabel(row.item)}</span>
-              <span className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="h-8 w-8 rounded-full bg-[var(--admin-field)]"
-                  disabled={running || current <= 0}
-                  onClick={() => setQty((prev) => ({ ...prev, [row.index]: Math.max(0, current - 1) }))}
-                  aria-label="Quitar uno"
-                >
-                  −
-                </button>
-                <output className="w-4 text-center">{current}</output>
-                <button
-                  type="button"
-                  className="h-8 w-8 rounded-full bg-[var(--admin-field)]"
-                  disabled={running || current >= row.max}
-                  onClick={() => setQty((prev) => ({ ...prev, [row.index]: Math.min(row.max, current + 1) }))}
-                  aria-label="Añadir uno"
-                >
-                  +
-                </button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+      <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">
+        {reason === null ? "¿Por qué es la garantía?" : reason === "size" ? "Garantía por talla" : "Defecto de fábrica"}
+      </h2>
+      {reason === null ? (
+        <>
+          <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+            En los dos casos queda un pedido en cero con etiqueta de garantía. No cuenta como venta.
+          </p>
+          <button type="button" onClick={() => setReason("size")} className="admin-cta mt-5 h-11 w-full">
+            Por talla
+          </button>
+          <button type="button" onClick={() => setReason("defect")} className="order-soft-btn mt-2 h-11 w-full">
+            Defecto de fábrica
+          </button>
+        </>
+      ) : null}
+      {reason === "size" ? (
+        <>
+          <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+            Queda pendiente de envío con etiqueta de garantía. La talla nueva se descuenta del inventario ya.
+          </p>
+          {rings.length > 1 ? (
+            <ul className="mt-4 space-y-2">
+              {rings.map((row) => (
+                <li key={row.index}>
+                  <button
+                    type="button"
+                    disabled={running}
+                    onClick={() => {
+                      setPickIndex(row.index);
+                      setSize(null);
+                    }}
+                    className={`w-full rounded-xl px-3 py-2 text-left text-[14px] ${
+                      pickIndex === row.index ? "bg-[var(--admin-ink,#111)] text-white" : "bg-[var(--admin-field)]"
+                    }`}
+                  >
+                    {commerceLineLabel(row.item)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : sizeRing ? (
+            <p className="mt-4 text-[14px]">{commerceLineLabel({ ...sizeRing.item, qty: 1 })}</p>
+          ) : null}
+          {sizeRing ? (
+            <>
+              <p className="mt-4 text-[12px] text-[var(--admin-muted)]">Talla que se envía</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {sizeOptions.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    disabled={running}
+                    onClick={() => setSize(option)}
+                    className={`h-9 min-w-9 rounded-full px-3 text-[14px] ${
+                      size === option ? "bg-[var(--admin-ink,#111)] text-white" : "bg-[var(--admin-field)]"
+                    }`}
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </>
+      ) : null}
+      {reason === "defect" ? (
+        <>
+          <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+            Primero sale el medidor. El anillo dañado no vuelve al inventario.
+          </p>
+          {totalUnits > 1 ? (
+            <ul className="mt-4 space-y-2">
+              {rings.map((row) => {
+                const current = qty[row.index] ?? 0;
+                return (
+                  <li key={row.index} className="flex items-center justify-between gap-3 text-[14px]">
+                    <span>{commerceLineLabel(row.item)}</span>
+                    <span className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        className="h-8 w-8 rounded-full bg-[var(--admin-field)]"
+                        disabled={running || current <= 0}
+                        onClick={() => setQty((prev) => ({ ...prev, [row.index]: Math.max(0, current - 1) }))}
+                        aria-label="Quitar uno"
+                      >
+                        −
+                      </button>
+                      <output className="w-4 text-center">{current}</output>
+                      <button
+                        type="button"
+                        className="h-8 w-8 rounded-full bg-[var(--admin-field)]"
+                        disabled={running || current >= row.max}
+                        onClick={() => setQty((prev) => ({ ...prev, [row.index]: Math.min(row.max, current + 1) }))}
+                        aria-label="Añadir uno"
+                      >
+                        +
+                      </button>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </>
+      ) : null}
       {error ? <p className="order-error">{error}</p> : null}
+      {reason !== null ? (
+        <button
+          type="button"
+          disabled={running}
+          onClick={() => void run()}
+          className="admin-cta mt-5 h-11 w-full disabled:opacity-40"
+        >
+          <Spin on={running} />
+          {reason === "size" ? "Hacer garantía" : "Crear garantía"}
+        </button>
+      ) : null}
       <button
         type="button"
         disabled={running}
-        onClick={() => void run()}
-        className="admin-cta mt-5 h-11 w-full disabled:opacity-40"
-      >
-        <Spin on={running} />
-        Crear garantía
-      </button>
-      <button
-        type="button"
-        disabled={running}
-        onClick={onClose}
+        onClick={() => {
+          if (reason === null) return onClose();
+          setReason(null);
+          setError("");
+        }}
         className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)] disabled:opacity-40"
       >
         Volver
@@ -2671,7 +2756,7 @@ function WarrantyCard({
       ) : null}
       {eligible ? (
         <button type="button" disabled={Boolean(busy)} onClick={onCreate} className="order-soft-btn mt-3">
-          Crear garantía de fábrica
+          Garantía
         </button>
       ) : null}
     </section>

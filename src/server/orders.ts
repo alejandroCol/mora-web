@@ -664,7 +664,12 @@ function warrantyFail(message: string, status = 400): never {
 }
 
 /** Anillos vendidos de la venta (sin cases, combos ni obsequios), juntos por referencia. */
-function warrantyRingLines(order: MoraOrder, picks?: { index: number; qty: number }[]): CartLine[] {
+function warrantyRingLines(
+  order: MoraOrder,
+  picks?: { index: number; qty: number }[],
+  /** Garantía por talla: el anillo nuevo sale ya con esta talla. */
+  size?: number,
+): CartLine[] {
   const sold = order.items.flatMap((item, index) =>
     item.bonus || isAccessoryLine(item) || !isModelId(item.modelId) ? [] : [{ item, index }],
   );
@@ -696,8 +701,8 @@ function warrantyRingLines(order: MoraOrder, picks?: { index: number; qty: numbe
       kind: "ring",
       modelId: item.modelId,
       finishId: item.finishId,
-      size: 0,
-      sizing: "kit",
+      size: size ?? 0,
+      sizing: size ? "self" : "kit",
       qty,
     });
     const current = merged.get(line.key);
@@ -728,7 +733,8 @@ function warrantyParentIssue(order: MoraOrder): string | null {
  * Garantía de fábrica: abre un pedido hijo en cero que repone los anillos de una venta entregada.
  * Nace pagado y con anillos con medidor sin talla, así que primero sale el medidor (guía nueva) y
  * luego el anillo de reposición. El anillo nuevo descuenta inventario al confirmar la talla
- * (`confirmOrderSizes`), igual que cualquier kit. No es una venta: sin estadísticas, Meta, factura
+ * (`confirmOrderSizes`), igual que cualquier kit. Con `reason: "size"` sale ya con la talla nueva y
+ * descuenta inventario al crear. No es una venta: sin estadísticas, Meta, factura
  * ni chat vendido. El anillo dañado NO vuelve al inventario.
  */
 export async function createFactoryWarranty(input: {
@@ -736,6 +742,9 @@ export async function createFactoryWarranty(input: {
   actor: WarrantyActor;
   /** Qué anillos reponer. Si la venta tiene uno solo, se puede omitir. */
   lines?: { index: number; qty: number }[];
+  /** `size`: cambio por talla, sale ya con `size` y descuenta inventario. Por defecto, defecto de fábrica. */
+  reason?: "defect" | "size";
+  size?: number;
 }): Promise<{ order: MoraOrder; parent: MoraOrder }> {
   await Promise.all([releaseExpiredCheckouts().catch(() => undefined), ensurePricing()]);
   const db = adminDb();
@@ -745,6 +754,18 @@ export async function createFactoryWarranty(input: {
   if (!first) warrantyFail("Pedido no encontrado.", 404);
   const issue = warrantyParentIssue(first);
   if (issue) warrantyFail(issue, 409);
+  const bySize = input.reason === "size";
+  const newSize = bySize ? Math.round(Number(input.size)) : 0;
+  if (bySize) {
+    if (!Number.isFinite(newSize) || newSize < 1) warrantyFail("Elige la talla que se envía.");
+    const picked = warrantyRingLines(first, input.lines, newSize);
+    if (picked.reduce((sum, line) => sum + line.qty, 0) !== 1) {
+      warrantyFail("El cambio por talla es de un solo anillo.");
+    }
+    const ring = picked[0];
+    const product = isModelId(ring.modelId) ? products[ring.modelId] : undefined;
+    if (!product?.sizes.includes(newSize)) warrantyFail("Esa talla no existe para este anillo.");
+  }
 
   // Antes de la transacción: si ésta falla se pierde un número, no queda un hijo a medias.
   const orderNumber = await nextOrderNumber(db);
@@ -752,7 +773,27 @@ export async function createFactoryWarranty(input: {
   const now = Date.now();
   const by = input.actor.uid;
 
-  const { child, parent } = await db.runTransaction(async (tx) => {
+  // Por talla: el anillo nuevo sale ya, así que descuenta inventario antes de abrir el pedido.
+  const demand = bySize ? demandBySku(warrantyRingLines(first, input.lines, newSize)) : new Map<string, number>();
+  if (demand.size) {
+    try {
+      await consumeWithoutReservation(db, demand);
+    } catch (error) {
+      warrantyFail(error instanceof Error ? error.message : "Sin stock suficiente.", 409);
+    }
+  }
+
+  let result: { child: MoraOrder; parent: MoraOrder };
+  try {
+    result = await runWarrantyTransaction();
+  } catch (error) {
+    if (demand.size) await restoreUnits(db, demand).catch(() => undefined);
+    throw error;
+  }
+  const { child, parent } = result;
+
+  async function runWarrantyTransaction() {
+    return db.runTransaction(async (tx) => {
     const snap = await tx.get(parentRef);
     if (!snap.exists) warrantyFail("Pedido no encontrado.", 404);
     const current = serializeOrder(snap.id, snap.data()!);
@@ -767,9 +808,18 @@ export async function createFactoryWarranty(input: {
       }
     }
 
-    const items = warrantyRingLines(current, input.lines).map(lineToOrderItem);
-    if (items.some((item) => !item.unitPrice || item.sku)) {
-      warrantyFail("La garantía tiene que salir sin talla, para mandar el medidor primero.", 409);
+    const items = warrantyRingLines(current, input.lines, bySize ? newSize : undefined).map(lineToOrderItem);
+    if (items.some((item) => !item.unitPrice || (bySize ? !item.sku : item.sku))) {
+      warrantyFail(
+        bySize
+          ? "No se pudo fijar la talla de la garantía."
+          : "La garantía tiene que salir sin talla, para mandar el medidor primero.",
+        409,
+      );
+    }
+    if (bySize) {
+      const picked = items.map((item) => ({ ...item, sizedAt: now }));
+      items.splice(0, items.length, ...picked);
     }
     const customer = current.customer;
     const shipping = current.shipping;
@@ -803,12 +853,24 @@ export async function createFactoryWarranty(input: {
       items,
       // Subtotal al precio comercial, descuento total: la guía declara el valor real.
       totals: totalsOf(items, 0, items.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)),
-      notes: `Garantía de fábrica de ${current.orderNumber}. Primero el medidor; la talla se confirma después.`,
+      notes: bySize
+        ? `Garantía por talla de ${current.orderNumber}. Se envía talla ${newSize}.`
+        : `Garantía de fábrica de ${current.orderNumber}. Primero el medidor; la talla se confirma después.`,
       timeline: [
         { status: "awaiting_payment", at: now, by },
-        { status: "paid", at: now, by, note: `Garantía de ${current.orderNumber}` },
+        {
+          status: "paid",
+          at: now,
+          by,
+          note: bySize
+            ? `Garantía por talla de ${current.orderNumber}: talla ${newSize}`
+            : `Garantía de ${current.orderNumber}`,
+        },
       ],
-      meta: { warranty: { parentOrderId: current.id }, offerCode: "Garantía" },
+      meta: {
+        warranty: { parentOrderId: current.id, reason: bySize ? ("size" as const) : ("defect" as const) },
+        offerCode: "Garantía",
+      },
       createdAt: now,
       updatedAt: now,
       paidAt: now,
@@ -836,7 +898,8 @@ export async function createFactoryWarranty(input: {
         updatedAt: now,
       } as MoraOrder,
     };
-  });
+    });
+  }
 
   if (parent.conversationId) {
     const { addCrmNote } = await import("./crm");

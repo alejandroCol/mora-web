@@ -323,7 +323,7 @@ export type MoraOrder = {
     /** Cortesía: mismo pedido que una compra, total en cero. No suma ingresos ni venta. */
     gift?: boolean;
     /** Cortesía por garantía de fábrica: este pedido repone el pedido `parentOrderId`. No es venta. */
-    warranty?: { parentOrderId: string; damagedReceivedAt?: number };
+    warranty?: { parentOrderId: string; damagedReceivedAt?: number; reason?: "size" | "defect" };
     /** En el pedido original: id del pedido de reposición por garantía. */
     warrantyOrderId?: string;
     /** En la venta original: cuándo llegó el anillo dañado de la garantía abierta. */

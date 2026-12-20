@@ -56,6 +56,14 @@ export const COLLECTIONS = {
   /** Respuestas de la encuesta, con su cupón y si se publican como reseña. Solo Admin SDK. */
   surveys: "surveys",
   surveyOpenLimits: "surveyOpenLimits",
+  /** Relatos de sueños de la comunidad (`dreams/{id}`, con `likes` y `reports`). La app escribe por Functions; la web solo modera. Solo Admin SDK. */
+  dreams: "dreams",
+  /** Una vista por persona, sueño y día (`{id}_{uid}_{día}`), con `expireAt` para TTL. Solo Admin SDK. */
+  dreamViews: "dreamViews",
+  /** Contadores diarios de Sueños (`{yyyy-mm-dd}` UTC). Solo Admin SDK. */
+  dreamStatsDaily: "dreamStatsDaily",
+  /** Sueños que cada persona marcó con like (`{uid}`), para borrarlos con la cuenta. Solo Admin SDK. */
+  dreamLikesByUser: "dreamLikesByUser",
 } as const;
 
 export const DOCS = {

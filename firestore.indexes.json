@@ -61,9 +61,36 @@
         { "fieldPath": "uid", "order": "ASCENDING" },
         { "fieldPath": "day", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "dreams",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "likeCount", "order": "DESCENDING" },
+        { "fieldPath": "publishedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "dreams",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "publishedAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [
+    {
+      "collectionGroup": "dreams",
+      "fieldPath": "body",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "dreams",
+      "fieldPath": "title",
+      "indexes": []
+    },
     {
       "collectionGroup": "memberships",
       "fieldPath": "uid",

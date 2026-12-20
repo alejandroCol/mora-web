@@ -32,6 +32,7 @@ const NAV: NavItem[] = [
   { href: "/guidelines", label: "Guidelines", permission: "growth", icon: <SlidesIcon /> },
   { href: "/superadmin/estadisticas", label: "Estadísticas", permission: "stats", icon: <ChartIcon /> },
   { href: "/superadmin/analitica", label: "Analítica", permission: "insights", icon: <PulseIcon /> },
+  { href: "/superadmin/suenos", label: "Sueños", permission: "suenos", icon: <MoonIcon /> },
   { href: "/superadmin/inventario", label: "Inventario", permission: "inventory", icon: <BoxIcon /> },
   { href: "/superadmin/descuentos", label: "Descuentos", permission: "discounts", icon: <TagIcon /> },
   { href: "/superadmin/promociones", label: "Promociones", permission: "discounts", icon: <ClockIcon /> },
@@ -44,7 +45,7 @@ const NAV: NavItem[] = [
 
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
   { label: "Casa", hrefs: ["/superadmin/ventas", "/superadmin/carritos", "/superadmin/presupuesto", "/superadmin/gastos", "/superadmin/ingresos", "/superadmin/anillos"] },
-  { label: "Alcance", hrefs: ["/superadmin/crm", "/superadmin/morita", "/superadmin/automatizaciones", "/superadmin/anuncios", "/superadmin/campanas", "/superadmin/encuestas", "/superadmin/creadores", "/guidelines", "/superadmin/estadisticas", "/superadmin/analitica"] },
+  { label: "Alcance", hrefs: ["/superadmin/crm", "/superadmin/morita", "/superadmin/automatizaciones", "/superadmin/anuncios", "/superadmin/campanas", "/superadmin/encuestas", "/superadmin/creadores", "/guidelines", "/superadmin/estadisticas", "/superadmin/analitica", "/superadmin/suenos"] },
   { label: "Operación", hrefs: ["/superadmin/inventario", "/superadmin/descuentos", "/superadmin/promociones", "/superadmin/galeria", "/superadmin/envios", "/superadmin/ajustes", "/superadmin/equipo"] },
   { label: "Apps", hrefs: ["/superadmin/developer"] },
 ];
@@ -416,6 +417,14 @@ function PulseIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
       <path d="M3 12h4l2.2-6 3.6 12 2.4-6H21" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+      <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" strokeLinejoin="round" />
     </svg>
   );
 }

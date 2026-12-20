@@ -1,11 +1,11 @@
 import { jsonError, requirePermission } from "@/server/adminAuth";
-import { listInventory, setInventoryUnits } from "@/server/inventory";
+import { listInventory, listWarrantyStock, setInventoryUnits } from "@/server/inventory";
 
 export async function GET(request: Request) {
   try {
     await requirePermission(request, "inventory");
-    const inventory = await listInventory();
-    return Response.json({ ok: true, inventory });
+    const [inventory, warranty] = await Promise.all([listInventory(), listWarrantyStock()]);
+    return Response.json({ ok: true, inventory, warranty });
   } catch (error) {
     return jsonError(error);
   }

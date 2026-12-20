@@ -13,16 +13,21 @@ import {
   type Pricing,
   type PricingKey,
 } from "@/commerce/pricing";
-import { availableUnits, caseSku, comboSku, inventorySku } from "@/commerce/sku";
+import { availableUnits, caseSku, comboSku, inventoryLabel, inventorySku } from "@/commerce/sku";
 import { SCARCITY_MAX, leftLabel, type ScarcityNote } from "@/commerce/scarcity";
-import type { InventoryDoc } from "@/commerce/types";
+import type { InventoryDoc, WarrantyStockDoc } from "@/commerce/types";
 import { CASE_COLOR_LIST, type CaseColorId } from "@/lib/cases";
 import { COMBO_PIECES, COMBO_PRODUCT } from "@/lib/combo";
 import { catalog, finishLabel, formatMoney, productTitle, resolveFinish, type RingProduct } from "@/lib/catalog";
 import { useAdminAuth } from "./AdminAuth";
 
 type PricingResponse = { ok?: boolean; error?: string; pricing?: Record<string, unknown> };
-type InventoryResponse = { ok?: boolean; error?: string; inventory?: InventoryDoc[] };
+type InventoryResponse = {
+  ok?: boolean;
+  error?: string;
+  inventory?: InventoryDoc[];
+  warranty?: WarrantyStockDoc[];
+};
 type ScarcityResponse = { ok?: boolean; error?: string; notes?: Record<string, ScarcityNote> };
 
 function ago(at: number) {
@@ -45,6 +50,7 @@ function groupDigits(raw: string) {
 export function InventoryView() {
   const { authorizedFetch } = useAdminAuth();
   const [rows, setRows] = useState<InventoryDoc[]>([]);
+  const [warrantyRows, setWarrantyRows] = useState<WarrantyStockDoc[]>([]);
   const [notes, setNotes] = useState<Record<string, ScarcityNote>>({});
   const [pricing, setPricing] = useState<Pricing | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -73,6 +79,7 @@ export function InventoryView() {
       return;
     }
     setRows(data.inventory ?? []);
+    setWarrantyRows(data.warranty ?? []);
   }, [authorizedFetch]);
 
   const loadPricing = useCallback(async () => {
@@ -218,6 +225,25 @@ export function InventoryView() {
           ))}
         </div>
       </section>
+
+      {warrantyRows.length > 0 ? (
+        <section className="admin-sheet">
+          <div className="px-4 pt-4 sm:px-5">
+            <p className="text-[15px] font-medium">Garantías</p>
+            <p className="mt-0.5 text-[12px] text-[var(--admin-muted)]">
+              Anillos que volvieron por un cambio de talla. No cuentan en el stock de venta.
+            </p>
+          </div>
+          <ul className="mt-3 divide-y divide-black/[0.06]">
+            {warrantyRows.map((row) => (
+              <li key={row.sku} className="flex items-center justify-between gap-3 px-4 py-3 text-[14px] sm:px-5">
+                <span>{inventoryLabel(row.sku)}</span>
+                <span className="font-medium">{row.units}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {catalog.map((product) => {
         const skus = product.finishes.flatMap((finishId) =>

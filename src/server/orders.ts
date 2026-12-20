@@ -40,6 +40,7 @@ import {
   releaseReservation,
   reserveInTransaction,
   restoreUnits,
+  warrantyStockRef,
   assertAndReserve,
   assertAvailable,
 } from "./inventory";
@@ -821,6 +822,12 @@ export async function createFactoryWarranty(input: {
       const picked = items.map((item) => ({ ...item, sizedAt: now }));
       items.splice(0, items.length, ...picked);
     }
+    // Por talla: la referencia del anillo que el cliente devuelve, para el apartado Garantías.
+    const returnedRow = bySize
+      ? (input.lines?.[0] ? current.items[input.lines[0].index] : undefined) ??
+        current.items.find((item) => !item.bonus && !isAccessoryLine(item) && isModelId(item.modelId))
+      : undefined;
+    const returnedSku = returnedRow?.sku || "";
     const customer = current.customer;
     const shipping = current.shipping;
     const conversationId = current.conversationId;
@@ -868,7 +875,11 @@ export async function createFactoryWarranty(input: {
         },
       ],
       meta: {
-        warranty: { parentOrderId: current.id, reason: bySize ? ("size" as const) : ("defect" as const) },
+        warranty: {
+          parentOrderId: current.id,
+          reason: bySize ? ("size" as const) : ("defect" as const),
+          ...(returnedSku ? { returnedSku } : {}),
+        },
         offerCode: "Garantía",
       },
       createdAt: now,
@@ -929,7 +940,8 @@ export async function createFactoryWarranty(input: {
 
 /**
  * El anillo dañado llegó. Se llama desde la venta original o desde el hijo; escribe la fecha una
- * sola vez. No bloquea el envío del anillo nuevo. El anillo dañado no vuelve al inventario.
+ * sola vez. No bloquea el envío del anillo nuevo. El anillo dañado no vuelve al inventario; el que
+ * vuelve por un cambio de talla entra al apartado Garantías (`warrantyStock`), no al stock de venta.
  */
 export async function markWarrantyRingReceived(input: {
   orderId: string;
@@ -962,6 +974,14 @@ export async function markWarrantyRingReceived(input: {
       ...current.timeline,
       { status: current.status, at: now, by, note: "Anillo dañado recibido" },
     ];
+    const returnedSku = current.meta?.warranty?.reason === "size" ? current.meta.warranty.returnedSku : undefined;
+    if (returnedSku) {
+      tx.set(
+        warrantyStockRef(db, returnedSku),
+        { sku: returnedSku, units: FieldValue.increment(1), updatedAt: now },
+        { merge: true },
+      );
+    }
     tx.update(childRef, {
       "meta.warranty.damagedReceivedAt": now,
       timeline: childTimeline,

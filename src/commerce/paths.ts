@@ -1,6 +1,8 @@
 export const COLLECTIONS = {
   settings: "settings",
   inventory: "inventory",
+  /** Anillos devueltos por cambio de talla: stock aparte, no se vende hasta que el equipo lo decida. */
+  warrantyStock: "warrantyStock",
   orders: "orders",
   orderNumbers: "orderNumbers",
   counters: "counters",

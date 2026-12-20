@@ -772,7 +772,7 @@ export function VentasBoard() {
     askSure(
       order,
       "¿Marcar el anillo dañado como recibido?",
-      "Queda anotado en la venta y en la garantía. No frena el envío del anillo nuevo y no vuelve al inventario.",
+      "Queda anotado en la venta y en la garantía. No frena el envío del anillo nuevo. Si es un cambio por talla, el anillo entra al apartado Garantías del inventario; si es defecto de fábrica, no vuelve al inventario.",
       "Sí, recibido",
       async () => {
         const res = await authorizedFetch(`/api/admin/orders/${order.id}/warranty/received`, { method: "POST" });
@@ -1570,7 +1570,7 @@ function WarrantyPickDialog({
       {reason === "size" ? (
         <>
           <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
-            Queda pendiente de envío con etiqueta de garantía. La talla nueva se descuenta del inventario ya.
+            Queda pendiente de envío con etiqueta de garantía. La talla nueva se descuenta del inventario ya; el anillo que devuelva el cliente entra al apartado Garantías.
           </p>
           {rings.length > 1 ? (
             <ul className="mt-4 space-y-2">
@@ -2750,7 +2750,7 @@ function WarrantyCard({
             onClick={onReceived}
             className="order-soft-btn mt-3"
           >
-            Llegó el anillo dañado
+            Llegó el anillo devuelto
           </button>
         )
       ) : null}

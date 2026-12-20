@@ -11,7 +11,7 @@ import {
   inventorySku,
   parseInventorySku,
 } from "@/commerce/sku";
-import type { InventoryDoc } from "@/commerce/types";
+import type { InventoryDoc, WarrantyStockDoc } from "@/commerce/types";
 import { adminDb } from "@/lib/firebaseAdmin";
 
 const DEFAULT_UNITS = 50;
@@ -21,6 +21,17 @@ const DEFAULT_COMBO_UNITS = 0;
 
 export function inventoryRef(db: Firestore, sku: string) {
   return db.collection(COLLECTIONS.inventory).doc(sku);
+}
+
+export function warrantyStockRef(db: Firestore, sku: string) {
+  return db.collection(COLLECTIONS.warrantyStock).doc(sku);
+}
+
+export async function listWarrantyStock(): Promise<WarrantyStockDoc[]> {
+  const snap = await adminDb().collection(COLLECTIONS.warrantyStock).get();
+  return snap.docs
+    .map((doc) => doc.data() as WarrantyStockDoc)
+    .filter((row) => row.sku && row.units > 0);
 }
 
 export async function listInventory(): Promise<InventoryDoc[]> {

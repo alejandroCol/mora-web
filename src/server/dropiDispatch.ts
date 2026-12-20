@@ -57,12 +57,16 @@ function declaredValue(order: MoraOrder, kind: "sizer" | "rings") {
 }
 
 /** Lo que el super admin ve antes de crear la guía: transportadoras y flete de Dropi. */
-export async function quoteOrderWithDropi(orderId: string) {
+export async function quoteOrderWithDropi(orderId: string, opts: { freight?: "mora" | "customer" } = {}) {
   requireDropi();
   const order = await getOrder(orderId);
   if (!order) throw new Error("Pedido no encontrado.");
   const { kind, destinationDane } = guideTarget(order);
-  const options = await quoteDropi({ destinationDane, declaredValue: declaredValue(order, kind) });
+  const options = await quoteDropi({
+    destinationDane,
+    declaredValue: declaredValue(order, kind),
+    withCollection: opts.freight === "customer",
+  });
   if (!options.length) throw new Error("Dropi no tiene cobertura para esa ciudad.");
   const wanted = (order.shipping.carrier || "").toLowerCase();
   const suggested = options.find((option) => option.carrier === wanted) ?? options[0];
@@ -79,7 +83,7 @@ export async function quoteOrderWithDropi(orderId: string) {
 export async function dispatchOrderWithDropi(
   orderId: string,
   by: string,
-  choice: { carrier?: string } = {},
+  choice: { carrier?: string; freight?: "mora" | "customer" } = {},
 ) {
   requireDropi();
   const order = await getOrder(orderId);
@@ -87,13 +91,16 @@ export async function dispatchOrderWithDropi(
   const { kind, phone, destinationDane } = guideTarget(order);
   const isSizer = kind === "sizer";
   const declared = declaredValue(order, kind);
+  // Envío por cobrar (garantía): la orden va con recaudo y lo recaudado es el flete.
+  const byCustomer = choice.freight === "customer";
+  if (byCustomer && isSizer) throw new Error("El envío por cobrar es solo para el anillo de la garantía.");
 
   let dropiOrderId = order.shipments?.[kind]?.dropiOrderId?.trim() ?? "";
   let carrierLabel = order.shipments?.[kind]?.carrierLabel ?? "";
 
   // La orden se cobra al crearla: si ya existe, no se crea otra aunque falle la guía.
   if (!dropiOrderId) {
-    const options = await quoteDropi({ destinationDane, declaredValue: declared });
+    const options = await quoteDropi({ destinationDane, declaredValue: declared, withCollection: byCustomer });
     const picked = choice.carrier?.trim().toLowerCase();
     const chosen = picked ? options.find((option) => option.carrier === picked) : options[0];
     if (!chosen) {
@@ -115,7 +122,9 @@ export async function dispatchOrderWithDropi(
     const pieces = isSizer ? 1 : ringPieces(order);
     // Dropi rechaza la orden si el total no cubre precio del producto + flete («monto a ganar ≤ 0»).
     const floor = product.salePrice * pieces + chosen.totalPriceCop + 1000;
-    const unitPrice = Math.max(1, Math.ceil(Math.max(declared, floor) / pieces));
+    const unitPrice = byCustomer
+      ? Math.max(1, Math.ceil(chosen.totalPriceCop / pieces))
+      : Math.max(1, Math.ceil(Math.max(declared, floor) / pieces));
     const detail = isSizer
       ? "Medidor de tallas"
       : order.items
@@ -136,7 +145,7 @@ export async function dispatchOrderWithDropi(
       notes: [order.orderNumber, detail].filter(Boolean).join(" · "),
       text_to_show_order_rotulo: `${isSizer ? "Medidor Mora" : "Anillo Mora"} · ${order.orderNumber}`,
       payment_method_id: 1,
-      rate_type: "SIN RECAUDO",
+      rate_type: byCustomer ? "CON RECAUDO" : "SIN RECAUDO",
       type: "FINAL_ORDER",
       status: "PENDIENTE",
       total_order: unitPrice * pieces,
@@ -159,7 +168,7 @@ export async function dispatchOrderWithDropi(
       },
       note: `Orden ${dropiOrderId} creada en Dropi · ${chosen.carrierLabel}${
         created.shippingAmount ? ` · flete ${Math.round(created.shippingAmount)}` : ""
-      }`,
+      }${byCustomer ? ` · envío por cobrar al cliente (${Math.round(chosen.totalPriceCop)})` : ""}`,
     });
   }
 

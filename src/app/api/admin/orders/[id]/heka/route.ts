@@ -50,21 +50,22 @@ export async function POST(request: Request, ctx: Ctx) {
       return Response.json({ ok: true, order: await dispatchOrderLocal(id, staff.uid) });
     }
 
-    // Envío por cobrar (garantía): solo Heka sabe cobrárselo al cliente; Dropi se salta.
+    // Envío por cobrar (garantía): lo paga el cliente al recibir. Va por Dropi, como todo envío pago.
     const byCustomer = body.freight === "customer";
-    const dropi = !byCustomer && orderGuideGoesByDropi(current);
+    const freight = byCustomer ? ("customer" as const) : ("mora" as const);
+    const dropi = orderGuideGoesByDropi(current);
     if (body.action === "quote") {
       const quote = dropi
-        ? await quoteOrderWithDropi(id)
+        ? await quoteOrderWithDropi(id, { freight })
         : { ...(await quoteOrderWithHeka(id)), provider: "heka" as const };
       return Response.json({ ok: true, quote });
     }
     const order = dropi
-      ? await dispatchOrderWithDropi(id, staff.uid, { carrier })
+      ? await dispatchOrderWithDropi(id, staff.uid, { carrier, freight })
       : await dispatchOrderWithHeka(id, staff.uid, {
           carrier,
           pickup: typeof body.pickup === "boolean" ? body.pickup : undefined,
-          freight: byCustomer ? "customer" : "mora",
+          freight,
         });
     return Response.json({ ok: true, order });
   } catch (error) {

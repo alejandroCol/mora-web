@@ -3,8 +3,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
 import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
-import { BONUS_MAX_PER_LINE, type OrderEditRequest, type ShipFlowRequest } from "@/commerce/orderEdit";
+import {
+  BONUS_MAX_PER_LINE,
+  RINGS_FLOW_TARGETS,
+  SIZER_FLOW_TARGETS,
+  type OrderEditRequest,
+  type ShipFlowRequest,
+} from "@/commerce/orderEdit";
 import { legFromShipping, ringsTrackingNumber } from "@/commerce/shipments";
+import { reclassifiesToRings } from "@/commerce/shipReclass";
 import { isAccessoryLine, lineSwatch, lineUnitPrice } from "@/commerce/lines";
 import { commerceLineLabel, isSizePending, orderHasSizer, PENDING_SIZE } from "@/commerce/sizing";
 import { availableUnits, cartLineKey, stockSku } from "@/commerce/sku";
@@ -28,15 +35,27 @@ const LOW_STOCK = 3;
 /** Estados en los que se puede corregir cómo salió el envío. */
 const SHIP_FLOW_STATUSES: MoraOrder["status"][] = ["paid", "sizer_transit", "in_transit"];
 
-const SIZER_TARGETS: { id: ShipFlowRequest["target"]; label: string }[] = [
-  { id: "sizer_transit", label: "Medidor en camino" },
-  { id: "sizer_delivered", label: "Medidor entregado, falta el anillo" },
-];
-const RINGS_TARGETS: { id: ShipFlowRequest["target"]; label: string }[] = [
-  { id: "paid", label: "Por enviar" },
-  { id: "in_transit", label: "En camino" },
-  { id: "delivered", label: "Entregado" },
-];
+type FlowTargetOption = { id: ShipFlowRequest["target"]; label: string };
+
+/** Etiquetas por objetivo; los que valen para cada dirección salen de `SIZER_FLOW_TARGETS` / `RINGS_FLOW_TARGETS`. */
+const TARGET_LABELS: Record<ShipFlowRequest["target"], string> = {
+  paid: "Por enviar",
+  sizer_transit: "Medidor en camino",
+  sizer_delivered: "Medidor entregado, falta el anillo",
+  in_transit: "En camino",
+  delivered: "Entregado",
+};
+const SIZER_TARGETS: FlowTargetOption[] = SIZER_FLOW_TARGETS.map((id) => ({ id, label: TARGET_LABELS[id] }));
+const RINGS_TARGETS: FlowTargetOption[] = RINGS_FLOW_TARGETS.map((id) => ({ id, label: TARGET_LABELS[id] }));
+
+/** Aviso cuando la guía de un tramo se reutiliza para el otro (corregir envío o cambio de pieza con talla). */
+function ReuseGuideNote({ tracking }: { tracking: string }) {
+  return (
+    <p className="sale-note oe-ship-warn">
+      Se reutiliza la guía{tracking ? ` ${tracking}` : ""}. Queda para este envío.
+    </p>
+  );
+}
 
 function legHasGuide(leg: { hekaGuideId?: string; trackingNumber?: string } | undefined) {
   return Boolean(leg?.hekaGuideId?.trim() || leg?.trackingNumber?.trim());
@@ -109,9 +128,26 @@ export function OrderEditDialog({
   const hasSizer = orderHasSizer(order.items);
   const sizerLeg = order.shipments?.sizer;
   const ringsLeg = order.shipments?.rings;
+  const allSized = flowRings.every(({ item }) => item.size > 0);
+  // Reabrir «Salió el medidor»: el pedido va con «medidor en camino», la guía es del medidor, los
+  // anillos no tienen la suya y el medidor no ha llegado. Se reutiliza esa guía del medidor.
+  const reopenSizer =
+    flowStatusOk &&
+    allSized &&
+    order.status === "sizer_transit" &&
+    hasSizer &&
+    legHasGuide(sizerLeg) &&
+    !legHasGuide(ringsLeg) &&
+    sizerLeg?.status !== "delivered";
   // La venta tenía talla y no hay guía de medidor: se puede decir que salió con medidor.
-  const canSizerFlow =
-    flowStatusOk && flowRings.every(({ item }) => item.size > 0) && !(hasSizer && legHasGuide(sizerLeg));
+  const canSizerFlow = flowStatusOk && allSized && (!(hasSizer && legHasGuide(sizerLeg)) || reopenSizer);
+  /** «Por enviar» no aplica si el pedido ya va con los anillos o el medidor ya figura entregado. */
+  const sizerTargets = SIZER_TARGETS.filter((option) => {
+    if (option.id === "paid") return order.status !== "in_transit" && sizerLeg?.status !== "delivered";
+    // Reabriendo desde «medidor en camino» ya está en ese estado: solo «Por enviar» o «entregado».
+    if (reopenSizer && option.id === "sizer_transit") return false;
+    return true;
+  });
   // Solo si ya salió (o hay guía de) el medidor. Si solo falta la talla, se pone en la venta.
   const sizerPackageOut =
     order.status === "sizer_transit" ||
@@ -122,28 +158,59 @@ export function OrderEditDialog({
   /** Guía que se reutiliza: la del tramo de origen (la talla ya trae la de anillos; el medidor, la suya). */
   const originLeg =
     flow === "sizer"
-      ? ringsLeg ?? (hasSizer ? undefined : legFromShipping(order, "rings", "pending"))
+      ? reopenSizer
+        ? sizerLeg
+        : ringsLeg ?? (hasSizer ? undefined : legFromShipping(order, "rings", "pending"))
       : flow === "rings"
         ? sizerLeg ?? legFromShipping(order, "sizer", "pending")
         : undefined;
   const reuseTracking =
     flow === "sizer"
-      ? (ringsLeg?.trackingNumber?.trim() || (hasSizer ? "" : ringsTrackingNumber(order))) || ""
+      ? reopenSizer
+        ? sizerLeg?.trackingNumber?.trim() || ""
+        : (ringsLeg?.trackingNumber?.trim() || (hasSizer ? "" : ringsTrackingNumber(order))) || ""
       : flow === "rings"
         ? originLeg?.trackingNumber?.trim() || ""
         : "";
   const reuseGuide = legHasGuide(originLeg);
+  const flowTargets = flow === "sizer" ? sizerTargets : RINGS_TARGETS;
+  // Por defecto: con el pedido pagado y una guía que reutilizar, «Por enviar»; con el medidor ya en camino, el siguiente paso.
+  const defaultTarget: ShipFlowRequest["target"] | null =
+    flow === "sizer"
+      ? reopenSizer || (order.status === "paid" && reuseGuide && sizerTargets.some((option) => option.id === "paid"))
+        ? "paid"
+        : "sizer_transit"
+      : flow === "rings"
+        ? order.status === "paid"
+          ? "paid"
+          : "in_transit"
+        : null;
+  // Se valida contra la lista del flujo, no por el prefijo del nombre.
   const effectiveTarget: ShipFlowRequest["target"] | null =
     flow === null
       ? null
-      : flowTarget && (flow === "sizer" ? flowTarget.startsWith("sizer") : !flowTarget.startsWith("sizer"))
+      : flowTarget && flowTargets.some((option) => option.id === flowTarget)
         ? flowTarget
-        : flow === "sizer"
-          ? "sizer_transit"
-          : reuseGuide
-            ? "in_transit"
-            : "paid";
-  const trackingNeeded = flow === "sizer" ? !reuseTracking : flow === "rings" && effectiveTarget !== "paid" && !reuseTracking;
+        : defaultTarget;
+  const trackingNeeded =
+    flow === "sizer"
+      ? !reuseTracking && !(effectiveTarget === "paid" && reuseGuide)
+      : flow === "rings" && effectiveTarget !== "paid" && !reuseTracking;
+  /** El cambio de pieza de este borrador pone talla y la guía del medidor pasa a los anillos. */
+  const swapReusesGuide = useMemo(() => {
+    if (flow !== null) return false;
+    const entries = Object.entries(swaps).filter(([raw]) => !removing.includes(Number(raw)));
+    const sizedNow = entries.some(([raw, line]) => {
+      const current = order.items[Number(raw)];
+      return Boolean(current) && !isAccessoryLine(line) && line.size > 0 && isSizePending(current);
+    });
+    const nextItems = order.items.flatMap((item, index) => {
+      if (removing.includes(index)) return [];
+      const line = swaps[index];
+      return [line ? { ...item, size: line.size, sizing: line.sizing } : item];
+    });
+    return reclassifiesToRings(order, nextItems, sizedNow);
+  }, [flow, order, removing, swaps]);
   /** Anillos que aún no tienen talla (contando los cambios de pieza del borrador). */
   const flowUnsized =
     flow === "rings"
@@ -382,6 +449,9 @@ export function OrderEditDialog({
                 );
               })}
             </ul>
+            {swapReusesGuide ? (
+              <ReuseGuideNote tracking={sizerLeg?.trackingNumber?.trim() || ""} />
+            ) : null}
           </section>
 
           <section className="sale-step">
@@ -450,7 +520,7 @@ export function OrderEditDialog({
                 Corregir el envío
               </h3>
               <p className="sale-hint">
-                Úsalo si el paquete que ya salió no lleva lo que dice la venta. Si solo te dieron la talla, ponla en la venta.
+                Úsalo si el paquete, enviado o por enviar, lleva otra cosa que la venta. Si solo te dieron la talla y todavía no hay guía, ponla en la venta.
               </p>
               <div className="oe-ship-choices">
                 {canSizerFlow ? (
@@ -460,7 +530,7 @@ export function OrderEditDialog({
                     aria-pressed={flow === "sizer"}
                     onClick={() => pickFlow("sizer")}
                   >
-                    Salió el medidor, no el anillo
+                    Va el medidor, no el anillo
                   </button>
                 ) : null}
                 {canRingsFlow ? (
@@ -470,14 +540,33 @@ export function OrderEditDialog({
                     aria-pressed={flow === "rings"}
                     onClick={() => pickFlow("rings")}
                   >
-                    Salió el anillo, no el medidor
+                    Va el anillo, no el medidor
                   </button>
                 ) : null}
               </div>
 
-              {flow === "sizer" ? (
+              {canRingsFlow && order.status === "paid" && allSized && legHasGuide(sizerLeg) && !legHasGuide(ringsLeg) ? (
                 <p className="sale-hint">
-                  La talla se conserva y el inventario no cambia. Lo siguiente es enviar el anillo.
+                  La talla ya está, pero la guía sigue en el medidor. Toca «Va el anillo, no el medidor» para
+                  que esa guía sea la del anillo.
+                </p>
+              ) : null}
+              {flow === "sizer" && effectiveTarget === "paid" ? (
+                <p className="sale-hint">
+                  La guía queda del medidor y lo siguiente es marcarlo en camino. Cuando llegue, se marca
+                  entregado y sigue el anillo. La talla se conserva y el inventario no cambia.
+                  {order.status === "sizer_transit" ? " El medidor vuelve a por enviar." : ""}
+                  {order.alistar || order.enCurso
+                    ? " Se quitan Alistado y Sigue en curso. La transportadora se conserva."
+                    : " La transportadora se conserva."}
+                </p>
+              ) : null}
+              {flow === "sizer" && effectiveTarget !== "paid" ? (
+                <p className="sale-hint">
+                  La talla se conserva y el inventario no cambia.{" "}
+                  {effectiveTarget === "sizer_transit"
+                    ? "Cuando llegue el medidor, márcalo entregado y después sigue el anillo."
+                    : "Lo siguiente es enviar el anillo."}
                   {order.alistar || order.enCurso
                     ? " Se quitan Alistado y Sigue en curso. La transportadora se conserva."
                     : " La transportadora se conserva."}
@@ -485,15 +574,16 @@ export function OrderEditDialog({
               ) : null}
               {flow === "rings" ? (
                 <p className="sale-hint">
-                  El pedido deja de llevar medidor. La talla que elijas sale del inventario. La
-                  transportadora se conserva.
+                  El pedido deja de llevar medidor.
+                  {flowUnsized.length > 0 ? " La talla que elijas sale del inventario." : ""} La
+                  transportadora se conserva. La guía queda de los anillos y después se marcan en camino.
                 </p>
               ) : null}
 
               {flow && effectiveTarget ? (
                 <div className="oe-picker">
                   <div className="sale-seg" role="tablist" aria-label="Cómo queda el envío">
-                    {(flow === "sizer" ? SIZER_TARGETS : RINGS_TARGETS).map((item) => (
+                    {flowTargets.map((item) => (
                       <button
                         key={item.id}
                         type="button"
@@ -539,12 +629,7 @@ export function OrderEditDialog({
                     );
                   })}
 
-                  {reuseGuide ? (
-                    <p className="sale-note oe-ship-warn">
-                      Se reutiliza la guía{reuseTracking ? ` ${reuseTracking}` : ""}. Esa guía se creó para el otro
-                      contenido; el equipo decide reutilizarla.
-                    </p>
-                  ) : null}
+                  {reuseGuide ? <ReuseGuideNote tracking={reuseTracking} /> : null}
                   {originLeg?.status === "delivered" &&
                   (effectiveTarget === "in_transit" || effectiveTarget === "sizer_transit") ? (
                     <p className="sale-note oe-ship-warn">

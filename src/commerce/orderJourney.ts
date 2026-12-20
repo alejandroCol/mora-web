@@ -2,7 +2,17 @@ import { formatMoney } from "@/lib/catalog";
 import { isCourtesyOrder } from "./courtesy";
 import type { MoraOrder, PaymentMethod, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
-import { isLocalDelivery, isLocalLeg, legFromShipping, ringsGuideId, sizerSent } from "./shipments";
+import {
+  isLocalDelivery,
+  isLocalLeg,
+  legFromShipping,
+  ringsGuideId,
+  correctedMeterTraveling,
+  meterGuideHeld,
+  sizerHasGuide,
+  sizerPending,
+  sizerSent,
+} from "./shipments";
 
 /** Dónde se hace la devolución: Mora no la ejecuta, solo la registra. */
 const REFUND_HOW: Partial<Record<PaymentMethod, string>> = {
@@ -38,6 +48,7 @@ export type JourneyActionKind =
   | "confirm_paid"
   | "heka_create"
   | "en_camino"
+  | "sizer_delivered"
   | "deliver"
   | "none";
 
@@ -84,13 +95,16 @@ export function orderJourney(order: MoraOrder): OrderJourney {
   const paid = order.status !== "awaiting_payment" && !cancelled;
 
   const sizerLeg = order.shipments?.sizer;
-  const sizerGuide = Boolean(sizerLeg?.hekaGuideId);
+  const sizerGuide = sizerHasGuide(order);
   const sizerOut = sizerSent(order);
+  // El medidor aún toca despachar: falta la talla, o la talla ya está pero el envío se corrigió a medidor por enviar.
+  const sizerToSend = sizerPending(order);
+  const meterTraveling = correctedMeterTraveling(order);
   const sizedAt = order.items.reduce((max, item) => Math.max(max, item.sizedAt ?? 0), 0) || undefined;
   const sizeDone = hasSizer && !needsSize;
 
   // Talla conocida antes de despachar el medidor: el medidor ya no hace falta.
-  const sizerSkipped = hasSizer && !sizerOut && sizeDone;
+  const sizerSkipped = hasSizer && !sizerOut && sizeDone && !sizerToSend;
 
   const ringsLeg = legFromShipping(order, "rings", order.shipments?.rings?.status ?? "pending");
   const ringsGuide = Boolean(ringsGuideId(order));
@@ -126,8 +140,14 @@ export function orderJourney(order: MoraOrder): OrderJourney {
   if (hasSizer) {
     steps.push({
       id: "sizer",
-      title: sizerOut ? "Medidor enviado" : sizerSkipped ? "Medidor no hizo falta" : "Enviar el medidor",
-      state: sizerOut || sizerSkipped ? "done" : paid ? "current" : "todo",
+      title: meterTraveling
+        ? "Medidor en camino"
+        : sizerOut
+          ? "Medidor enviado"
+          : sizerSkipped
+            ? "Medidor no hizo falta"
+            : "Enviar el medidor",
+      state: meterTraveling ? "current" : sizerOut || sizerSkipped ? "done" : paid ? "current" : "todo",
       at: sizerOut ? sizerLeg?.dispatchedAt ?? timelineAt(order, "sizer_transit") : undefined,
       detail: sizerSkipped
         ? "La talla llegó antes de despacharlo"
@@ -135,7 +155,7 @@ export function orderJourney(order: MoraOrder): OrderJourney {
     });
     steps.push({
       id: "size",
-      title: sizeDone ? "Talla elegida" : "Cliente elige la talla",
+      title: sizeDone ? (sizerToSend ? "Talla (se conserva)" : "Talla elegida") : "Cliente elige la talla",
       state: sizeDone ? "done" : sizerOut ? "current" : "todo",
       at: sizeDone ? sizedAt : undefined,
       detail: sizeDone
@@ -148,7 +168,7 @@ export function orderJourney(order: MoraOrder): OrderJourney {
   }
 
   // Con medidor, los anillos «tocan» en cuanto hay talla.
-  const ringsCurrent = paid && !ringsOut && (!hasSizer || sizeDone);
+  const ringsCurrent = paid && !ringsOut && !sizerToSend && !meterTraveling && (!hasSizer || sizeDone);
   steps.push({
     id: "rings",
     title: ringsOut ? (hasSizer ? "Anillos enviados" : "Pedido enviado") : hasSizer ? "Enviar los anillos" : "Enviar el pedido",
@@ -202,7 +222,7 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       waiting: true,
       tone: "waiting",
     };
-  } else if (hasSizer && !sizerOut && needsSize) {
+  } else if (sizerToSend) {
     next = sizerGuide
       ? {
           title: isLocalLeg(sizerLeg) ? "Entregar el medidor al domiciliario" : "Entregar el medidor a la transportadora",
@@ -224,6 +244,15 @@ export function orderJourney(order: MoraOrder): OrderJourney {
           manualGuide: true,
           tone: "neutral",
         };
+  } else if (meterTraveling) {
+    next = {
+      title: "El medidor va en camino",
+      body: "Cuando llegue, márcalo entregado. La talla ya está: después sigue el envío del anillo.",
+      action: "sizer_delivered",
+      actionLabel: "Medidor entregado",
+      tone: "waiting",
+      waiting: true,
+    };
   } else if (hasSizer && needsSize) {
     next = {
       title: "El cliente está eligiendo la talla",
@@ -231,6 +260,13 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       action: "none",
       waiting: true,
       tone: "waiting",
+    };
+  } else if (meterGuideHeld(order)) {
+    next = {
+      title: "La guía sigue en el medidor",
+      body: "La talla ya está. En Editar venta toca «Va el anillo, no el medidor» para usar esa misma guía y después marcar en camino.",
+      action: "none",
+      tone: "neutral",
     };
   } else if (!ringsOut) {
     const what = hasSizer ? "los anillos" : "el pedido";

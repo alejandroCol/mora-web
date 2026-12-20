@@ -1,6 +1,12 @@
 import { isAccessoryLine } from "./lines";
 import { ORDER_STATUS_LABEL } from "./labels";
-import { bonusKey, type ShipFlowRequest } from "./orderEdit";
+import {
+  bonusKey,
+  RINGS_FLOW_TARGETS,
+  SIZER_FLOW_TARGETS,
+  type ShipFlowRequest,
+  type ShipFlowTarget,
+} from "./orderEdit";
 import { legFromShipping } from "./shipments";
 import { orderHasSizer } from "./sizing";
 import { cartLineKey, stockSku } from "./sku";
@@ -57,8 +63,8 @@ export type ShipFlowPlan = {
   note: string;
 };
 
-const SIZER_TARGETS = ["sizer_transit", "sizer_delivered"];
-const RINGS_TARGETS = ["paid", "in_transit", "delivered"];
+const SIZER_TARGETS: ShipFlowTarget[] = SIZER_FLOW_TARGETS;
+const RINGS_TARGETS: ShipFlowTarget[] = RINGS_FLOW_TARGETS;
 const FLOW_STATUSES: OrderStatus[] = ["paid", "sizer_transit", "in_transit"];
 
 const TARGET_LABEL: Record<ShipFlowRequest["target"], string> = {
@@ -158,7 +164,18 @@ export function planShipFlow(
   const to = shipFlow?.to;
   const target = shipFlow?.target;
   if (to !== "sizer" && to !== "rings") fail("Elige qué se envió.");
-  if (to === "sizer" && !SIZER_TARGETS.includes(target)) fail("Elige si el medidor va en camino o ya llegó.");
+  if (to === "sizer" && !SIZER_TARGETS.includes(target)) {
+    fail("Elige si el medidor va por enviar, en camino o ya llegó.");
+  }
+  if (to === "sizer" && target === "paid") {
+    // Medidor por enviar: solo mientras el medidor no haya llegado ni el pedido pasado a anillos.
+    if (order.status === "in_transit") {
+      fail("El pedido ya va en camino con los anillos. El medidor no puede volver a por enviar.", 409);
+    }
+    if (order.status === "sizer_transit" && order.shipments?.sizer?.status === "delivered") {
+      fail("El medidor ya figura entregado. No puede volver a por enviar.", 409);
+    }
+  }
   if (to === "rings" && !RINGS_TARGETS.includes(target)) fail("Elige si el anillo va por enviar, en camino o enviado.");
 
   const ringIndexes = order.items.flatMap((item, index) => (isAccessoryLine(item) ? [] : [index]));
@@ -196,7 +213,40 @@ export function planShipFlow(
     }
     const base: Partial<ShipmentLeg> = hasGuide(ringsLeg) ? ringsLeg! : hasGuide(sizerLeg) ? sizerLeg! : {};
     const tracking = base.trackingNumber?.trim() || typedTracking;
-    if (!tracking) fail("Escribe la guía del medidor.");
+    // Por enviar: la guía ya existe (Heka o escrita) y se reutiliza; no se pide escribirla.
+    if (!tracking && !(target === "paid" && hasGuide(base as ShipmentLeg))) fail("Escribe la guía del medidor.");
+
+    if (target === "paid") {
+      // Medidor por enviar: la guía queda en el tramo del medidor, sin salir. El pedido vuelve a
+      // `paid` y falta marcar el medidor en camino. La talla se conserva y no se tocan los correos.
+      const leg: ShipmentLeg = {
+        ...withCarrier(
+          {
+            ...base,
+            kind: "sizer",
+            status: "pending",
+            trackingNumber: tracking || undefined,
+            dispatchedAt: undefined,
+            deliveredAt: undefined,
+          },
+          order,
+        ),
+        corrected: true,
+      };
+      return {
+        items,
+        status: "paid",
+        shipments: { sizer: leg },
+        shipping: shippingFromLeg(leg),
+        dispatchedAt: null,
+        deliveredAt: null,
+        clearEmails: [],
+        net: withoutZero(net),
+        sized,
+        shipCorrected: false,
+        note: `Envío corregido: el medidor queda por enviar con su guía (la talla se conserva) · ${ORDER_STATUS_LABEL[from]} → ${ORDER_STATUS_LABEL.paid}`,
+      };
+    }
 
     const delivered = target === "sizer_delivered";
     const dispatchedAt = base.dispatchedAt ?? now;

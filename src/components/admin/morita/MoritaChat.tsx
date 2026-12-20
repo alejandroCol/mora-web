@@ -239,7 +239,7 @@ export function MoritaChat() {
                       : "self-start"
                   }`}
                 >
-                  {m.content}
+                  {m.content.replace(/\*\*/g, "")}
                 </div>
               ))}
               {busy ? <p className="text-[14px] text-[var(--admin-muted)]">Consultando…</p> : null}

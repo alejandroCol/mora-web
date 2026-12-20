@@ -8,6 +8,7 @@ import {
 } from "@/commerce/orderEdit";
 import { COLLECTIONS } from "@/commerce/paths";
 import { planShipFlow } from "@/commerce/shipFlow";
+import { RECLASS_TO_RINGS_NOTE, reclassifiesToRings } from "@/commerce/shipReclass";
 import { sizerSent } from "@/commerce/shipments";
 import { commerceLineLabel, isSizePending, orderHasSizer } from "@/commerce/sizing";
 import {
@@ -66,7 +67,9 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
   const notes: string[] = [];
   const items: OrderItem[] = order.items.map((item) => ({ ...item }));
   // El medidor ya tuvo guía o viajó: los anillos son un tramo aparte y la pieza sigue «con medidor».
-  const sizerLegUsed = sizerSent(order) || Boolean(order.shipments?.sizer?.hekaGuideId?.trim());
+  const sizerLegUsed =
+    sizerSent(order) ||
+    Boolean(order.shipments?.sizer?.hekaGuideId?.trim() || order.shipments?.sizer?.trackingNumber?.trim());
   let sized = false;
 
   // 1 · Cambios de pieza: misma cantidad y mismo precio cobrado.
@@ -201,7 +204,12 @@ export async function editOrderItems(input: {
       if (blocker) fail(blocker, 409);
     }
 
-    const flow = shipFlow
+    // Sin `shipFlow` explícito: si la talla llega a un pedido con guía de medidor que aún no salió,
+    // esa guía pasa a los anillos (el tramo del medidor desaparece). Si viene `shipFlow`, manda ese.
+    const toRings = !shipFlow && reclassifiesToRings(order, items, sized);
+    const flow = toRings
+      ? planShipFlow({ ...order, items }, { to: "rings", target: "paid" }, now, orderHasSizer(order.items))
+      : shipFlow
       ? planShipFlow(
           { ...order, items },
           {
@@ -220,7 +228,7 @@ export async function editOrderItems(input: {
       : null;
     if (flow) {
       items = flow.items;
-      notes.push(flow.note);
+      notes.push(toRings ? RECLASS_TO_RINGS_NOTE : flow.note);
       sized = sized || flow.sized;
       for (const [sku, qty] of flow.net) net.set(sku, (net.get(sku) ?? 0) + qty);
       for (const [sku, qty] of net) if (qty === 0) net.delete(sku);

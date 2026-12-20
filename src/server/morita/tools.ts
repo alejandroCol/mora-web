@@ -144,10 +144,15 @@ const RAW_TOOLS: { name: string; description: string; input_schema: Record<strin
   {
     name: "ventas",
     description:
-      "Resumen de ventas cobradas (sin cortesías), ya calculado: unidades, pedidos e ingresos COP. Úsalo para cualquier pregunta de ventas en vez de leer orders. Día en hora de Bogotá.",
+      "Resumen de ventas cobradas (sin cortesías), ya calculado: unidades, pedidos e ingresos COP. Úsalo para cualquier pregunta de ventas en vez de leer orders. SIEMPRE pasa periodo (o desde/hasta): sin rango devuelve todo el historial. La respuesta trae el rango usado.",
     input_schema: {
       type: "object",
       properties: {
+        periodo: {
+          type: "string",
+          enum: ["hoy", "ayer", "semana", "semana_pasada", "mes", "mes_pasado", "anio"],
+          description: "Atajo calculado en el servidor (hora de Bogotá, semana desde el lunes). Preferido sobre desde/hasta.",
+        },
         desde: { type: "string", description: "YYYY-MM-DD, opcional" },
         hasta: { type: "string", description: "YYYY-MM-DD, opcional" },
         agrupar: { type: "string", enum: ["dia", "mes", "modelo", "acabado", "canal", "pago", "talla"] },
@@ -183,6 +188,39 @@ async function contar(input: Record<string, unknown>, role: StaffRole) {
   return { count: snap.data().count };
 }
 
+
+/** Fecha de hoy en Bogotá (UTC-5, sin horario de verano) como Date en UTC. */
+function bogotaToday() {
+  const d = new Date(Date.now() - 5 * 3600_000);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
+
+export function periodRange(periodo: string): { desde: string; hasta: string } | null {
+  const today = bogotaToday();
+  const monday = addDays(today, -((today.getUTCDay() + 6) % 7));
+  const y = today.getUTCFullYear();
+  const m = today.getUTCMonth();
+  switch (periodo) {
+    case "hoy": return { desde: iso(today), hasta: iso(today) };
+    case "ayer": return { desde: iso(addDays(today, -1)), hasta: iso(addDays(today, -1)) };
+    case "semana": return { desde: iso(monday), hasta: iso(today) };
+    case "semana_pasada": return { desde: iso(addDays(monday, -7)), hasta: iso(addDays(monday, -1)) };
+    case "mes": return { desde: iso(new Date(Date.UTC(y, m, 1))), hasta: iso(today) };
+    case "mes_pasado": return { desde: iso(new Date(Date.UTC(y, m - 1, 1))), hasta: iso(new Date(Date.UTC(y, m, 0))) };
+    case "anio": return { desde: `${y}-01-01`, hasta: iso(today) };
+    default: return null;
+  }
+}
+
+/** Línea con la fecha de hoy para el prompt del sistema. */
+export function todayLine() {
+  const today = bogotaToday();
+  const dia = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][today.getUTCDay()];
+  return `Hoy es ${dia} ${iso(today)} (Bogotá).`;
+}
+
 let salesCache: { at: number; sales: Awaited<ReturnType<typeof loadSalesAnalytics>>["sales"] } | null = null;
 /** Leer todas las ventas es lo más caro: se reutiliza 2 minutos. */
 async function loadSales() {
@@ -194,8 +232,10 @@ async function loadSales() {
 
 async function ventas(input: Record<string, unknown>, role: StaffRole) {
   if (!roleHasPermission(role, "sales")) throw new Error("Sin permiso de ventas.");
-  const desde = typeof input.desde === "string" ? input.desde : "";
-  const hasta = typeof input.hasta === "string" ? input.hasta : "9999-99-99";
+  const range = typeof input.periodo === "string" ? periodRange(input.periodo) : null;
+  const desde = range?.desde ?? (typeof input.desde === "string" ? input.desde : "");
+  const hasta = range?.hasta ?? (typeof input.hasta === "string" ? input.hasta : "9999-99-99");
+  const rango = desde || hasta !== "9999-99-99" ? `${desde || "inicio"} a ${hasta === "9999-99-99" ? "hoy" : hasta}` : "TODO EL HISTORIAL (sin rango)";
   const by = typeof input.agrupar === "string" ? input.agrupar : "";
   const sales = await loadSales();
   const groups = new Map<string, { pedidos: number; unidades: number; cop: number }>();
@@ -219,7 +259,7 @@ async function ventas(input: Record<string, unknown>, role: StaffRole) {
   }
   const all = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b, "es", { numeric: true }));
   const rows = all.slice(-60);
-  return { nota: `aero=Mora Pro, titan=Mora Ultra. Con modelo/acabado/talla, pedidos y cop se repiten entre grupos si un pedido mezcla varios: no sumes grupos, usa sin agrupar para el total.${all.length > 60 ? " Se muestran los últimos 60 grupos." : ""}`, grupos: Object.fromEntries(rows) };
+  return { rango, nota: `aero=Mora Pro, titan=Mora Ultra. Con modelo/acabado/talla, pedidos y cop se repiten entre grupos si un pedido mezcla varios: no sumes grupos, usa sin agrupar para el total.${all.length > 60 ? " Se muestran los últimos 60 grupos." : ""}`, grupos: Object.fromEntries(rows) };
 }
 
 /** Ejecuta una herramienta y devuelve texto compacto para el modelo. Nunca escribe. */

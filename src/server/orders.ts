@@ -8,7 +8,9 @@ import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
 import { GIFT_MAX_PER_LINE } from "@/commerce/gifts";
 import { cartLinesError, inventorySku, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
 import { orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
-import { isLocalLeg, legFromShipping, sizerSent } from "@/commerce/shipments";
+import { isLocalLeg, legFromShipping, sizerHasGuide, sizerSent } from "@/commerce/shipments";
+import { planShipFlow } from "@/commerce/shipFlow";
+import { reclassifiesToRings } from "@/commerce/shipReclass";
 import {
   isLinkMethod,
   looksLikeEmail,
@@ -1027,6 +1029,30 @@ export async function markWarrantyRingReceived(input: {
   return { order: asked.id === child.id ? child : (parent ?? asked), child, parent };
 }
 
+/**
+ * El medidor corregido ya llegó. El pedido sigue en `sizer_transit`: con la talla puesta,
+ * lo siguiente es enviar el anillo. No marca el pedido como entregado.
+ */
+export async function markSizerDelivered(input: { orderId: string; by: string }): Promise<MoraOrder> {
+  const db = adminDb();
+  const ref = orderRef(db, input.orderId);
+  const snap = await ref.get();
+  if (!snap.exists) throw Object.assign(new Error("Pedido no encontrado."), { status: 404 });
+  const order = serializeOrder(snap.id, snap.data()!);
+  const sizer = order.shipments?.sizer;
+  if (order.status !== "sizer_transit" || !sizer?.corrected || sizer.status === "delivered") {
+    throw Object.assign(new Error("Este medidor no está en camino."), { status: 409 });
+  }
+  const now = Date.now();
+  const nextSizer = { ...sizer, status: "delivered" as const, deliveredAt: now };
+  const timeline = [
+    ...order.timeline,
+    { status: order.status, at: now, by: input.by, note: "Medidor entregado" },
+  ];
+  await ref.update({ "shipments.sizer": nextSizer, timeline, updatedAt: now });
+  return { ...order, shipments: { ...order.shipments, sizer: nextSizer }, timeline, updatedAt: now };
+}
+
 /** Une el chat con el pedido. Con el pago adentro, el chat queda como vendido. */
 async function linkConversation(order: MoraOrder, by: string | undefined, state: "pending" | "sold") {
   const conversationId = order.conversationId;
@@ -1721,7 +1747,7 @@ export async function confirmOrderSizes(input: {
 
   const now = Date.now();
   // Con la talla puesta desde el admin antes de despachar el medidor, el medidor ya no viaja.
-  const skipSizer = Boolean(input.by) && !sizerSent(order) && !order.shipments?.sizer?.hekaGuideId;
+  const skipSizer = Boolean(input.by) && !sizerSent(order) && !sizerHasGuide(order);
   const take = new Map<string, number>();
   const back = new Map<string, number>();
   const items = order.items.map((item, index) => {
@@ -1754,6 +1780,16 @@ export async function confirmOrderSizes(input: {
     throw new Error("Elige una talla.");
   }
 
+  // Solo cuando la talla la pone el admin: si el medidor tenía guía y no salió, esa guía pasa a los
+  // anillos y el tramo del medidor desaparece. La talla del cliente en /talla no mueve guías.
+  const sizedNow = items.some(
+    (item, index) => !isAccessoryLine(item) && !order.items[index].size && item.size > 0,
+  );
+  const toRings = Boolean(input.by) && reclassifiesToRings(order, items, sizedNow);
+  const flow = toRings
+    ? planShipFlow({ ...order, items }, { to: "rings", target: "paid" }, now, orderHasSizer(order.items))
+    : null;
+
   const db = adminDb();
   const paid = order.status === "paid" || order.status === "sizer_transit";
   if (order.status === "awaiting_payment" && holdsStock(order)) {
@@ -1775,12 +1811,55 @@ export async function confirmOrderSizes(input: {
           note: `Talla ${items
             .filter((item, index) => item.size !== order.items[index].size)
             .map((item) => item.size)
-            .join(", ")} puesta desde el admin${skipSizer ? ", sin medidor" : ""}`,
+            .join(", ")} puesta desde el admin${skipSizer ? ", sin medidor" : ""}${
+            flow ? ". La guía del medidor pasa a los anillos" : ""
+          }`,
         },
       ]
     : order.timeline;
   // Con la talla, los anillos se alistan desde cero: las etiquetas del tramo anterior ya no aplican.
   const resetTags = paid ? { alistar: FieldValue.delete(), enCurso: FieldValue.delete() } : {};
+
+  if (flow) {
+    // `update` (no `set` con merge): `shipments` se reemplaza entero y el tramo del medidor desaparece.
+    const del = FieldValue.delete();
+    const patch: Record<string, unknown> = {
+      items: flow.items,
+      status: flow.status,
+      shipments: flow.shipments,
+      timeline,
+      updatedAt: now,
+      dispatchedAt: flow.dispatchedAt === null ? del : flow.dispatchedAt,
+      deliveredAt: flow.deliveredAt === null ? del : flow.deliveredAt,
+      ...resetTags,
+    };
+    for (const [field, value] of Object.entries(flow.shipping)) {
+      if (value !== undefined) patch[`shipping.${field}`] = value;
+    }
+    if (flow.shipCorrected) patch["meta.shipCorrected"] = true;
+    await ref.update(patch);
+    const moved: MoraOrder = {
+      ...order,
+      items: flow.items,
+      status: flow.status,
+      shipments: flow.shipments,
+      shipping: { ...order.shipping },
+      timeline,
+      updatedAt: now,
+    };
+    for (const [field, value] of Object.entries(flow.shipping)) {
+      if (value !== undefined) (moved.shipping as Record<string, unknown>)[field] = value;
+    }
+    if (flow.shipCorrected) moved.meta = { ...order.meta, shipCorrected: true };
+    if (flow.dispatchedAt === null) delete moved.dispatchedAt;
+    else moved.dispatchedAt = flow.dispatchedAt;
+    if (flow.deliveredAt === null) delete moved.deliveredAt;
+    else moved.deliveredAt = flow.deliveredAt;
+    delete moved.alistar;
+    delete moved.enCurso;
+    return moved;
+  }
+
   await ref.set({ items, timeline, updatedAt: now, ...resetTags }, { merge: true });
   const next: MoraOrder = { ...order, items, timeline, updatedAt: now };
   if (paid) {

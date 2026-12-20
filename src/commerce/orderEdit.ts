@@ -25,9 +25,16 @@ export type OrderEditRequest = {
 
 export type ShipFlowTarget = "sizer_transit" | "sizer_delivered" | "paid" | "in_transit" | "delivered";
 
+/**
+ * Objetivos válidos por dirección. Medidor: `paid` = por enviar (la guía queda del medidor y toca
+ * marcarlo en camino), `sizer_transit`, `sizer_delivered`. Anillos: `paid`, `in_transit`, `delivered`.
+ */
+export const SIZER_FLOW_TARGETS: ShipFlowTarget[] = ["paid", "sizer_transit", "sizer_delivered"];
+export const RINGS_FLOW_TARGETS: ShipFlowTarget[] = ["paid", "in_transit", "delivered"];
+
 export type ShipFlowRequest = {
   to: "sizer" | "rings";
-  /** sizer: sizer_transit | sizer_delivered. rings: paid | in_transit | delivered */
+  /** sizer: paid | sizer_transit | sizer_delivered. rings: paid | in_transit | delivered */
   target: ShipFlowTarget;
   /** Talla por anillo. `index` es la posición en `order.items` del pedido guardado (antes de la edición). */
   sizes?: { index: number; size: number }[];

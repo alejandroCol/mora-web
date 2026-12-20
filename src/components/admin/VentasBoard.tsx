@@ -22,6 +22,7 @@ import { isPrivilegedRole } from "@/commerce/roles";
 import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import {
   awaitsDispatch,
+  correctedMeterTraveling,
   dispatchCarrierLabel,
   enCaminoHasGuide,
   enCaminoTarget,
@@ -31,6 +32,8 @@ import {
   movingCarrierLabel,
   ringsGuideId,
   ringsTrackingNumber,
+  sizerHasGuide,
+  sizerPending,
   sizerSent,
   trackedKind,
 } from "@/commerce/shipments";
@@ -144,6 +147,7 @@ function pipelineColumn(order: MoraOrder): PipelineColumn | null {
 
 /** El medidor ya viajó y la talla llegó: «Medidor en camino» ya no describe el pedido. */
 function statusLabel(order: MoraOrder) {
+  if (correctedMeterTraveling(order)) return "Medidor en camino";
   if (order.status === "sizer_transit" && !orderNeedsSize(order.items)) return "Talla elegida";
   return ORDER_STATUS_LABEL[order.status];
 }
@@ -575,6 +579,23 @@ export function VentasBoard() {
       }
     } finally {
       window.clearTimeout(timer);
+      setBusy("");
+    }
+  }
+
+  async function markSizerArrived(order: MoraOrder) {
+    setBusy(`${order.id}:sizer-delivered`);
+    setHekaError("");
+    try {
+      const res = await authorizedFetch(`/api/admin/orders/${order.id}/sizer-delivered`, { method: "POST" });
+      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      if (!data.ok || !data.order) throw new Error(data.error);
+      putOrder(data.order);
+      setSelected(data.order);
+      void load();
+    } catch (error) {
+      setHekaError(error instanceof Error && error.message ? error.message : "No se pudo marcar el medidor.");
+    } finally {
       setBusy("");
     }
   }
@@ -1096,6 +1117,7 @@ export function VentasBoard() {
           onEnCurso={() => askEnCurso(selectedFresh)}
           onEnCamino={() => askEnCamino(selectedFresh, tracking)}
           onSize={(sizes) => askSize(selectedFresh, sizes)}
+          onSizerDelivered={() => void markSizerArrived(selectedFresh)}
           linkedNumber={
             orders.find(
               (item) =>
@@ -2272,7 +2294,11 @@ function SizePicker({
     <div className="order-manual">
       <p className="order-manual-label">
         ¿Ya sabes la talla? Ponla tú
-        {skipsSizer ? " y el pedido sigue sin enviar el medidor." : " y siguen los anillos."}
+        {skipsSizer
+          ? sizerHasGuide(order) && order.status === "paid"
+            ? " y la guía del medidor pasa a los anillos."
+            : " y el pedido sigue sin enviar el medidor."
+          : " y siguen los anillos."}
       </p>
       {lines.map(({ item, index }) => (
         <div key={item.key} className="order-manual-row">
@@ -2783,6 +2809,7 @@ function OrderDrawer({
   onEnCurso,
   onEnCamino,
   onSize,
+  onSizerDelivered,
   onEdit,
   linkedNumber,
   linkedStatus,
@@ -2809,6 +2836,7 @@ function OrderDrawer({
   onEnCurso: () => void;
   onEnCamino: () => void;
   onSize: (sizes: { index: number; size: number }[]) => void;
+  onSizerDelivered: () => void;
   /** Solo super admin y con la venta pagada: cambiar piezas y añadir obsequios. */
   onEdit?: () => void;
   /** Número de la venta o de la garantía enlazada, si ya está en la lista. */
@@ -2834,7 +2862,10 @@ function OrderDrawer({
     orderNeedsSize(order.items) && (order.status === "paid" || order.status === "sizer_transit");
   // Sin pasar por «en camino»: entregado en mano o la transportadora no avisó.
   const deliverByHand =
-    (order.status === "paid" || order.status === "sizer_transit") && !orderNeedsSize(order.items);
+    (order.status === "paid" || order.status === "sizer_transit") &&
+    !orderNeedsSize(order.items) &&
+    !sizerPending(order) &&
+    !correctedMeterTraveling(order);
   // Cali con rótulo de Mora: el domiciliario lo entrega el mismo día, se puede marcar entregado ya.
   const localDeliver =
     deliverByHand && camino?.kind === "rings" && isLocalLeg(order.shipments?.rings) && Boolean(ringsGuideId(order));
@@ -2991,6 +3022,18 @@ function OrderDrawer({
               className="admin-cta mt-4 h-11 w-full disabled:opacity-40"
             >
               <Spin on={busy === `${order.id}:status:paid`} />
+              {next.actionLabel}
+            </button>
+          ) : null}
+
+          {next.action === "sizer_delivered" ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={onSizerDelivered}
+              className="admin-cta mt-4 h-11 w-full disabled:opacity-40"
+            >
+              <Spin on={busy === `${order.id}:sizer-delivered`} />
               {next.actionLabel}
             </button>
           ) : null}

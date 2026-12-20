@@ -1,12 +1,13 @@
 import type { StaffRole } from "@/commerce/roles";
 import type { MoritaMessage } from "@/commerce/morita";
 import { callLlm, type LlmMessage } from "./llm";
-import { MORITA_TOOLS, runMoritaTool } from "./tools";
+import { MORITA_TOOLS, runMoritaTool, todayLine } from "./tools";
 
 /** Prompt corto y fijo (se cachea). Lo no obvio del negocio va aquí; el resto lo averigua con las herramientas. */
 const SYSTEM = `Eres Morita, analista de Mora Ring (anillos inteligentes, Colombia). Hablas con el super admin. Español, corto, tablas para números, sin relleno. Montos en COP.
 Solo lees datos (herramientas consultar/contar/ventas); no puedes escribir ni enviar nada. Si piden cambiar algo, di que se hace en el panel.
 Reglas: para ventas usa "ventas". Venta = pedido pagado en adelante, sin cortesías. modelo aero=Mora Pro, titan=Mora Ultra. Talla 0 = aún con medidor. orders: status, items[], totals.total, paidAt, createdAt (ms). whatsappConversations: status(new|interested|quoted|sold|closed), desk, interest, lastInboundAt, lastAt (ms).
+Formato: texto plano, sin markdown ni asteriscos. Nunca prometas "voy a revisar": llama la herramienta y responde con el resultado. Antes de dar una cifra, confirma que el rango de la herramienta coincide con lo preguntado y menciónalo ("del 15 al 20 dic"); si no coincide, vuelve a consultar. "Esta semana" = periodo semana, "este mes" = mes.
 Eficiencia: contar antes de listar; pide solo los "fields" necesarios; límites pequeños. No muestres datos personales salvo que pregunten por una persona. Si no hay datos, dilo; no inventes.`;
 
 const MAX_TURNS = 5;
@@ -14,7 +15,7 @@ const MAX_HISTORY = 10;
 
 export async function moritaChat(history: MoritaMessage[], role: StaffRole) {
   const messages: LlmMessage[] = [
-    { role: "system", content: SYSTEM },
+    { role: "system", content: `${SYSTEM}\n${todayLine()}` },
     ...history.slice(-MAX_HISTORY).map((m): LlmMessage => ({ role: m.role, content: m.content.slice(0, 2000) })),
   ];
   if (messages[messages.length - 1].role !== "user") {

@@ -38,9 +38,21 @@ export function sizerSent(order: MoraOrder) {
   return status === "in_transit" || status === "delivered" || order.status === "sizer_transit" || order.status === "in_transit";
 }
 
-/** El medidor todavía cuenta: no ha salido y la talla sigue sin saberse. */
-function sizerPending(order: MoraOrder) {
-  return orderHasSizer(order.items) && !sizerSent(order) && orderNeedsSize(order.items);
+/** El tramo del medidor ya tiene guía: creada con Heka o escrita a mano. */
+export function sizerHasGuide(order: MoraOrder) {
+  const sizer = order.shipments?.sizer;
+  return Boolean(sizer?.hekaGuideId?.trim() || sizer?.trackingNumber?.trim());
+}
+
+/**
+ * El medidor todavía cuenta: no ha salido y la talla sigue sin saberse (flujo normal).
+ * También cuenta si la talla ya está puesta pero el envío se corrigió a «medidor por enviar»:
+ * pedido pagado, tramo del medidor `corrected` con guía y sin salir. Esa guía es la del medidor.
+ */
+export function sizerPending(order: MoraOrder) {
+  if (!orderHasSizer(order.items) || sizerSent(order)) return false;
+  if (orderNeedsSize(order.items)) return true;
+  return order.status === "paid" && Boolean(order.shipments?.sizer?.corrected) && sizerHasGuide(order);
 }
 
 /**
@@ -49,7 +61,30 @@ function sizerPending(order: MoraOrder) {
  */
 export function awaitsDispatch(order: MoraOrder) {
   if (order.status === "paid") return true;
+  // Medidor corregido que ya salió y todavía no llega: sigue el tramo del medidor, no los anillos.
+  if (correctedMeterTraveling(order)) return false;
   return order.status === "sizer_transit" && !orderNeedsSize(order.items);
+}
+
+/**
+ * Pedido pagado, talla ya puesta, guía todavía en el medidor y el medidor no ha salido.
+ * Esa guía hay que pasarla a los anillos antes de despachar. No se crea otra.
+ */
+export function meterGuideHeld(order: MoraOrder) {
+  if (order.status !== "paid" || !orderHasSizer(order.items) || orderNeedsSize(order.items)) return false;
+  if (sizerSent(order) || !sizerHasGuide(order)) return false;
+  return !ringsGuideId(order) && !order.shipments?.rings?.trackingNumber?.trim();
+}
+
+/** El envío se corrigió a medidor, ya va en camino y el medidor aún no figura entregado. */
+export function correctedMeterTraveling(order: MoraOrder) {
+  const sizer = order.shipments?.sizer;
+  return (
+    order.status === "sizer_transit" &&
+    Boolean(sizer?.corrected) &&
+    sizer?.status !== "delivered" &&
+    !orderNeedsSize(order.items)
+  );
 }
 
 /** El medidor ya tuvo guía o viaje: `order.shipping` puede traer su transportadora. */
@@ -152,8 +187,13 @@ export function guideKindFor(order: MoraOrder): ShipmentKind | null {
   ) {
     return null;
   }
-  if (sizerPending(order)) return order.shipments?.sizer?.hekaGuideId ? null : "sizer";
+  // Medidor corregido que va en camino: no toca guía de anillos hasta que llegue.
+  if (correctedMeterTraveling(order)) return null;
+  // Si ese medidor ya tiene guía (Heka o escrita a mano), no se ofrece crear otra.
+  if (sizerPending(order)) return sizerHasGuide(order) ? null : "sizer";
   if (orderNeedsSize(order.items)) return null;
+  // Talla puesta, pero la guía sigue en el medidor y ese paquete no ha salido: no crear otra guía.
+  if (meterGuideHeld(order)) return null;
   if (!ringsGuideId(order)) return "rings";
   return null;
 }
@@ -168,10 +208,13 @@ export function enCaminoTarget(order: MoraOrder): {
     return null;
   }
   if (order.status === "in_transit") return null;
+  // Medidor corregido que va en camino: no se ofrece «Anillos en camino» hasta que llegue.
+  if (correctedMeterTraveling(order)) return null;
   if (sizerPending(order)) {
     return { to: "sizer_transit", kind: "sizer", label: "Medidor en camino" };
   }
   if (orderNeedsSize(order.items)) return null;
+  if (meterGuideHeld(order)) return null;
   if (order.status === "paid" || order.status === "sizer_transit") {
     return {
       to: "in_transit",
@@ -186,7 +229,7 @@ export function enCaminoTarget(order: MoraOrder): {
 export function enCaminoHasGuide(order: MoraOrder) {
   const target = enCaminoTarget(order);
   if (!target) return false;
-  return target.kind === "sizer" ? Boolean(order.shipments?.sizer?.hekaGuideId) : Boolean(ringsGuideId(order));
+  return target.kind === "sizer" ? sizerHasGuide(order) : Boolean(ringsGuideId(order));
 }
 
 export function legFromShipping(order: MoraOrder, kind: ShipmentKind, status: ShipmentLeg["status"]): ShipmentLeg {

@@ -39,6 +39,11 @@ export const KNOWN_FLAGS: { key: string; label: string; blurb: string }[] = [
     label: "Morita",
     blurb: "Morita: lectura semanal con IA en la Home de las apps.",
   },
+  {
+    key: "suenos",
+    label: "Sueños",
+    blurb: "Comunidad de relatos de sueños en la pestaña Noche: leer, dar like, escribir (con voz o con Morita) y enviar a revisión.",
+  },
 ];
 
 const FLAG_KEY = /^[a-z][a-z0-9_]{1,39}$/;

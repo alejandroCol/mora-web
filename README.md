@@ -32,3 +32,20 @@ firebase deploy --only apphosting
 4. App root directory: `.` (raíz del repo)
 
 Las variables de Firebase están en `apphosting.yaml` y `.env.local` para desarrollo.
+
+## Super admin: Sueños
+
+Página `/superadmin/suenos` (grupo «Alcance» del menú). Modera y mide los relatos que la gente envía desde las apps. Detalle del backend (callables, modelo, topes): `app-backend/docs/suenos.md`.
+
+- **Permiso:** `suenos` (`src/commerce/roles.ts`), incluido en superadmin. Las rutas `/api/admin/suenos` y `/api/admin/suenos/stats` lo exigen. La flag `suenos` de las apps se enciende aparte, en Developer (solo founder).
+- **Pestañas:**
+  - **Revisión:** cola de `pending`. Primero los reportados, luego los marcados (`flagged`: enlace, correo o teléfono) y luego los más antiguos. Se puede editar título y relato antes de publicar (queda `editedByStaff`).
+  - **Publicados:** los `published`, con vistas, likes y reportes (con desglose por motivo, sin decir quién reportó).
+  - **Analítica:** ver abajo.
+- **Moderación:** acciones `publish`, `reject` y `unpublish` (`POST /api/admin/suenos`, en transacción). Rechazar y despublicar exigen elegir un motivo de la lista; la persona autora ve ese texto tal cual en «Mis sueños». Motivos al rechazar: pautas de la comunidad, datos personales, muy corto o confuso, lenguaje ofensivo, publicidad o repetido, otro. Al despublicar: lenguaje ofensivo, datos personales, publicidad o repetido, otro (`src/commerce/suenosNotes.ts`). Solo toca `status`, `publishedAt`, `reviewNote`, `editedByStaff` y los campos `lastAction`, `moderatedBy`, `moderatedAt`; nunca los contadores.
+- **Analítica** (`/api/admin/suenos/stats?days=N`, 1 a 90, por defecto 7, días UTC):
+  - Enviados, vistas, likes, publicados, aperturas de la lista, % que usó Morita y % que dictó por voz salen de `dreamStatsDaily/{día}`, que escribe el backend.
+  - Tasa de aprobación, rechazados y tiempo medio en revisión salen de los sueños moderados en el rango (`moderatedAt`, hasta 1000).
+  - Pendientes, reportes por motivo y los 10 más vistos y más gustados se calculan sobre los publicados y pendientes actuales. Vistas por sueño = vistas del rango entre publicados.
+  - Las listas nunca leen el cuerpo; un sueño se abre por id. Costo del orden de 1 a 3 mil lecturas por apertura en el peor caso.
+- **Índices:** `firestore.indexes.json` debe quedar idéntico al de `app-backend` (índices de `dreams`); se despliegan antes de abrir la flag.

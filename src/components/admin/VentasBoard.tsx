@@ -1432,7 +1432,7 @@ function CarrierPicker({
 
         {byCustomer ? (
           <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
-            Envío por cobrar: lo paga el cliente al recibir. A Mora no se le cobra el flete.
+            Envío por cobrar: lo paga el cliente al recibir. La orden va a Dropi con recaudo por el valor del flete.
           </p>
         ) : null}
 

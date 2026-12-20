@@ -118,10 +118,12 @@ type QuoteRow = {
 export async function quoteDropi(input: {
   destinationDane: string;
   declaredValue: number;
+  /** Envío por cobrar: el flete se cotiza con recaudo, lo paga el cliente al recibir. */
+  withCollection?: boolean;
 }): Promise<ShippingQuoteOption[]> {
   const data = await dropiFetch("orders/cotizaEnvioTransportadoraV2", {
     body: {
-      EnvioConCobro: false,
+      EnvioConCobro: Boolean(input.withCollection),
       amount: Math.max(1, Math.round(input.declaredValue)),
       ciudad_destino: { cod_dane: input.destinationDane },
       ciudad_remitente: { cod_dane: dropiOriginDane() },

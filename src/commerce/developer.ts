@@ -35,9 +35,14 @@ export const KNOWN_FLAGS: { key: string; label: string; blurb: string }[] = [
     blurb: "Vínculo muestra «Cambiar mi espíritu»: la persona canjea un código y recibe un espíritu legendario sin perder nivel ni progreso.",
   },
   {
-    key: "spirit_shop",
-    label: "Tienda de espíritus",
-    blurb: "Vínculo › «Cambiar mi espíritu» muestra las razas a la venta (App Store y Google Play). La flag solo abre la puerta en las apps: quien ya pagó recibe y restaura su espíritu siempre.",
+    key: "spirit_shop_ios",
+    label: "Tienda de espíritus · iOS",
+    blurb: "Vínculo › «Cambiar mi espíritu» muestra las razas a la venta en la app de iOS (App Store). La flag solo abre la puerta en la app: quien ya pagó recibe y restaura su espíritu siempre.",
+  },
+  {
+    key: "spirit_shop_android",
+    label: "Tienda de espíritus · Android",
+    blurb: "Lo mismo para la app de Android (Google Play). Se abre por separado de iOS.",
   },
   {
     key: "morita",

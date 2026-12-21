@@ -11,6 +11,8 @@ import {
   generateDropiGuide,
   getDropiOrder,
   getDropiProduct,
+  dropiWarrantyProductId,
+  DROPI_COLLECTION_MARGIN,
   quoteDropi,
   resolveDropiCity,
 } from "./dropiClient";
@@ -70,6 +72,12 @@ export async function quoteOrderWithDropi(orderId: string, opts: { freight?: "mo
   if (!options.length) throw new Error("Dropi no tiene cobertura para esa ciudad.");
   const wanted = (order.shipping.carrier || "").toLowerCase();
   const suggested = options.find((option) => option.carrier === wanted) ?? options[0];
+  // Envío por cobrar: sobre el flete, el cliente paga el producto de Dropi y un margen mínimo.
+  let collectExtraCop = 0;
+  if (opts.freight === "customer" && kind === "rings") {
+    const product = await getDropiProduct(dropiWarrantyProductId());
+    collectExtraCop = Math.round(product.salePrice * ringPieces(order)) + DROPI_COLLECTION_MARGIN;
+  }
   return {
     kind,
     options,
@@ -77,6 +85,7 @@ export async function quoteOrderWithDropi(orderId: string, opts: { freight?: "mo
     origin: "",
     sandbox: false,
     provider: "dropi" as const,
+    collectExtraCop,
   };
 }
 
@@ -116,14 +125,14 @@ export async function dispatchOrderWithDropi(
         departamento: order.shipping.departamento,
         ciudad: order.shipping.ciudad,
       }),
-      getDropiProduct(isSizer ? dropiSizerProductId() : dropiRingProductId()),
+      getDropiProduct(isSizer ? dropiSizerProductId() : byCustomer ? dropiWarrantyProductId() : dropiRingProductId()),
     ]);
 
     const pieces = isSizer ? 1 : ringPieces(order);
     // Dropi rechaza la orden si el total no cubre precio del producto + flete («monto a ganar ≤ 0»).
     const floor = product.salePrice * pieces + chosen.totalPriceCop + 1000;
     const unitPrice = byCustomer
-      ? Math.max(1, Math.ceil(chosen.totalPriceCop / pieces))
+      ? Math.max(1, Math.ceil((product.salePrice * pieces + chosen.totalPriceCop + DROPI_COLLECTION_MARGIN) / pieces))
       : Math.max(1, Math.ceil(Math.max(declared, floor) / pieces));
     const detail = isSizer
       ? "Medidor de tallas"

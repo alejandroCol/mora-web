@@ -132,6 +132,8 @@ type GuideQuote = {
   origin: string;
   sandbox: boolean;
   provider?: "heka" | "dropi" | "mora";
+  /** Envío por cobrar con Dropi: lo que el cliente paga además del flete. */
+  collectExtraCop?: number;
 };
 
 type PipelineColumn = "ready" | "transit";
@@ -1432,7 +1434,9 @@ function CarrierPicker({
 
         {byCustomer ? (
           <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
-            Envío por cobrar: lo paga el cliente al recibir. La orden va a Dropi con recaudo por el valor del flete.
+            Envío por cobrar: lo paga el cliente al recibir. {chosen
+              ? `Al recibir paga ${formatMoney(chosen.totalPriceCop + (quote.collectExtraCop ?? 0))}.`
+              : ""}
           </p>
         ) : null}
 
@@ -1480,7 +1484,7 @@ function CarrierPicker({
           {creating
             ? "Creando la guía…"
             : chosen
-              ? `${byCustomer ? "Crear guía por cobrar" : "Crear guía"} · ${formatMoney(chosen.totalPriceCop)}`
+              ? `${byCustomer ? "Crear guía por cobrar" : "Crear guía"} · ${formatMoney(chosen.totalPriceCop + (byCustomer ? (quote.collectExtraCop ?? 0) : 0))}`
               : "Elige una transportadora"}
         </button>
         {/* Cerrar no corta la creación: sigue en el servidor y el botón de crear queda bloqueado. */}

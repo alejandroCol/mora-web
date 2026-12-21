@@ -1434,9 +1434,7 @@ function CarrierPicker({
 
         {byCustomer ? (
           <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
-            Envío por cobrar: lo paga el cliente al recibir. {chosen
-              ? `Al recibir paga ${formatMoney(chosen.totalPriceCop + (quote.collectExtraCop ?? 0))}.`
-              : ""}
+            Envío por cobrar: lo paga el cliente al recibir y Heka se lo cobra. Paga solo el flete, {chosen ? formatMoney(chosen.totalPriceCop) : ""}.
           </p>
         ) : null}
 

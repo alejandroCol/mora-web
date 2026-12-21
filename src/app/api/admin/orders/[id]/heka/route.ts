@@ -13,6 +13,7 @@ import {
   orderTrackedLocally,
   quoteOrderLocal,
 } from "@/server/localDispatch";
+import { courtesyKind } from "@/commerce/courtesy";
 import { getOrder } from "@/server/orders";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -50,10 +51,10 @@ export async function POST(request: Request, ctx: Ctx) {
       return Response.json({ ok: true, order: await dispatchOrderLocal(id, staff.uid) });
     }
 
-    // Envío por cobrar (garantía): lo paga el cliente al recibir. Va por Dropi, como todo envío pago.
+    // Garantía: siempre por Heka. Con envío por cobrar, Heka le cobra el flete al cliente al entregar.
     const byCustomer = body.freight === "customer";
     const freight = byCustomer ? ("customer" as const) : ("mora" as const);
-    const dropi = orderGuideGoesByDropi(current);
+    const dropi = courtesyKind(current) !== "warranty" && orderGuideGoesByDropi(current);
     if (body.action === "quote") {
       const quote = dropi
         ? await quoteOrderWithDropi(id, { freight })

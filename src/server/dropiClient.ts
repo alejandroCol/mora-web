@@ -52,6 +52,19 @@ export function dropiRingProductId() {
   return Number(process.env.DROPI_RING_PRODUCT_ID?.trim() || DEFAULT_RING_PRODUCT_ID);
 }
 
+/**
+ * Producto de Dropi para el envío por cobrar de una garantía. Dropi no acepta recaudar menos que el
+ * precio del producto más el flete, así que con un producto de $0 el cliente paga solo el flete.
+ * Sin esta variable se usa el del anillo.
+ */
+export function dropiWarrantyProductId() {
+  const raw = Number(process.env.DROPI_WARRANTY_PRODUCT_ID?.trim());
+  return Number.isInteger(raw) && raw > 0 ? raw : dropiRingProductId();
+}
+
+/** Lo que Dropi exige recaudar por encima del flete: producto + un peso de ganancia mínima. */
+export const DROPI_COLLECTION_MARGIN = 1000;
+
 export function dropiSizerProductId() {
   return Number(process.env.DROPI_SIZER_PRODUCT_ID?.trim() || DEFAULT_SIZER_PRODUCT_ID);
 }

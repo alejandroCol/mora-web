@@ -12,8 +12,8 @@ import {
 import type { LegalLang } from "@/components/legal/lang";
 
 const UPDATED = {
-  es: "Última actualización · 22 de octubre de 2026",
-  en: "Last updated · October 22, 2026",
+  es: "Última actualización · 20 de diciembre de 2026",
+  en: "Last updated · December 20, 2026",
 } as const;
 
 const CONTACT = BRAND.contact.email;
@@ -152,6 +152,7 @@ function spanish(sales: SalesPresentation): LegalCopy {
       kicker: "07",
       title: "Cuenta, Círculo y app",
       body: (
+        <>
         <p>
           El uso de la app, Círculo y funciones en la nube puede requerir cuenta y cumplir reglas de uso
           razonable (sin abuso, ingeniería inversa del servicio ni interferencia con otros usuarios).
@@ -161,6 +162,24 @@ function spanish(sales: SalesPresentation): LegalCopy {
           </Link>
           .
         </p>
+        <p>
+          <strong className="font-medium text-ink">Skins.</strong> Las skins de espíritus de la app son una
+          compra única por cuenta, no consumible, que cobra Apple o Google y no incluye la entrega de nada
+          físico. Puedes restaurarla desde la tienda de la app. Están ligadas a tu cuenta: si la eliminas,
+          se pierden. Los reembolsos los gestiona la tienda donde compraste.
+        </p>
+        <p>
+          <strong className="font-medium text-ink">Sueños.</strong> Los relatos que envías pueden mostrarse
+          a otras personas con tu primer nombre o como anónimo, después de que nuestro equipo los revise.
+          No se permite contenido ofensivo, que acose, que revele datos personales ni publicidad; podemos
+          rechazar o retirar cualquier sueño y cerrar cuentas que abusen. Puedes reportar contenido, ocultar
+          a un autor y retirar tus sueños. Escríbenos a{" "}
+          <a href={`mailto:${BRAND.contact.email}`} className={legalLink}>
+            {BRAND.contact.email}
+          </a>
+          .
+        </p>
+        </>
       ),
     },
     {
@@ -355,6 +374,7 @@ function english(sales: SalesPresentation): LegalCopy {
       kicker: "07",
       title: "Account, Círculo, and the app",
       body: (
+        <>
         <p>
           Using the app, Círculo, and cloud features may require an account and reasonable-use rules (no
           abuse, no reverse engineering of the service, and no interference with other users). You can
@@ -364,6 +384,24 @@ function english(sales: SalesPresentation): LegalCopy {
           </Link>
           .
         </p>
+        <p>
+          <strong className="font-medium text-ink">Skins.</strong> The spirit skins in the app are a
+          one-time, non-consumable purchase per account, charged by Apple or Google, and include nothing
+          physical. You can restore them from the app’s store. They are tied to your account: if you delete
+          it, they are lost. Refunds are handled by the store where you bought.
+        </p>
+        <p>
+          <strong className="font-medium text-ink">Dreams.</strong> Stories you send may be shown to other
+          people under your first name or as anonymous, after our team reviews them. Offensive or harassing
+          content, personal data, and advertising are not allowed; we may reject or remove any dream and
+          close accounts that abuse it. You can report content, hide an author, and withdraw your own
+          dreams. Write to us at{" "}
+          <a href={`mailto:${BRAND.contact.email}`} className={legalLink}>
+            {BRAND.contact.email}
+          </a>
+          .
+        </p>
+        </>
       ),
     },
     {

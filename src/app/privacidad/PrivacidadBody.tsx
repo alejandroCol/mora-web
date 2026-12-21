@@ -78,6 +78,15 @@ function english(): LegalCopy {
               processed by payment providers; we do not store full card numbers on our servers.
             </li>
             <li>
+              <strong className={strong}>Dreams (Sueños):</strong> the title and text of each dream you send, the
+              name you choose to sign with (first name or anonymous), and your likes and reports. Nothing is
+              published automatically: our team reviews every dream first.
+            </li>
+            <li>
+              <strong className={strong}>Skin purchases:</strong> which skins you bought and the receipt from
+              Apple or Google, linked to your account so you can restore them. We never see your card.
+            </li>
+            <li>
               <strong className={strong}>Technical use:</strong> minimal diagnostic logs, app identifiers,
               and aggregated analytics to improve stability (e.g. Firebase), without selling your health
               history.
@@ -163,6 +172,15 @@ function english(): LegalCopy {
               transactional email, payments, messaging), under contract and limited access.
             </li>
             <li>
+              <strong className={strong}>OpenAI</strong>, only when you use Morita (the weekly reading, built from
+              summaries of your week, with no name or email) or ask Morita to polish a dream (the text of that
+              dream). We ask for your consent first, send only what is needed, and ask OpenAI not to keep it.
+            </li>
+            <li>
+              <strong className={strong}>Apple and Google</strong>, who process skin purchases under their own
+              terms.
+            </li>
+            <li>
               <strong className={strong}>Authorities</strong>, when required by law.
             </li>
           </ul>
@@ -183,6 +201,11 @@ function english(): LegalCopy {
             reminders if enabled.
           </li>
           <li>
+            <strong className={strong}>Microphone and speech recognition:</strong> optional, only to dictate a
+            dream. Transcription runs on your phone when it can; if your iPhone cannot, iOS may use Apple’s
+            speech service. We never receive the audio, only the text you decide to send.
+          </li>
+          <li>
             <strong className={strong}>Location (Android):</strong> on some devices the OS requires it for
             BLE scanning; Mora does not use maps or track where you go.
           </li>
@@ -196,6 +219,10 @@ function english(): LegalCopy {
       body: (
         <ul className="list-disc space-y-2 pl-5 marker:text-bloom">
           <li>Turn off “Upload daily summaries” in Profile at any time.</li>
+          <li>
+            In Dreams you can report or hide any dream or author, and withdraw your own dreams. Deleting your
+            account removes your dreams, likes, and reports, and the skins you bought are lost with it.
+          </li>
           <li>Unpair the ring or delete app data from your phone settings.</li>
           <li>
             Sign out of Círculo, or request full account deletion at{" "}
@@ -242,7 +269,7 @@ function english(): LegalCopy {
     kicker: "Legal · Wellness",
     title: "Privacy Policy",
     lead: "Your ring lives on your phone. Círculo only uploads summaries if you turn it on.",
-    updated: "Last updated · November 18, 2026",
+    updated: "Last updated · December 20, 2026",
     navLabel: "On this page",
     intro: (
       <p>
@@ -343,6 +370,15 @@ function spanish(): LegalCopy {
               nuestros servidores.
             </li>
             <li>
+              <strong className={strong}>Sueños:</strong> el título y el texto de cada sueño que envías, el nombre
+              con el que eliges firmar (tu primer nombre o anónimo) y tus «me gusta» y reportes. Nada se publica
+              solo: nuestro equipo revisa cada sueño antes.
+            </li>
+            <li>
+              <strong className={strong}>Compras de skins:</strong> qué skins compraste y el recibo de Apple o
+              Google, ligados a tu cuenta para que puedas restaurarlas. Nunca vemos tu tarjeta.
+            </li>
+            <li>
               <strong className={strong}>Uso técnico:</strong> registros mínimos de diagnóstico,
               identificadores de la app y analítica agregada para mejorar la estabilidad (por ejemplo
               Firebase), sin vender tu historial de salud.
@@ -430,6 +466,16 @@ function spanish(): LegalCopy {
               transaccional, pagos, mensajería), bajo contrato y con acceso limitado.
             </li>
             <li>
+              <strong className={strong}>OpenAI</strong>, solo cuando usas Morita (la lectura semanal, hecha con
+              resúmenes de tu semana, sin nombre ni correo) o le pides a Morita pulir un sueño (el texto de ese
+              sueño). Antes pedimos tu consentimiento, enviamos solo lo necesario y le pedimos a OpenAI que no lo
+              conserve.
+            </li>
+            <li>
+              <strong className={strong}>Apple y Google</strong>, que procesan las compras de skins bajo sus
+              propios términos.
+            </li>
+            <li>
               <strong className={strong}>Autoridades</strong>, cuando la ley lo exige.
             </li>
           </ul>
@@ -451,6 +497,11 @@ function spanish(): LegalCopy {
             recordatorios de ciclo si los activas.
           </li>
           <li>
+            <strong className={strong}>Micrófono y reconocimiento de voz:</strong> opcionales, solo para dictar
+            un sueño. La transcripción se hace en tu teléfono cuando puede; si tu iPhone no puede, iOS puede
+            usar el servicio de voz de Apple. Nunca recibimos el audio, solo el texto que decides enviar.
+          </li>
+          <li>
             <strong className={strong}>Ubicación (Android):</strong> en algunos dispositivos el sistema la
             pide para buscar por Bluetooth; Mora no usa mapas ni sigue por dónde vas.
           </li>
@@ -464,6 +515,11 @@ function spanish(): LegalCopy {
       body: (
         <ul className="list-disc space-y-2 pl-5 marker:text-bloom">
           <li>Puedes apagar «Subir resúmenes del día» en Yo cuando quieras.</li>
+          <li>
+            En Sueños puedes reportar u ocultar cualquier sueño o autor, y retirar tus propios sueños. Al
+            eliminar tu cuenta se borran tus sueños, «me gusta» y reportes, y las skins que compraste se
+            pierden con ella.
+          </li>
           <li>Desvincular el anillo o borrar los datos de la app desde los ajustes del teléfono.</li>
           <li>
             Salir de Círculo, o pedir la eliminación completa de la cuenta en{" "}
@@ -510,7 +566,7 @@ function spanish(): LegalCopy {
     kicker: "Legal · Bienestar",
     title: "Política de privacidad",
     lead: "Tu anillo vive en tu teléfono. Círculo solo sube resúmenes si tú lo activas.",
-    updated: "Última actualización · 18 de noviembre de 2026",
+    updated: "Última actualización · 20 de diciembre de 2026",
     navLabel: "En esta página",
     intro: (
       <p>

@@ -93,6 +93,8 @@ export default function EliminarCuentaAppPage() {
             <li>Your place in Círculo and invitations you created.</li>
             <li>Daily summaries you uploaded (steps, sleep, cycle tide summaries).</li>
             <li>Ring records stored in the cloud and linked to that account.</li>
+            <li>Your dreams, likes, and reports in Dreams.</li>
+            <li>The skins you bought are tied to your account and are lost; they cannot be moved to another account.</li>
           </ul>
         </section>
 

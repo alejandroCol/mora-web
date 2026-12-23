@@ -10,7 +10,7 @@ import {
   type OrderEditRequest,
   type ShipFlowRequest,
 } from "@/commerce/orderEdit";
-import { legFromShipping, ringsTrackingNumber } from "@/commerce/shipments";
+import { canSwapToSizer, legFromShipping, ringsTrackingNumber } from "@/commerce/shipments";
 import { reclassifiesToRings } from "@/commerce/shipReclass";
 import { isAccessoryLine, lineSwatch, lineUnitPrice } from "@/commerce/lines";
 import { commerceLineLabel, isSizePending, orderHasSizer, PENDING_SIZE } from "@/commerce/sizing";
@@ -47,6 +47,21 @@ const TARGET_LABELS: Record<ShipFlowRequest["target"], string> = {
 };
 const SIZER_TARGETS: FlowTargetOption[] = SIZER_FLOW_TARGETS.map((id) => ({ id, label: TARGET_LABELS[id] }));
 const RINGS_TARGETS: FlowTargetOption[] = RINGS_FLOW_TARGETS.map((id) => ({ id, label: TARGET_LABELS[id] }));
+
+/** El mismo anillo (modelo y acabado), sin talla: primero va el medidor. */
+function sizerLine(item: OrderItem): CartLine {
+  const modelId = item.modelId as ModelId;
+  const finishId = item.finishId as FinishId;
+  return {
+    key: cartLineKey(modelId, finishId, PENDING_SIZE, "kit"),
+    kind: "ring",
+    modelId,
+    finishId,
+    size: PENDING_SIZE,
+    sizing: "kit",
+    qty: 1,
+  };
+}
 
 /** Aviso cuando la guía de un tramo se reutiliza para el otro (corregir envío o cambio de pieza con talla). */
 function ReuseGuideNote({ tracking }: { tracking: string }) {
@@ -124,6 +139,12 @@ export function OrderEditDialog({
     () => order.items.flatMap((item, index) => (isAccessoryLine(item) ? [] : [{ item, index }])),
     [order.items],
   );
+  /** El borrador pasa algún anillo con talla a medidor: no se combina con «Corregir el envío». */
+  const swapsToSizer = Object.entries(swaps).some(
+    ([raw, line]) => isSizePending(line) && canSwapToSizer(order, order.items[Number(raw)]),
+  );
+  const offersSizerSwap = order.items.some((item) => canSwapToSizer(order, item));
+  const ringUnits = flowRings.reduce((sum, { item }) => sum + item.qty, 0);
   const flowStatusOk = SHIP_FLOW_STATUSES.includes(order.status) && flowRings.length > 0;
   const hasSizer = orderHasSizer(order.items);
   const sizerLeg = order.shipments?.sizer;
@@ -286,7 +307,14 @@ export function OrderEditDialog({
     );
   }
 
-  function pickFlow(next: ShipFlowRequest["to"]) {
+  function swapPiece(index: number, line: CartLine) {
+    setSwaps((current) => ({ ...current, [index]: line }));
+    if (isSizePending(line) && canSwapToSizer(order, order.items[index])) pickFlow(null);
+    setPicking(null);
+    setError("");
+  }
+
+  function pickFlow(next: ShipFlowRequest["to"] | null) {
     setFlow((current) => (current === next ? null : next));
     setFlowTarget(null);
     setFlowSizes({});
@@ -413,6 +441,15 @@ export function OrderEditDialog({
                             >
                               Cambiar
                             </button>
+                            {canSwapToSizer(order, item) ? (
+                              <button
+                                type="button"
+                                className="oe-link"
+                                onClick={() => swapPiece(index, sizerLine(item))}
+                              >
+                                Cambiar talla por medidor
+                              </button>
+                            ) : null}
                             {item.bonus ? (
                               <button
                                 type="button"
@@ -432,23 +469,27 @@ export function OrderEditDialog({
                     {picking === index && !swap ? (
                       <PiecePicker
                         initial={item}
-                        allowPending={isSizePending(item)}
+                        allowPending={isSizePending(item) || canSwapToSizer(order, item)}
                         stockReady={Boolean(stock)}
                         left={left}
                         actionLabel={(line) => `Cambiar por ${commerceLineLabel({ ...line, qty: 1 })}`}
                         excludeSku={item.sku}
                         need={item.qty}
-                        onPick={(line) => {
-                          setSwaps((current) => ({ ...current, [index]: line }));
-                          setPicking(null);
-                          setError("");
-                        }}
+                        onPick={(line) => swapPiece(index, line)}
                       />
                     ) : null}
                   </li>
                 );
               })}
             </ul>
+            {swapsToSizer ? (
+              <p className="sale-note oe-ship-warn" role="status">
+                Primero se envía el medidor y la talla queda pendiente: el pedido la pedirá como en una compra con
+                medidor. Lo que se cambia vuelve al inventario y el precio no cambia.
+                {ringUnits > 1 ? " Todo el pedido espera esa talla." : ""}
+                {order.alistar || order.enCurso ? " Se quitan Alistado y Sigue en curso." : ""}
+              </p>
+            ) : null}
             {swapReusesGuide ? (
               <ReuseGuideNote tracking={sizerLeg?.trackingNumber?.trim() || ""} />
             ) : null}
@@ -513,7 +554,7 @@ export function OrderEditDialog({
             )}
           </section>
 
-          {canSizerFlow || canRingsFlow ? (
+          {!swapsToSizer && (canSizerFlow || canRingsFlow) ? (
             <section className="sale-step">
               <h3>
                 <span aria-hidden>3</span>
@@ -521,6 +562,9 @@ export function OrderEditDialog({
               </h3>
               <p className="sale-hint">
                 Úsalo si el paquete, enviado o por enviar, lleva otra cosa que la venta. Si solo te dieron la talla y todavía no hay guía, ponla en la venta.
+                {offersSizerSwap
+                  ? " Si no ha salido ni tiene guía y primero va el medidor, usa «Cambiar talla por medidor» en la pieza."
+                  : ""}
               </p>
               <div className="oe-ship-choices">
                 {canSizerFlow ? (

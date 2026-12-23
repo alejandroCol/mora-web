@@ -5489,6 +5489,7 @@ a.crm-ad-card.is-compact:hover {
 
 .oe-item-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
 }
@@ -5496,7 +5497,7 @@ a.crm-ad-card.is-compact:hover {
 .oe-item-name {
   display: flex;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 11rem;
   flex-direction: column;
   gap: 0.15rem;
   font-size: 14px;
@@ -5516,7 +5517,9 @@ a.crm-ad-card.is-compact:hover {
 
 .oe-item-actions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
   gap: 0.35rem;
 }
 

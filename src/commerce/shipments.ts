@@ -1,4 +1,5 @@
-import type { MoraOrder, OrderStatus, ShipmentKind, ShipmentLeg } from "./types";
+import { isAccessoryLine } from "./lines";
+import type { MoraOrder, OrderItem, OrderStatus, ShipmentKind, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
 
 /** Envíos dentro de Cali: los lleva un domiciliario de Mora con nuestro rótulo, sin transportadora. */
@@ -42,6 +43,18 @@ export function sizerSent(order: MoraOrder) {
 export function sizerHasGuide(order: MoraOrder) {
   const sizer = order.shipments?.sizer;
   return Boolean(sizer?.hekaGuideId?.trim() || sizer?.trackingNumber?.trim());
+}
+
+/**
+ * Anillo vendido con talla que se puede pasar a «con medidor»: pedido pagado, nada ha salido
+ * y no hay guía ni orden de envío en ningún tramo. Lo usan el editor de la venta y su API.
+ */
+export function canSwapToSizer(order: MoraOrder, item: OrderItem) {
+  if (order.status !== "paid" || sizerSent(order)) return false;
+  if (item.bonus || isAccessoryLine(item) || !(item.size > 0)) return false;
+  return [order.shipping, order.shipments?.sizer, order.shipments?.rings].every(
+    (leg) => !leg?.hekaGuideId?.trim() && !leg?.trackingNumber?.trim() && !leg?.dropiOrderId?.trim(),
+  );
 }
 
 /**

@@ -9,7 +9,7 @@ import {
 import { COLLECTIONS } from "@/commerce/paths";
 import { planShipFlow } from "@/commerce/shipFlow";
 import { RECLASS_TO_RINGS_NOTE, reclassifiesToRings } from "@/commerce/shipReclass";
-import { sizerSent } from "@/commerce/shipments";
+import { canSwapToSizer, sizerSent } from "@/commerce/shipments";
 import { commerceLineLabel, isSizePending, orderHasSizer } from "@/commerce/sizing";
 import {
   availableUnits,
@@ -71,6 +71,8 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
     sizerSent(order) ||
     Boolean(order.shipments?.sizer?.hekaGuideId?.trim() || order.shipments?.sizer?.trackingNumber?.trim());
   let sized = false;
+  /** Algún anillo con talla pasa a esperar el medidor. */
+  let unsized = false;
 
   // 1 · Cambios de pieza: misma cantidad y mismo precio cobrado.
   const swapped = new Set<number>();
@@ -82,8 +84,11 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
     swapped.add(index);
     const line = cleanLine(swap.line);
     const ring = !isAccessoryLine(line);
-    // Talla por medidor solo si la pieza original también la esperaba.
-    if (ring && isSizePending(line) && !isSizePending(current)) fail("Elige la talla del anillo nuevo.");
+    // Talla por medidor: si la pieza original ya la esperaba, o si todavía no sale nada.
+    const toSizer = ring && isSizePending(line) && !isSizePending(current);
+    if (toSizer && !canSwapToSizer(order, current)) {
+      fail("Elige la talla. Pasar a medidor solo se puede si no ha salido ni tiene guía, y no aplica a obsequios.");
+    }
     let next: OrderItem = lineToOrderItem({ ...line, qty: current.qty });
     // Anillo que venía con medidor: igual que poner la talla desde el admin. Si el medidor ya
     // salió, la pieza sigue «con medidor» (talla puesta) para que toque crear la guía de anillos.
@@ -103,6 +108,7 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
       ? next.sku === current.sku
       : !current.sku && next.modelId === current.modelId && next.finishId === current.finishId;
     if (same) continue;
+    if (toSizer) unsized = true;
     const qty = Math.max(1, Math.round(current.qty));
     add(take, next.sku, qty);
     add(back, current.sku, qty);
@@ -158,7 +164,7 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
   for (const [sku, qty] of back) net.set(sku, (net.get(sku) ?? 0) - qty);
   for (const [sku, qty] of net) if (qty === 0) net.delete(sku);
 
-  return { items: kept, net, note: notes.join(" · "), sized };
+  return { items: kept, net, note: notes.join(" · "), sized, unsized };
 }
 
 /**
@@ -191,6 +197,7 @@ export async function editOrderItems(input: {
     let net = new Map<string, number>();
     let notes: string[] = [];
     let sized = false;
+    let unsized = false;
     let removed: number[] = [];
     if (hasEdits || !shipFlow) {
       const edit = planOrderEdit(order, body);
@@ -198,6 +205,7 @@ export async function editOrderItems(input: {
       net = edit.net;
       notes = [edit.note];
       sized = edit.sized;
+      unsized = edit.unsized;
       removed = (body.removeBonus ?? []).map(Number);
     } else {
       const blocker = orderEditBlocker(order);
@@ -271,8 +279,9 @@ export async function editOrderItems(input: {
     const dropMarks = flow
       ? shipFlow?.to === "sizer" || (hasEdits && beforeDispatch)
       : beforeDispatch;
-    // Sin corrección de envío, el en curso solo se borra al poner la talla por primera vez.
-    const dropEnCurso = flow ? dropMarks : beforeDispatch && plan.sized;
+    // Sin corrección de envío, el en curso solo se borra al poner la talla por primera vez
+    // o al pasar un anillo a medidor.
+    const dropEnCurso = flow ? dropMarks : beforeDispatch && (plan.sized || unsized);
     const del = FieldValue.delete();
     // `update` (no `set` con merge): `shipments` se reemplaza entero y el tramo viejo desaparece.
     const patch: Record<string, unknown> = {

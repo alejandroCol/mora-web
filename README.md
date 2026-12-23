@@ -33,6 +33,10 @@ firebase deploy --only apphosting
 
 Las variables de Firebase están en `apphosting.yaml` y `.env.local` para desarrollo.
 
+## Super admin: cambiar talla por medidor
+
+En «Editar venta», una pieza vendida con talla ofrece «Cambiar talla por medidor» si el pedido está pagado y no tiene envío ni guía (tampoco orden de envío), y la pieza no es obsequio ni accesorio (`canSwapToSizer`, `src/commerce/shipments.ts`). Al guardar, la unidad vuelve al inventario, el precio no cambia y la venta queda como una compra con medidor.
+
 ## Super admin: Sueños
 
 Página `/superadmin/suenos` (grupo «Alcance» del menú). Modera y mide los relatos que la gente envía desde las apps. Detalle del backend (callables, modelo, topes): `app-backend/docs/suenos.md`.

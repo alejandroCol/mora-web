@@ -18,6 +18,7 @@ import type {
 import { courtesyKind, courtesyLabel } from "@/commerce/courtesy";
 import { isAccessoryLine } from "@/commerce/lines";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
+import { isExactOrderNumber, matchesOrderQuery } from "@/commerce/orderSearch";
 import { isPrivilegedRole } from "@/commerce/roles";
 import { voidSizerGuideAdvice, voidsSizerGuide } from "@/commerce/shipReclass";
 import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
@@ -31,6 +32,7 @@ import {
   isLocalDelivery,
   isLocalLeg,
   movingCarrierLabel,
+  orderStatusLabel,
   ringsGuideId,
   ringsTrackingNumber,
   sizerPending,
@@ -59,6 +61,9 @@ type FollowUpAction = "whatsapp" | "resend" | "manual" | "clear";
 type SortDir = "newest" | "oldest";
 type DateRange = "all" | "today" | "week" | "older";
 type FollowStatus = "all" | "delivered" | "in_transit";
+
+/** Cuántas tarjetas pinta una vista de lista antes de «Ver más». */
+const PAGE_SIZE = 60;
 
 const DATE_RANGES: { id: DateRange; label: string }[] = [
   { id: "all", label: "Cualquier fecha" },
@@ -155,13 +160,6 @@ function pipelineColumn(order: MoraOrder): PipelineColumn | null {
   return null;
 }
 
-/** El medidor ya viajó y la talla llegó: «Medidor en camino» ya no describe el pedido. */
-function statusLabel(order: MoraOrder) {
-  if (correctedMeterTraveling(order)) return "Medidor en camino";
-  if (order.status === "sizer_transit" && !orderNeedsSize(order.items)) return "Talla elegida";
-  return ORDER_STATUS_LABEL[order.status];
-}
-
 function ago(at: number) {
   const diff = Math.max(0, Date.now() - at);
   const hours = Math.round(diff / 3_600_000);
@@ -238,7 +236,10 @@ export function VentasBoard() {
   // `?pedido=<id>` (p. ej. desde el chat del CRM) abre ese pedido aunque no esté en la vista.
   const wanted = useSearchParams().get("pedido");
   const [orders, setOrders] = useState<MoraOrder[]>([]);
-  /** Ingresos históricos (ventas cobradas): no depende de la lista de 120 ni de los filtros. */
+  /** El listado llegó bien al menos una vez: solo entonces «vacío» quiere decir vacío. */
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  /** Ingresos históricos (ventas cobradas): no depende de los filtros. */
   const [revenue, setRevenue] = useState<number | null>(null);
   const [selected, setSelected] = useState<MoraOrder | null>(null);
   const [manual, setManual] = useState(false);
@@ -280,11 +281,17 @@ export function VentasBoard() {
   }, []);
 
   const load = useCallback(async () => {
-    const res = await authorizedFetch("/api/admin/orders");
-    const data = (await res.json()) as { ok: boolean; orders?: MoraOrder[]; revenue?: number | null };
-    if (data.ok) {
+    try {
+      const res = await authorizedFetch("/api/admin/orders");
+      const data = (await res.json()) as { ok: boolean; orders?: MoraOrder[]; revenue?: number | null };
+      if (!data.ok) return setLoadFailed(true);
       setOrders(data.orders ?? []);
       setRevenue(typeof data.revenue === "number" ? data.revenue : null);
+      setLoaded(true);
+      setLoadFailed(false);
+    } catch {
+      // Lo ya visible se queda; el aviso ofrece reintentar.
+      setLoadFailed(true);
     }
   }, [authorizedFetch]);
 
@@ -375,35 +382,33 @@ export function VentasBoard() {
     return { paid, transit, awaiting, needsSize, followUp, refunds };
   }, [orders]);
 
-  const sortable = tab !== "pipeline" && tab !== "gifts";
+  /** Con texto en el buscador se busca en todos los pedidos, sin importar pestaña ni filtros. */
+  const searching = tab !== "gifts" && query.trim() !== "";
+  const view: Tab = searching ? "all" : tab;
+  const sortable = view !== "pipeline" && view !== "gifts";
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const qDigits = q.replace(/\D/g, "");
     const list = orders.filter((order) => {
-      if (tab === "pipeline" && !["paid", "sizer_transit", "in_transit"].includes(order.status)) return false;
-      if (tab === "awaiting_payment" && order.status !== "awaiting_payment") return false;
-      if (tab === "delivered" && order.status !== "delivered") return false;
-      if (tab === "followup" && !needsFollowUp(order)) return false;
-      if (tab === "cancelled" && order.status !== "cancelled") return false;
-      if (tab === "followup" && followStatus !== "all" && order.status !== followStatus) return false;
-      if (sortable && !inRange(orderDate(order, tab), dateRange)) return false;
-      if (!q) return true;
-      return (
-        order.orderNumber.toLowerCase().includes(q) ||
-        order.customer.firstName.toLowerCase().includes(q) ||
-        order.customer.lastName.toLowerCase().includes(q) ||
-        order.customer.email.toLowerCase().includes(q) ||
-        order.customer.phone.includes(q) ||
-        (qDigits.length >= 4 && (order.customer.documentNumber ?? "").replace(/\D/g, "").includes(qDigits)) ||
-        (order.shipping.trackingNumber ?? "").toLowerCase().includes(q) ||
-        orderGuides(order).some((guide) => guide.number.toLowerCase().includes(q))
-      );
+      if (searching) return matchesOrderQuery(order, query);
+      if (view === "pipeline" && !["paid", "sizer_transit", "in_transit"].includes(order.status)) return false;
+      if (view === "awaiting_payment" && order.status !== "awaiting_payment") return false;
+      if (view === "delivered" && order.status !== "delivered") return false;
+      if (view === "followup" && !needsFollowUp(order)) return false;
+      if (view === "cancelled" && order.status !== "cancelled") return false;
+      if (view === "followup" && followStatus !== "all" && order.status !== followStatus) return false;
+      return !sortable || inRange(orderDate(order, view), dateRange);
     });
     if (!sortable) return list;
     const sign = sortDir === "newest" ? -1 : 1;
-    return list.sort((a, b) => sign * (orderDate(a, tab) - orderDate(b, tab)));
-  }, [orders, query, tab, sortable, sortDir, dateRange, followStatus]);
+    // Quien escribe el número de un pedido lo quiere de primero, antes que las coincidencias parciales.
+    const exact = (order: MoraOrder) => Number(searching && isExactOrderNumber(order, query));
+    return list.sort((a, b) => exact(b) - exact(a) || sign * (orderDate(a, view) - orderDate(b, view)));
+  }, [orders, query, searching, view, sortable, sortDir, dateRange, followStatus]);
+
+  // Cambiar de pestaña, búsqueda o filtros vuelve a la primera tanda.
+  const pageKey = [tab, query.trim(), sortDir, dateRange, followStatus].join("|");
+  const [page, setPage] = useState({ key: pageKey, size: PAGE_SIZE });
+  if (page.key !== pageKey) setPage({ key: pageKey, size: PAGE_SIZE });
 
   // La respuesta de una acción puede ser más nueva que la lista mientras recarga.
   const selectedFresh = useMemo(() => {
@@ -941,7 +946,10 @@ export function VentasBoard() {
       {stats.refunds > 0 ? (
         <button
           type="button"
-          onClick={() => setTab("cancelled")}
+          onClick={() => {
+            setQuery("");
+            setTab("cancelled");
+          }}
           className="rounded-2xl border border-amber-200/40 bg-amber-50 px-4 py-3 text-left text-[13px] text-amber-950"
         >
           {stats.refunds === 1
@@ -961,9 +969,12 @@ export function VentasBoard() {
           <button
             key={item.id}
             type="button"
-            onClick={() => setTab(item.id)}
+            onClick={() => {
+              if (item.id !== "gifts") setQuery("");
+              setTab(item.id);
+            }}
             className={`rounded-full px-3 py-1.5 text-[12px] ${
-              tab === item.id ? "bg-[#1d1d1f] text-white" : "bg-white/8 text-white/55"
+              !searching && tab === item.id ? "bg-[#1d1d1f] text-white" : "bg-white/8 text-white/55"
             }`}
           >
             {item.label}
@@ -990,19 +1001,21 @@ export function VentasBoard() {
             <option value="newest">Más recientes primero</option>
             <option value="oldest">Más antiguos primero</option>
           </select>
-          <select
-            value={dateRange}
-            onChange={(event) => setDateRange(event.target.value as DateRange)}
-            aria-label="Filtrar por fecha"
-            className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white/80 outline-none"
-          >
-            {DATE_RANGES.map((range) => (
-              <option key={range.id} value={range.id}>
-                {range.label}
-              </option>
-            ))}
-          </select>
-          {tab === "followup"
+          {searching ? null : (
+            <select
+              value={dateRange}
+              onChange={(event) => setDateRange(event.target.value as DateRange)}
+              aria-label="Filtrar por fecha"
+              className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white/80 outline-none"
+            >
+              {DATE_RANGES.map((range) => (
+                <option key={range.id} value={range.id}>
+                  {range.label}
+                </option>
+              ))}
+            </select>
+          )}
+          {view === "followup"
             ? FOLLOW_STATUSES.map((item) => (
                 <button
                   key={item.id}
@@ -1017,10 +1030,13 @@ export function VentasBoard() {
                 </button>
               ))
             : null}
-          <span className="text-[12px] text-white/40">
-            {filtered.length === 1 ? "1 pedido" : `${filtered.length} pedidos`}
-          </span>
-          {sortDir !== "newest" || dateRange !== "all" || followStatus !== "all" ? (
+          {loaded ? (
+            <span className="text-[12px] text-white/40">
+              {filtered.length === 1 ? "1 pedido" : `${filtered.length} pedidos`}
+              {searching ? " · buscando en todos" : ""}
+            </span>
+          ) : null}
+          {!searching && (sortDir !== "newest" || dateRange !== "all" || followStatus !== "all") ? (
             <button
               type="button"
               onClick={() => {
@@ -1036,9 +1052,25 @@ export function VentasBoard() {
         </div>
       ) : null}
 
+      {loadFailed && tab !== "gifts" ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-3 text-[13px] text-red-900">
+          <span>No se pudieron cargar las ventas.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadFailed(false);
+              void load();
+            }}
+            className="underline"
+          >
+            Reintentar
+          </button>
+        </div>
+      ) : null}
+
       {tab === "gifts" ? (
         <GiftsPanel gifts={gifts} query={query} onNew={() => setGiftOpen(true)} onVoid={voidGift} />
-      ) : tab === "pipeline" ? (
+      ) : view === "pipeline" ? (
         <div className="grid gap-4 xl:grid-cols-2">
           {PIPELINE.map((column) => {
             const list = filtered.filter((order) => pipelineColumn(order) === column.id);
@@ -1052,13 +1084,15 @@ export function VentasBoard() {
                     </h2>
                     <p className="mt-0.5 text-[12px] text-[var(--admin-muted)]">{column.hint}</p>
                   </div>
-                  <span className="text-[12px] text-[var(--admin-muted)]">{list.length}</span>
+                  <span className="text-[12px] text-[var(--admin-muted)]">{loaded ? list.length : ""}</span>
                 </div>
                 <ul className="mt-3 space-y-2">
                   {list.length === 0 ? (
-                    <li className="rounded-2xl bg-[var(--admin-field)] px-4 py-6 text-[13px] text-[var(--admin-muted)]">
-                      Vacío
-                    </li>
+                    !loaded && loadFailed ? null : (
+                      <li className="rounded-2xl bg-[var(--admin-field)] px-4 py-6 text-[13px] text-[var(--admin-muted)]">
+                        {loaded ? "Vacío" : "Cargando ventas…"}
+                      </li>
+                    )
                   ) : (
                     list.map((order) => (
                       <OrderCard
@@ -1086,15 +1120,17 @@ export function VentasBoard() {
       ) : (
         <ul className="space-y-2">
           {filtered.length === 0 ? (
-            <li className="rounded-[1.25rem] bg-white px-5 py-8 text-[14px] text-[var(--admin-muted)] shadow-[var(--admin-shadow)]">
-              Nada en esta vista.
-            </li>
+            !loaded && loadFailed ? null : (
+              <li className="rounded-[1.25rem] bg-white px-5 py-8 text-[14px] text-[var(--admin-muted)] shadow-[var(--admin-shadow)]">
+                {!loaded ? "Cargando ventas…" : searching ? "Ningún pedido coincide con la búsqueda." : "Nada en esta vista."}
+              </li>
+            )
           ) : (
-            filtered.map((order) => (
+            filtered.slice(0, page.size).map((order) => (
               <OrderCard
                 key={order.id}
                 order={order}
-                when={orderDateLabel(order, tab)}
+                when={orderDateLabel(order, view)}
                 busy={busy}
                 onOpen={() => {
                   setSelected(order);
@@ -1109,6 +1145,17 @@ export function VentasBoard() {
               />
             ))
           )}
+          {filtered.length > page.size ? (
+            <li className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setPage({ key: pageKey, size: page.size + PAGE_SIZE })}
+                className="h-10 rounded-full bg-white/8 px-5 text-[13px] text-white/55"
+              >
+                Ver más
+              </button>
+            </li>
+          ) : null}
         </ul>
       )}
 
@@ -2277,7 +2324,7 @@ function OrderCard({
         </button>
           <div className="flex flex-col items-end gap-2">
             <p className="text-[15px] font-medium">{formatMoney(order.totals.total)}</p>
-            <p className="text-[11px] text-[var(--admin-muted)]">{statusLabel(order)}</p>
+            <p className="text-[11px] text-[var(--admin-muted)]">{orderStatusLabel(order)}</p>
             {canAlistar(order) && !order.alistar ? (
               <button
                 type="button"
@@ -3009,7 +3056,7 @@ function OrderDrawer({
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
             {courtesyLabel(order) ? `${courtesyLabel(order)} · ` : ""}
-            {statusLabel(order)}
+            {orderStatusLabel(order)}
           </p>
           {drawerCarrier ? <CarrierTag label={drawerCarrier} /> : null}
         </div>

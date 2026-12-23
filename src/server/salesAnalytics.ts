@@ -33,15 +33,6 @@ function ringsOf(order: MoraOrder): AnalyticsRing[] {
   return out;
 }
 
-/** Ingresos históricos: suma de todas las ventas cobradas (sin cortesías), sin límite de pedidos. */
-export async function loadSoldRevenue(): Promise<number> {
-  const snap = await adminDb().collection(COLLECTIONS.orders).where("status", "in", SOLD_STATUSES).get();
-  return snap.docs
-    .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<MoraOrder, "id">) }) as MoraOrder)
-    .filter(isSale)
-    .reduce((sum, order) => sum + saleTotal(order), 0);
-}
-
 export async function loadSalesAnalytics(withExpenses: boolean): Promise<SalesAnalyticsPayload> {
   const [snap, expenses, categories] = await Promise.all([
     adminDb().collection(COLLECTIONS.orders).where("status", "in", SOLD_STATUSES).get(),

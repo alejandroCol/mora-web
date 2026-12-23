@@ -22,6 +22,11 @@ export function saleTotal(order: SaleOrder): number {
   return Math.max(0, Number(order.totals?.total) || 0);
 }
 
+/** Ingresos: suma de las ventas cobradas. */
+export function soldRevenue(orders: SaleOrder[]): number {
+  return orders.filter(isSale).reduce((sum, order) => sum + saleTotal(order), 0);
+}
+
 export type AnalyticsRing = {
   /** Modelo, acabado, talla (0 = aún con medidor), unidades. */
   m: ModelId;

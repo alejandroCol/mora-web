@@ -1144,12 +1144,10 @@ export async function getOrderByNumber(orderNumber: string) {
   return serializeOrder(snap.docs[0].id, snap.docs[0].data());
 }
 
-export async function listOrders(limit = 80) {
-  const snap = await adminDb()
-    .collection(COLLECTIONS.orders)
-    .orderBy("createdAt", "desc")
-    .limit(limit)
-    .get();
+/** Pedidos del más nuevo al más viejo; sin `limit`, todos. */
+export async function listOrders(limit?: number) {
+  const query = adminDb().collection(COLLECTIONS.orders).orderBy("createdAt", "desc");
+  const snap = await (limit ? query.limit(limit) : query).get();
   return snap.docs.map((doc) => serializeOrder(doc.id, doc.data()));
 }
 

@@ -1,21 +1,15 @@
 import type { ManualSaleRequest } from "@/commerce/manualSale";
+import { soldRevenue } from "@/commerce/salesAnalytics";
 import { requestOrigin } from "@/payments";
 import { jsonError, requirePermission } from "@/server/adminAuth";
 import { createManualSale } from "@/server/manualSale";
 import { listOrders } from "@/server/orders";
-import { loadSoldRevenue } from "@/server/salesAnalytics";
 
 export async function GET(request: Request) {
   try {
     await requirePermission(request, "sales");
-    const [orders, revenue] = await Promise.all([
-      listOrders(120),
-      loadSoldRevenue().catch((error: unknown) => {
-        console.error("[ventas ingresos]", error);
-        return null;
-      }),
-    ]);
-    return Response.json({ ok: true, orders, revenue });
+    const orders = await listOrders();
+    return Response.json({ ok: true, orders, revenue: soldRevenue(orders) });
   } catch (error) {
     return jsonError(error);
   }

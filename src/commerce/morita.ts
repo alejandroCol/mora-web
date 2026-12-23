@@ -1,8 +1,27 @@
 /** Morita: asistente del super admin. Tipos compartidos entre servidor y pantalla. */
 
-export type MoritaMessage = { role: "user" | "assistant"; content: string };
+/** Venta que Morita encontró: se pinta en pantalla y nunca va al modelo. */
+export type MoritaOrderCard = {
+  id: string;
+  number: string;
+  createdAt: number;
+  status: string;
+  pieces: string[];
+  total: number;
+  name: string;
+  /** Cédula, teléfono y dirección no se guardan en el navegador: faltan al recargar. */
+  document?: string;
+  phone?: string;
+  city?: string;
+  address?: string;
+  guides: { title: string; number: string; carrier?: string }[];
+};
 
-export type MoritaChatReply = { ok: true; reply: string; queries: number } | { ok: false; error: string };
+export type MoritaMessage = { role: "user" | "assistant"; content: string; orders?: MoritaOrderCard[] };
+
+export type MoritaChatReply =
+  | { ok: true; reply: string; queries: number; orders: MoritaOrderCard[] }
+  | { ok: false; error: string };
 
 /** Plantillas de Meta ya aprobadas (las de «Retomar compra»). */
 export type MoritaChatState = "pending" | "sent" | "sold" | "recent" | "missing";

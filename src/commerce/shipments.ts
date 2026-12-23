@@ -1,3 +1,4 @@
+import { ORDER_STATUS_LABEL } from "./labels";
 import { isAccessoryLine } from "./lines";
 import type { MoraOrder, OrderItem, OrderStatus, ShipmentKind, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
@@ -98,6 +99,13 @@ export function correctedMeterTraveling(order: MoraOrder) {
     sizer?.status !== "delivered" &&
     !orderNeedsSize(order.items)
   );
+}
+
+/** Estado como lo lee el equipo: si el medidor ya viajó y la talla llegó, «Medidor en camino» ya no lo describe. */
+export function orderStatusLabel(order: MoraOrder) {
+  if (correctedMeterTraveling(order)) return "Medidor en camino";
+  if (order.status === "sizer_transit" && !orderNeedsSize(order.items)) return "Talla elegida";
+  return ORDER_STATUS_LABEL[order.status];
 }
 
 /** El medidor ya tuvo guía o viaje: `order.shipping` puede traer su transportadora. */

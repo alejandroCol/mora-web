@@ -1,13 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { MoritaMessage } from "@/commerce/morita";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import type { MoritaChatReply, MoritaMessage } from "@/commerce/morita";
 import { useAdminAuth } from "../AdminAuth";
+import { MoritaOrderCard } from "./MoritaOrderCard";
 
 type Chat = { id: string; title: string; at: number; messages: MoritaMessage[] };
 
 const STORE = "morita-chats-v1";
 const SUGGESTIONS = ["¿Cuánto vendimos esta semana?", "Ventas por modelo este mes", "¿Cuántos carritos abandonados hay hoy?"];
+
+/** Lo que se guarda en el navegador: las tarjetas van sin cédula, teléfono ni dirección. */
+function storable(chats: Chat[]): Chat[] {
+  return chats.slice(0, 40).map((chat) => ({
+    ...chat,
+    messages: chat.messages.map((message) =>
+      message.orders
+        ? { ...message, orders: message.orders.map((order) => ({ ...order, document: undefined, phone: undefined, address: undefined })) }
+        : message,
+    ),
+  }));
+}
 
 function newChat(): Chat {
   return { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, title: "Chat nuevo", at: Date.now(), messages: [] };
@@ -46,7 +59,7 @@ export function MoritaChat() {
   useEffect(() => {
     if (!ready) return;
     try {
-      window.localStorage.setItem(STORE, JSON.stringify(chats.slice(0, 40)));
+      window.localStorage.setItem(STORE, JSON.stringify(storable(chats)));
     } catch {
       /* sin espacio: la conversación sigue en pantalla */
     }
@@ -107,11 +120,11 @@ export function MoritaChat() {
       const res = await authorizedFetch("/api/admin/morita/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history }),
+        body: JSON.stringify({ messages: history.map(({ role, content }) => ({ role, content })) }),
       });
-      const data = (await res.json()) as { ok: boolean; reply?: string; error?: string };
-      if (!data.ok || !data.reply) throw new Error(data.error || "Morita no pudo responder.");
-      patch([...history, { role: "assistant", content: data.reply }]);
+      const data = (await res.json()) as MoritaChatReply;
+      if (!data.ok) throw new Error(data.error || "Morita no pudo responder.");
+      patch([...history, { role: "assistant", content: data.reply, orders: data.orders }]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Morita no pudo responder.");
     } finally {
@@ -231,16 +244,18 @@ export function MoritaChat() {
           ) : (
             <div className="mx-auto flex max-w-2xl flex-col gap-4">
               {active?.messages.map((m, i) => (
-                <div
-                  key={i}
-                  className={`whitespace-pre-wrap text-[15px] leading-6 ${
-                    m.role === "user"
-                      ? "max-w-[85%] self-end rounded-3xl bg-black/[0.06] px-4 py-2.5"
-                      : "self-start"
-                  }`}
-                >
-                  {m.content.replace(/\*\*/g, "")}
-                </div>
+                <Fragment key={i}>
+                  <div
+                    className={`whitespace-pre-wrap text-[15px] leading-6 ${
+                      m.role === "user"
+                        ? "max-w-[85%] self-end rounded-3xl bg-black/[0.06] px-4 py-2.5"
+                        : "self-start"
+                    }`}
+                  >
+                    {m.content.replace(/\*\*/g, "")}
+                  </div>
+                  {m.orders?.map((order) => <MoritaOrderCard key={order.id} order={order} />)}
+                </Fragment>
               ))}
               {busy ? <p className="text-[14px] text-[var(--admin-muted)]">Consultando…</p> : null}
               {error ? <p className="text-[13px] text-[var(--admin-danger)]">{error}</p> : null}

@@ -1,6 +1,8 @@
+import type { MoritaOrderCard } from "@/commerce/morita";
 import { roleHasPermission, type StaffPermission, type StaffRole } from "@/commerce/roles";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { loadSalesAnalytics } from "@/server/salesAnalytics";
+import { buscarVenta } from "./findOrder";
 import type { ToolDef } from "./llm";
 
 /**
@@ -29,6 +31,9 @@ const READABLE: Record<string, StaffPermission> = {
   instagramAutomations: "growth",
 };
 
+/** Aquí el id del documento es el teléfono del chat: no sale hacia la IA. */
+const PHONE_ID_COLLECTIONS = new Set(["whatsappConversations"]);
+
 const OPS = ["==", "!=", "<", "<=", ">", ">=", "in", "array-contains"] as const;
 type Op = (typeof OPS)[number];
 type Filter = { field: string; op: Op; value: unknown };
@@ -37,7 +42,7 @@ const MAX_DOCS = 40;
 const MAX_RESULT_CHARS = 7000;
 const SECRET_KEY = /token|secret|password|authorization|apikey|api_key|credential/i;
 /** Datos de contacto: no salen hacia la IA (el super admin los ve en el panel). */
-const PERSONAL_KEY = /email|phone|tel(efono)?$|whatsapp$|address|direcc|document|cedula|\bnit\b|barrio|waid|waUserId|igUserId|customer|buyer|cliente/i;
+const PERSONAL_KEY = /email|phone|tel(efono)?$|whatsapp$|address|direcc|document|cedula|\bnit\b|barrio|waid|waUserId|igUserId|conversationId|referencia|customer|buyer|cliente/i;
 
 /** Quita secretos y recorta textos largos: lo que sale va al modelo y cuesta tokens. */
 function clean(value: unknown, depth = 0): unknown {
@@ -142,6 +147,21 @@ const RAW_TOOLS: { name: string; description: string; input_schema: Record<strin
     },
   },
   {
+    name: "buscar_venta",
+    description:
+      "Busca UNA venta concreta en todos los pedidos (pagados o no). Úsalo en vez de consultar. El detalle completo con datos del cliente sale en una tarjeta en pantalla.",
+    input_schema: {
+      type: "object",
+      properties: {
+        texto: {
+          type: "string",
+          description: "Solo el dato: número de venta, cédula, nombre, teléfono o guía. Mínimo 3 caracteres.",
+        },
+      },
+      required: ["texto"],
+    },
+  },
+  {
     name: "ventas",
     description:
       "Resumen de ventas cobradas (sin cortesías), ya calculado: unidades, pedidos e ingresos COP. Úsalo para cualquier pregunta de ventas en vez de leer orders. SIEMPRE pasa periodo (o desde/hasta): sin rango devuelve todo el historial. La respuesta trae el rango usado.",
@@ -178,7 +198,13 @@ async function consultar(input: Record<string, unknown>, role: StaffRole) {
   const fields = Array.isArray(input.fields) ? input.fields.map(String) : undefined;
   return {
     n: snap.size,
-    docs: snap.docs.map((doc) => ({ id: doc.id, ...(clean(pick(doc.data(), fields)) as object) })),
+    docs: snap.docs.map((doc) => {
+      const data = clean(pick(doc.data(), fields)) as Record<string, unknown>;
+      if (!PHONE_ID_COLLECTIONS.has(collection)) return { id: doc.id, ...data };
+      // El documento puede repetir el teléfono en su propio campo `id`.
+      delete data.id;
+      return data;
+    }),
   };
 }
 
@@ -262,12 +288,18 @@ async function ventas(input: Record<string, unknown>, role: StaffRole) {
   return { rango, nota: `aero=Mora Pro, titan=Mora Ultra. Con modelo/acabado/talla, pedidos y cop se repiten entre grupos si un pedido mezcla varios: no sumes grupos, usa sin agrupar para el total.${all.length > 60 ? " Se muestran los últimos 60 grupos." : ""}`, grupos: Object.fromEntries(rows) };
 }
 
-/** Ejecuta una herramienta y devuelve texto compacto para el modelo. Nunca escribe. */
-export async function runMoritaTool(name: string, input: Record<string, unknown>, role: StaffRole): Promise<string> {
+/** Ejecuta una herramienta y devuelve texto compacto para el modelo. Las ventas halladas se suman a `cards`. Nunca escribe. */
+export async function runMoritaTool(
+  name: string,
+  input: Record<string, unknown>,
+  role: StaffRole,
+  cards: Map<string, MoritaOrderCard>,
+): Promise<string> {
   let result: unknown;
   if (name === "consultar") result = await consultar(input, role);
   else if (name === "contar") result = await contar(input, role);
   else if (name === "ventas") result = await ventas(input, role);
+  else if (name === "buscar_venta") result = await buscarVenta(input, role, cards);
   else throw new Error("Herramienta desconocida.");
   const text = JSON.stringify(result);
   return text.length > MAX_RESULT_CHARS

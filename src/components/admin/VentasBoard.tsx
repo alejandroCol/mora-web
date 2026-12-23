@@ -81,6 +81,11 @@ function orderDate(order: MoraOrder, tab: Tab) {
   return order.createdAt;
 }
 
+/** «Por despachar»: recién creado o con la talla recién puesta va de primero. */
+function readySince(order: MoraOrder) {
+  return Math.max(order.createdAt, ...order.items.map((item) => item.sizedAt ?? 0));
+}
+
 function orderDateLabel(order: MoraOrder, tab: Tab) {
   const when = ago(orderDate(order, tab));
   if (tab === "followup") return `${order.status === "delivered" ? "Entregado" : "Salió"} ${when}`;
@@ -1037,6 +1042,7 @@ export function VentasBoard() {
         <div className="grid gap-4 xl:grid-cols-2">
           {PIPELINE.map((column) => {
             const list = filtered.filter((order) => pipelineColumn(order) === column.id);
+            if (column.id === "ready") list.sort((a, b) => readySince(b) - readySince(a));
             return (
               <section key={column.id} className="ventas-column">
                 <div className="flex items-baseline justify-between px-1">

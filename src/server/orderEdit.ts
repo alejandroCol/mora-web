@@ -102,6 +102,9 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
     if (ring && next.size && isSizePending(current)) {
       next = { ...next, sizedAt: Date.now() };
       sized = true;
+    } else if (ring && current.sizedAt && !isSizePending(current) && !isSizePending(next)) {
+      // Cambiar de talla o de pieza no borra cuándo se eligió: el pedido no baja en «Por despachar».
+      next = { ...next, sizedAt: current.sizedAt };
     }
     if (ring && !next.sku && !isSizePending(next)) fail("Elige la talla del anillo nuevo.");
     const same = next.sku

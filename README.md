@@ -42,7 +42,7 @@ Al poner la talla desde el admin en un pedido con guía de medidor sin enviar, l
 
 ## Super admin: listado de ventas
 
-La tarjeta de cada venta muestra sus observaciones internas (`notes`), recortadas a 3 líneas.
+La tarjeta de cada venta muestra sus observaciones internas (`notes`), recortadas a 3 líneas. «Por despachar» se ordena por cuándo entró el pedido a la cola (creación o talla puesta, lo más reciente primero).
 
 ## Super admin: Sueños
 

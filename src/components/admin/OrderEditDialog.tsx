@@ -11,7 +11,7 @@ import {
   type ShipFlowRequest,
 } from "@/commerce/orderEdit";
 import { canSwapToSizer, legFromShipping, ringsTrackingNumber } from "@/commerce/shipments";
-import { reclassifiesToRings } from "@/commerce/shipReclass";
+import { voidSizerGuideAdvice, voidsSizerGuide } from "@/commerce/shipReclass";
 import { isAccessoryLine, lineSwatch, lineUnitPrice } from "@/commerce/lines";
 import { commerceLineLabel, isSizePending, orderHasSizer, PENDING_SIZE } from "@/commerce/sizing";
 import { availableUnits, cartLineKey, stockSku } from "@/commerce/sku";
@@ -63,7 +63,7 @@ function sizerLine(item: OrderItem): CartLine {
   };
 }
 
-/** Aviso cuando la guía de un tramo se reutiliza para el otro (corregir envío o cambio de pieza con talla). */
+/** Aviso cuando «Corregir el envío» reutiliza la guía de un tramo para el otro. */
 function ReuseGuideNote({ tracking }: { tracking: string }) {
   return (
     <p className="sale-note oe-ship-warn">
@@ -217,8 +217,8 @@ export function OrderEditDialog({
     flow === "sizer"
       ? !reuseTracking && !(effectiveTarget === "paid" && reuseGuide)
       : flow === "rings" && effectiveTarget !== "paid" && !reuseTracking;
-  /** El cambio de pieza de este borrador pone talla y la guía del medidor pasa a los anillos. */
-  const swapReusesGuide = useMemo(() => {
+  /** El cambio de pieza de este borrador pone talla y la guía del medidor se descarta. */
+  const swapVoidsGuide = useMemo(() => {
     if (flow !== null) return false;
     const entries = Object.entries(swaps).filter(([raw]) => !removing.includes(Number(raw)));
     const sizedNow = entries.some(([raw, line]) => {
@@ -230,7 +230,7 @@ export function OrderEditDialog({
       const line = swaps[index];
       return [line ? { ...item, size: line.size, sizing: line.sizing } : item];
     });
-    return reclassifiesToRings(order, nextItems, sizedNow);
+    return voidsSizerGuide(order, nextItems, sizedNow);
   }, [flow, order, removing, swaps]);
   /** Anillos que aún no tienen talla (contando los cambios de pieza del borrador). */
   const flowUnsized =
@@ -490,8 +490,10 @@ export function OrderEditDialog({
                 {order.alistar || order.enCurso ? " Se quitan Alistado y Sigue en curso." : ""}
               </p>
             ) : null}
-            {swapReusesGuide ? (
-              <ReuseGuideNote tracking={sizerLeg?.trackingNumber?.trim() || ""} />
+            {swapVoidsGuide ? (
+              <p className="sale-note oe-ship-warn" role="status">
+                Con esta talla, {voidSizerGuideAdvice(order)}.
+              </p>
             ) : null}
           </section>
 

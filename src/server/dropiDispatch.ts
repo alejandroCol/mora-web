@@ -1,5 +1,6 @@
 import { isAccessoryLine } from "@/commerce/lines";
 import { trackedKind } from "@/commerce/shipments";
+import { orderHasSizer } from "@/commerce/sizing";
 import type { MoraOrder } from "@/commerce/types";
 import {
   createDropiOrder,
@@ -48,10 +49,13 @@ function ringPieces(order: MoraOrder) {
 /**
  * Dropi no acepta dos órdenes con la misma referencia de tienda. Los medidores viejos
  * salieron con el número de pedido a secas, así que los anillos de esos pedidos llevan sufijo.
+ * Un medidor nuevo tras descartar otro va numerado.
  */
 function shopOrderId(order: MoraOrder, kind: "sizer" | "rings") {
-  if (kind === "sizer") return `${order.orderNumber}-MEDIDOR`;
-  return order.shipments?.sizer?.dropiOrderId ? `${order.orderNumber}-ANILLOS` : order.orderNumber;
+  const voided = order.meta?.sizerGuidesVoided ?? 0;
+  if (kind === "sizer") return `${order.orderNumber}-MEDIDOR${voided ? `-${voided + 1}` : ""}`;
+  const hadSizer = orderHasSizer(order.items) || order.shipments?.sizer?.dropiOrderId || voided;
+  return hadSizer ? `${order.orderNumber}-ANILLOS` : order.orderNumber;
 }
 
 function declaredValue(order: MoraOrder, kind: "sizer" | "rings") {

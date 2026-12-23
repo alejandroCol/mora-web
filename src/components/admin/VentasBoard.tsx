@@ -19,6 +19,7 @@ import { courtesyKind, courtesyLabel } from "@/commerce/courtesy";
 import { isAccessoryLine } from "@/commerce/lines";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { isPrivilegedRole } from "@/commerce/roles";
+import { voidSizerGuideAdvice, voidsSizerGuide } from "@/commerce/shipReclass";
 import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import {
   awaitsDispatch,
@@ -32,7 +33,6 @@ import {
   movingCarrierLabel,
   ringsGuideId,
   ringsTrackingNumber,
-  sizerHasGuide,
   sizerPending,
   sizerSent,
   trackedKind,
@@ -761,7 +761,14 @@ export function VentasBoard() {
   }
 
   function askSize(order: MoraOrder, sizes: { index: number; size: number }[]) {
-    askSure(order, "¿Guardar la talla?", "El pedido sigue con esa talla.", "Sí, guardar", () => saveSizes(order, sizes));
+    const next = order.items.map((item, index) => ({
+      ...item,
+      size: sizes.find((entry) => entry.index === index)?.size ?? item.size,
+    }));
+    const body = voidsSizerGuide(order, next, true)
+      ? `Con esta talla, ${voidSizerGuideAdvice(order)}.`
+      : "El pedido sigue con esa talla.";
+    askSure(order, "¿Guardar la talla?", body, "Sí, guardar", () => saveSizes(order, sizes));
   }
 
   /** Abre otro pedido en el cajón (la garantía o su venta original). */
@@ -2364,15 +2371,21 @@ function SizePicker({
   if (lines.length === 0) return null;
   const complete = lines.every(({ index }) => picks[index]);
   const skipsSizer = !sizerSent(order);
+  // El aviso va antes de elegir: cuenta como si cada talla pendiente ya estuviera puesta.
+  const voidsGuide = voidsSizerGuide(
+    order,
+    order.items.map((item) => (isSizePending(item) ? { ...item, size: 1 } : item)),
+    true,
+  );
   return (
     <div className="order-manual">
       <p className="order-manual-label">
         ¿Ya sabes la talla? Ponla tú
-        {skipsSizer
-          ? sizerHasGuide(order) && order.status === "paid"
-            ? " y la guía del medidor pasa a los anillos."
-            : " y el pedido sigue sin enviar el medidor."
-          : " y siguen los anillos."}
+        {voidsGuide
+          ? ` y ${voidSizerGuideAdvice(order)}.`
+          : skipsSizer
+            ? " y el pedido sigue sin enviar el medidor."
+            : " y siguen los anillos."}
       </p>
       {lines.map(({ item, index }) => (
         <div key={item.key} className="order-manual-row">

@@ -8,7 +8,7 @@ import {
 } from "@/commerce/orderEdit";
 import { COLLECTIONS } from "@/commerce/paths";
 import { planShipFlow } from "@/commerce/shipFlow";
-import { RECLASS_TO_RINGS_NOTE, reclassifiesToRings } from "@/commerce/shipReclass";
+import { voidSizerGuide, voidsSizerGuide } from "@/commerce/shipReclass";
 import { canSwapToSizer, sizerSent } from "@/commerce/shipments";
 import { commerceLineLabel, isSizePending, orderHasSizer } from "@/commerce/sizing";
 import {
@@ -24,7 +24,7 @@ import type { FinishId, ModelId } from "@/lib/catalog";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { inventoryRef, seedInventoryIfNeeded } from "./inventory";
 import { ensurePricing } from "./pricing";
-import { serializeOrder } from "./orders";
+import { serializeOrder, sizerVoidWrite } from "./orders";
 
 type Actor = { uid: string; name?: string };
 
@@ -213,11 +213,13 @@ export async function editOrderItems(input: {
     }
 
     // Sin `shipFlow` explícito: si la talla llega a un pedido con guía de medidor que aún no salió,
-    // esa guía pasa a los anillos (el tramo del medidor desaparece). Si viene `shipFlow`, manda ese.
-    const toRings = !shipFlow && reclassifiesToRings(order, items, sized);
-    const flow = toRings
-      ? planShipFlow({ ...order, items }, { to: "rings", target: "paid" }, now, orderHasSizer(order.items))
-      : shipFlow
+    // esa guía se descarta. Si viene `shipFlow`, manda ese.
+    const voided = !shipFlow && voidsSizerGuide(order, items, sized) ? voidSizerGuide(order, items) : null;
+    if (voided) {
+      items = voided.items;
+      notes.push(voided.note);
+    }
+    const flow = shipFlow
       ? planShipFlow(
           { ...order, items },
           {
@@ -236,7 +238,7 @@ export async function editOrderItems(input: {
       : null;
     if (flow) {
       items = flow.items;
-      notes.push(toRings ? RECLASS_TO_RINGS_NOTE : flow.note);
+      notes.push(flow.note);
       sized = sized || flow.sized;
       for (const [sku, qty] of flow.net) net.set(sku, (net.get(sku) ?? 0) + qty);
       for (const [sku, qty] of net) if (qty === 0) net.delete(sku);
@@ -303,9 +305,10 @@ export async function editOrderItems(input: {
       patch.deliveredAt = flow.deliveredAt === null ? del : flow.deliveredAt;
       for (const key of flow.clearEmails) patch[`emails.${key}`] = del;
     }
-    tx.update(ref, patch);
+    const voidWrite = voided ? sizerVoidWrite(order, voided) : null;
+    tx.update(ref, { ...patch, ...voidWrite?.patch });
 
-    const next: MoraOrder = { ...order, items: plan.items, timeline, updatedAt: now };
+    const next: MoraOrder = { ...order, ...voidWrite?.next, items: plan.items, timeline, updatedAt: now };
     if (dropMarks) delete next.alistar;
     if (dropEnCurso) delete next.enCurso;
     if (flow) {

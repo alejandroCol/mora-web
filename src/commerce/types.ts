@@ -342,6 +342,8 @@ export type MoraOrder = {
      * la transportadora de `shipping` en «por despachar» mientras los anillos no tengan guía.
      */
     shipCorrected?: boolean;
+    /** Guías de medidor descartadas al poner la talla. Numera las órdenes nuevas en Dropi. */
+    sizerGuidesVoided?: number;
   };
   conversationId?: string;
   followUp?: OrderFollowUp;

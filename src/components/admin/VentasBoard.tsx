@@ -2211,6 +2211,7 @@ function OrderCard({
   const ringsGuide = ringsGuideId(order);
   // La del tramo más reciente: con medidor, `order.shipping` puede traer la del medidor.
   const latestGuide = orderGuides(order).at(-1);
+  const notes = order.notes?.trim();
   return (
     <li className="ventas-row">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2253,6 +2254,12 @@ function OrderCard({
                 {enCurso ? <EnCursoTag at={enCurso.at} /> : null}
                 {order.followUp ? <FollowUpTag /> : null}
               </p>
+            ) : null}
+            {notes ? (
+              <span className="order-card-notes">
+                <span className="order-card-notes-label">Observaciones</span>
+                <span className="order-card-notes-text">{notes}</span>
+              </span>
             ) : null}
         </button>
           <div className="flex flex-col items-end gap-2">

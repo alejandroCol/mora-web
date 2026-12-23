@@ -3034,6 +3034,31 @@ a.crm-ad-card.is-compact:hover {
   color: var(--admin-danger);
 }
 
+/* Observación en la tarjeta del listado. */
+.order-card-notes {
+  display: block;
+  margin-top: 0.5rem;
+  border-left: 2px solid var(--admin-line);
+  padding-left: 0.6rem;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.order-card-notes-label {
+  display: block;
+  font-size: 11px;
+  color: var(--admin-muted);
+}
+
+.order-card-notes-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .order-logistics-tag {
   display: inline-flex;
   align-items: center;

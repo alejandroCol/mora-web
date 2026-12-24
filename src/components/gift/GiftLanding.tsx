@@ -150,7 +150,7 @@ export function GiftLanding({ delivered }: { delivered: boolean }) {
           <article className="gift-paper gift-card">
             <div ref={stage} className="gift-photo">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={GIFT_ASSETS.photo} alt="Un Mora Ring puesto en una mano" width={1500} height={2000} />
+              <img src={GIFT_ASSETS.photo} alt="Un Mora Ring puesto en una mano" width={1254} height={1254} />
             </div>
 
             <div className="gift-copy">

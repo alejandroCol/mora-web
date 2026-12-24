@@ -41,15 +41,14 @@ function roundBox(ctx: Ctx, { x, y, w, h }: Box, r: number) {
 }
 
 /** Dibuja la imagen cubriendo la caja, centrada en el foco (en píxeles de la imagen). */
-function cover(ctx: Ctx, image: HTMLImageElement, box: Box, focus?: { x: number; y: number; width: number; minHeight: number }) {
+function cover(ctx: Ctx, image: HTMLImageElement, box: Box) {
   const iw = image.naturalWidth;
   const ih = image.naturalHeight;
   const ratio = box.w / box.h;
-  let sw = focus ? Math.max(focus.width, focus.minHeight * ratio) : Math.min(iw, ih * ratio);
-  sw = Math.min(sw, iw, ih * ratio);
+  const sw = Math.min(iw, ih * ratio);
   const sh = sw / ratio;
-  const sx = Math.max(0, Math.min(iw - sw, (focus?.x ?? iw / 2) - sw / 2));
-  const sy = Math.max(0, Math.min(ih - sh, (focus?.y ?? ih / 2) - sh / 2));
+  const sx = Math.max(0, Math.min(iw - sw, (iw - sw) / 2));
+  const sy = Math.max(0, Math.min(ih - sh, (ih - sh) / 2));
   ctx.drawImage(image, sx, sy, sw, sh, box.x, box.y, box.w, box.h);
 }
 
@@ -167,8 +166,10 @@ function paper(ctx: Ctx, card: Box) {
   ctx.restore();
 }
 
-/** Foto nítida con marco blanco: el anillo grande y centrado. */
-function photo(ctx: Ctx, image: HTMLImageElement, box: Box) {
+/** Foto cuadrada con marco blanco, completa y centrada en el espacio disponible. */
+function photo(ctx: Ctx, image: HTMLImageElement, area: Box) {
+  const side = Math.min(area.w, area.h);
+  const box: Box = { x: area.x + (area.w - side) / 2, y: area.y + (area.h - side) / 2, w: side, h: side };
   ctx.save();
   ctx.shadowColor = "rgba(61,24,89,0.25)";
   ctx.shadowBlur = 34;
@@ -180,7 +181,7 @@ function photo(ctx: Ctx, image: HTMLImageElement, box: Box) {
   ctx.save();
   roundBox(ctx, box, 32);
   ctx.clip();
-  cover(ctx, image, box, { x: 575, y: 1140, width: 700, minHeight: 500 });
+  cover(ctx, image, box);
   ctx.restore();
 }
 

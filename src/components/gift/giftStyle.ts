@@ -3,7 +3,7 @@ export const DEEP = "#3d1859";
 export const PURPLE = "#7d57b8";
 
 export const GIFT_ASSETS = {
-  photo: "/gift/mora-ring-mano.webp",
+  photo: "/gift/mora-ring-mano-cuadrada.webp",
   backdrop: "/gift/mora-ring-fondo.webp",
   logo: "/brand/wordmark-label.png",
   /** Recortes de la tarjeta de referencia, cada uno pegado a su esquina. */

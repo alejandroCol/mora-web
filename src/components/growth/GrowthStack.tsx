@@ -56,27 +56,31 @@ export function GrowthStack() {
   const pathname = usePathname();
   const [config, setConfig] = useState<PublicGrowthConfig | null>(null);
   const lastPath = useRef("");
+  // El enlace de un regalo es privado: sin configuración, atribución ni píxel.
+  const isGiftReceipt = pathname.startsWith("/regalo");
 
   useEffect(() => {
-    if (pathname.startsWith("/encuesta")) return;
+    if (pathname.startsWith("/encuesta") || isGiftReceipt) return;
     void fetch("/api/growth/config")
       .then((res) => res.json())
       .then((data: { config?: PublicGrowthConfig }) => {
         if (data.config) setConfig(data.config);
       })
       .catch(() => undefined);
-  }, [pathname]);
+  }, [pathname, isGiftReceipt]);
 
   useEffect(() => {
+    if (isGiftReceipt) return;
     captureAttribution();
-  }, [pathname]);
+  }, [pathname, isGiftReceipt]);
 
   useEffect(() => {
     if (
       pathname.startsWith("/circulo") ||
       pathname.startsWith("/superadmin") ||
       pathname.startsWith("/guidelines") ||
-      pathname.startsWith("/encuesta")
+      pathname.startsWith("/encuesta") ||
+      isGiftReceipt
     )
       return;
     if (!config?.pixelId || inPromoPreview()) return;
@@ -97,7 +101,7 @@ export function GrowthStack() {
       }),
       keepalive: true,
     }).catch(() => undefined);
-  }, [config?.pixelId, pathname]);
+  }, [config?.pixelId, pathname, isGiftReceipt]);
 
   return null;
 }

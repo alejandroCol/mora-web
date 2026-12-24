@@ -41,6 +41,11 @@ export function AppChrome({ children }: { children: ReactNode }) {
     );
   }
 
+  // Comprobante de regalo: pantalla propia, sin cabecera, carrito ni enlaces de la tienda.
+  if (pathname.startsWith("/regalo")) {
+    return <>{children}</>;
+  }
+
   if (isDownload || isAnim || pathname.startsWith("/medidor") || pathname.startsWith("/uso")) {
     return <>{children}</>;
   }

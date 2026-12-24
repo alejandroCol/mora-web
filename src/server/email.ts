@@ -2,6 +2,7 @@ import { BRAND } from "@/brand";
 import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
 import { courtesyKind, courtesyLabel, isCourtesyOrder } from "@/commerce/courtesy";
 import { isLocalLeg } from "@/commerce/shipments";
+import { giftReceiptPath, giftReceiptRingName, giftReceiptRings } from "@/commerce/giftReceipt";
 import { orderNeedsSize, sizeCopy, tallaPath } from "@/commerce/sizing";
 import { caseColor } from "@/lib/cases";
 import { COMBO_PRODUCT } from "@/lib/combo";
@@ -9,6 +10,7 @@ import { offerDeadline } from "@/lib/offerDeadline";
 import { finishPhoto, formatMoney, isFinishId, isModelId } from "@/lib/catalog";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import { getSalesPresentation } from "./salesPolicy";
+import { ensureGiftReceiptToken } from "./giftReceipt";
 import { listGallery } from "./gallery";
 import type { AbandonedCart, CartLine, MoraOrder } from "@/commerce/types";
 import { formatoDepartamentoEtiqueta } from "@/lib/colombiaGeo";
@@ -411,8 +413,54 @@ function firstNameOf(order: MoraOrder) {
   return escapeHtml(order.customer.firstName?.trim() || "");
 }
 
+const GIFT_LINK_TIMEOUT_MS = 2500;
+
+/** Tarjeta «¿Es un regalo?» del correo. Si el enlace falla o tarda, el correo sale sin ella. */
+async function giftReceiptCard(order: MoraOrder) {
+  if (courtesyKind(order) || !cartHasRing(order.items)) return "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const token = await Promise.race([
+      ensureGiftReceiptToken(order.id),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("gift link timeout")), GIFT_LINK_TIMEOUT_MS);
+      }),
+    ]);
+    // El pedido que llega aquí puede no traer el estado recién guardado; el token ya lo validó.
+    const rings = giftReceiptRings({ ...order, status: "paid" });
+    const buttons = rings
+      .map((ring, index) => {
+        const href = `${siteUrl()}${giftReceiptPath(token, index)}`;
+        const label = rings.length > 1 ? giftReceiptRingName(ring) : "Abrir comprobante de regalo";
+        return `<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:14px auto 0">
+          <tr><td bgcolor="#ffdf9e" style="border-radius:999px;background:#ffdf9e">
+            <a href="${escapeHtml(href)}" style="display:inline-block;padding:14px 28px;font-family:${FONT};font-size:14px;font-weight:500;line-height:1;color:#1d1240;text-decoration:none;border-radius:999px">${escapeHtml(label)}</a>
+          </td></tr>
+        </table>`;
+      })
+      .join("");
+    return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:28px">
+      <tr><td align="center" bgcolor="#1d1240" style="background:#1d1240;border-radius:20px;padding:22px 20px 26px;font-family:${FONT}">
+        <div style="font-size:16px;letter-spacing:0.5em;line-height:1"><span style="color:#ffd27a">&#9679;</span><span style="color:#ff9ec4">&#9679;</span><span style="color:#b9a6ff">&#9679;</span><span style="color:#9fe0ff">&#9679;</span><span style="color:#ffd27a">&#9679;</span></div>
+        <div style="margin-top:14px;font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:24px;line-height:1.2;color:#ffffff">¿Es un regalo?</div>
+        <div style="margin:8px auto 0;max-width:340px;font-size:13px;line-height:1.6;color:#cfc6ee">Compártele una página navideña con su Mora Ring, con imagen y PDF para imprimir. No muestra precios ni tus datos.</div>
+        ${buttons}
+      </td></tr>
+    </table>`;
+  } catch (error) {
+    console.error("[email gift receipt]", error);
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function sendPaidCustomerEmail(order: MoraOrder) {
-  const [sales, photos] = await Promise.all([getSalesPresentation(), linePhotos(order.items)]);
+  const [sales, photos, giftCard] = await Promise.all([
+    getSalesPresentation(),
+    linePhotos(order.items),
+    giftReceiptCard(order),
+  ]);
   const withSizer = orderNeedsSize(order.items);
   const name = firstNameOf(order);
   const steps = withSizer
@@ -457,7 +505,7 @@ export async function sendPaidCustomerEmail(order: MoraOrder) {
       ${sectionTitle("Lo que sigue")}
       ${nextSteps(steps)}`,
     cta: button(orderTrackingUrl(order.orderNumber), "Ver mi pedido"),
-    after: sizeLink,
+    after: `${sizeLink}${giftCard}`,
   });
   return sendResend(
     order.customer.email,

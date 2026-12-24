@@ -291,6 +291,8 @@ export type MoraOrder = {
   items: OrderItem[];
   totals: OrderTotals;
   notes?: string;
+  /** Enlace del comprobante de regalo (`/regalo/{token}`); se crea la primera vez que se pide. */
+  giftToken?: string;
   timeline: OrderTimelineEvent[];
   emails?: {
     paidSentAt?: number;

@@ -4,6 +4,8 @@ export const COLLECTIONS = {
   /** Anillos devueltos por cambio de talla: stock aparte, no se vende hasta que el equipo lo decida. */
   warrantyStock: "warrantyStock",
   orders: "orders",
+  /** Token del comprobante de regalo -> pedido (`giftLinks/{token}`). Solo Admin SDK. */
+  giftLinks: "giftLinks",
   orderNumbers: "orderNumbers",
   counters: "counters",
   staff: "staff",

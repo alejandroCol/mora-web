@@ -47,6 +47,21 @@ La tarjeta de cada venta muestra sus observaciones internas (`notes`), recortada
 El listado trae todas las ventas y las muestra de 60 en 60 («Ver más»). La búsqueda ignora pestaña, fecha y demás filtros, y encuentra por número, cédula, teléfono, nombre, correo o guía (`src/commerce/orderSearch.ts`).
 Morita (con permiso de ventas) busca con `buscar_venta` en todo el historial y muestra hasta 5 tarjetas con «Ir a la venta». Los datos del cliente de la tarjeta no van al modelo; lo que se escribe en el chat sí.
 
+## Comprobante de regalo
+
+Página navideña en `/regalo/[token]` que el comprador le comparte a quien recibe el anillo. Muestra solo el anillo (modelo y acabado), sin precio ni datos del pedido, y «Tu Mora Ring llegará pronto.» mientras el pedido no esté entregado. No tiene relación con las cortesías (`meta.gift`, colección `gifts`).
+
+- **Quién lo tiene** (`giftReceiptRings`, `src/commerce/giftReceipt.ts`): pedidos `paid`, `sizer_transit`, `in_transit` o `delivered` que no sean cortesía (regalo o garantía). Hay un comprobante por línea de anillo del pedido (`?a=1`, `?a=2`… desde la segunda).
+- **Dónde se obtiene:**
+  - «Tu pedido»: abrir el comprobante o «Copiar link de regalo» (`POST /api/orders/gift-receipt`, basta el número de pedido).
+  - Correo de pedido confirmado: tarjeta «¿Es un regalo?». Si el enlace falla o tarda más de 2,5 s, el correo sale sin ella.
+  - Super admin, detalle de la venta: «Copiar link de regalo» y «Abrir» (`POST /api/admin/orders/[id]/gift-link`, permiso `sales`).
+- **Token:** se crea la primera vez que se pide y se guarda en `orders.giftToken` y en `giftLinks/{token}` (solo Admin SDK; las reglas actuales ya niegan el acceso desde el cliente). El mismo token sirve para todo el pedido y deja de abrir si el pedido deja de ser elegible.
+- **Imagen y PDF:** se generan en el navegador (canvas), en vertical (1080×1920) u horizontal (1920×1080); el PDF y la impresión van en A4. El servidor no guarda archivos.
+- **Privacidad:** en `/regalo` no se carga Analytics, píxel ni atribución, y la página va con `noindex` y `referrer: no-referrer`. La vista previa al compartir usa la imagen genérica `public/brand/regalo-og.jpg`.
+
+No requiere variables de entorno, índices ni reglas nuevas.
+
 ## Super admin: Sueños
 
 Página `/superadmin/suenos` (grupo «Alcance» del menú). Modera y mide los relatos que la gente envía desde las apps. Detalle del backend (callables, modelo, topes): `app-backend/docs/suenos.md`.

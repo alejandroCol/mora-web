@@ -16,6 +16,7 @@ import type {
   ShippingQuoteOption,
 } from "@/commerce/types";
 import { courtesyKind, courtesyLabel } from "@/commerce/courtesy";
+import { giftReceiptRingName, giftReceiptRings, type GiftReceiptRing } from "@/commerce/giftReceipt";
 import { isAccessoryLine } from "@/commerce/lines";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { isExactOrderNumber, matchesOrderQuery } from "@/commerce/orderSearch";
@@ -46,6 +47,7 @@ import { canAlistar, canMarkEnCurso, daysSince, hasGuide, showsGuideTag } from "
 import { payLinkPath } from "@/commerce/manualSale";
 import { ORDER_NOTES_MAX } from "@/commerce/orderNotes";
 import { formatMoney, isModelId, products, type ModelId } from "@/lib/catalog";
+import { copyDeferred } from "@/lib/copyDeferred";
 import { useAdminAuth } from "./AdminAuth";
 import type { GiftRecord } from "@/commerce/gifts";
 import { GiftForm } from "./GiftForm";
@@ -2929,6 +2931,70 @@ function WarrantyCard({
   );
 }
 
+/** Enlace de la página navideña del regalo, uno por anillo. */
+function GiftReceiptLinks({ orderId, rings }: { orderId: string; rings: GiftReceiptRing[] }) {
+  const { authorizedFetch } = useAdminAuth();
+  const [copied, setCopied] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  if (rings.length === 0) return null;
+
+  async function giftUrl(index: number) {
+    const res = await authorizedFetch(`/api/admin/orders/${orderId}/gift-link`, { method: "POST" });
+    const data = (await res.json()) as { ok: boolean; error?: string; path?: string };
+    if (!data.ok || !data.path) throw new Error(data.error ?? "No pudimos crear el enlace.");
+    return `${window.location.origin}${data.path}${index > 0 ? `?a=${index}` : ""}`;
+  }
+
+  async function copy(index: number) {
+    setError("");
+    setCopied(null);
+    try {
+      await copyDeferred(giftUrl(index));
+      setCopied(index);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No pudimos copiar el enlace.");
+    }
+  }
+
+  async function open(index: number) {
+    setError("");
+    // La pestaña se abre ya, dentro del clic; el enlace llega después.
+    const tab = window.open("", "_blank");
+    try {
+      const url = await giftUrl(index);
+      if (tab) {
+        tab.opener = null;
+        tab.location.replace(url);
+      } else {
+        window.location.assign(url);
+      }
+    } catch (err) {
+      tab?.close();
+      setError(err instanceof Error ? err.message : "No pudimos abrir el enlace.");
+    }
+  }
+
+  return (
+    <div className="order-paylink">
+      <p>Comprobante de regalo: página navideña para quien recibe el anillo. No muestra precio ni datos.</p>
+      {rings.map((ring, index) => (
+        <div key={index}>
+          {rings.length > 1 ? <p className="mt-2 font-medium">{giftReceiptRingName(ring)}</p> : null}
+          <div className="order-gift-actions">
+            <button type="button" className="order-soft-btn" onClick={() => void copy(index)}>
+              {copied === index ? "Enlace copiado" : "Copiar link de regalo"}
+            </button>
+            <button type="button" className="order-soft-btn" onClick={() => void open(index)}>
+              Abrir
+            </button>
+          </div>
+        </div>
+      ))}
+      {error ? <p role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
 function OrderDrawer({
   order,
   tracking,
@@ -3138,6 +3204,8 @@ function OrderDrawer({
             </button>
           </div>
         ) : null}
+
+        <GiftReceiptLinks key={order.id} orderId={order.id} rings={giftReceiptRings(order)} />
 
         {/* Qué sigue: una tarjeta, una acción. */}
         <section className={`order-next is-${next.tone}`}>

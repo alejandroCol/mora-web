@@ -4,6 +4,7 @@ import { COLLECTIONS, DOCS, ORDER_SEQ_START, PENDING_TTL_MS } from "@/commerce/p
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
 import { courtesyKind } from "@/commerce/courtesy";
+import { giftReceiptRings } from "@/commerce/giftReceipt";
 import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
 import { GIFT_MAX_PER_LINE } from "@/commerce/gifts";
 import { cartLinesError, inventorySku, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
@@ -1861,6 +1862,7 @@ export function publicOrderView(order: MoraOrder) {
   // Venta manual con enlace: el cliente aún no ha intentado pagar.
   const payLink = Boolean(order.meta?.payLink) && isLinkMethod(order.payment.method);
   const canRetry = order.status === "awaiting_payment" && !expired && (failed || payLink);
+  const giftRings = giftReceiptRings(order);
   return {
     orderNumber: order.orderNumber,
     status: order.status,
@@ -1900,6 +1902,8 @@ export function publicOrderView(order: MoraOrder) {
     purchaseEventId: order.meta?.purchaseEventId ?? null,
     gift: order.meta?.gift === true,
     courtesy: courtesyKind(order),
+    giftAvailable: giftRings.length > 0,
+    giftRings,
   };
 }
 

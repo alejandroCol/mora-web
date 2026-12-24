@@ -22,7 +22,8 @@ export function WhatsAppDock() {
     pathname.startsWith("/checkout") ||
     pathname.startsWith("/pago") ||
     pathname.startsWith("/descargas") ||
-    pathname.startsWith("/anim")
+    pathname.startsWith("/anim") ||
+    pathname.startsWith("/regalo")
   )
     return null;
   if (!enabled) return null;

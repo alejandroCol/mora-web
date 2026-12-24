@@ -7,6 +7,7 @@ import { BRAND } from "@/brand";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { CartLineVisual } from "@/components/cart/CartLineVisual";
 import type { CourtesyKind } from "@/commerce/courtesy";
+import { giftReceiptRingName, type GiftReceiptRing } from "@/commerce/giftReceipt";
 import { trackingSteps } from "@/commerce/orderMachine";
 import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/commerce/labels";
 import type { CatalogId, LineKind, OrderStatus, PaymentStatus } from "@/commerce/types";
@@ -17,6 +18,7 @@ import { track } from "@/growth/track";
 import { gaEvent } from "@/insights/ga";
 import { orderNeedsSize, tallaPath } from "@/commerce/sizing";
 import { formatMoney } from "@/lib/catalog";
+import { copyDeferred } from "@/lib/copyDeferred";
 import { useSales } from "@/components/sales/SalesProvider";
 
 type PublicOrder = {
@@ -57,6 +59,8 @@ type PublicOrder = {
   purchaseEventId?: string | null;
   gift?: boolean;
   courtesy?: CourtesyKind | null;
+  giftAvailable?: boolean;
+  giftRings?: GiftReceiptRing[];
 };
 
 /** Compra del navegador solo en las primeras 24 h tras el pago; el servidor ya la envió. */
@@ -343,6 +347,97 @@ export function OrderTracker({
   );
 }
 
+function GiftReceiptCard({ orderNumber, rings }: { orderNumber: string; rings: GiftReceiptRing[] }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [copied, setCopied] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    // Volver con «atrás» desde el regalo puede restaurar la página con el botón aún ocupado.
+    const reset = () => setBusy(null);
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
+
+  async function giftPath(index: number) {
+    const res = await fetch("/api/orders/gift-receipt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderNumber, a: index }),
+    });
+    const data = (await res.json()) as { ok: boolean; error?: string; path?: string };
+    if (!data.ok || !data.path) throw new Error(data.error ?? "No pudimos abrir el comprobante.");
+    return data.path;
+  }
+
+  async function open(index: number) {
+    setBusy(index);
+    setError("");
+    try {
+      // Carga completa: la página del regalo va sin analítica ni píxel.
+      window.location.assign(await giftPath(index));
+    } catch (err) {
+      setBusy(null);
+      setError(err instanceof Error ? err.message : "No pudimos abrir el comprobante.");
+    }
+  }
+
+  async function copy(index: number) {
+    setError("");
+    setCopied(null);
+    try {
+      await copyDeferred(giftPath(index).then((path) => `${window.location.origin}${path}`));
+      setCopied(index);
+    } catch {
+      setError("No pudimos copiar el link. Abre el comprobante y cópialo desde allí.");
+    }
+  }
+
+  return (
+    <div className="mt-6 rounded-[1.2rem] bg-[#1d1240] px-5 py-5 text-center">
+      <p className="text-[12px] tracking-[0.5em]" aria-hidden>
+        <span className="text-[#ffd27a]">●</span>
+        <span className="text-[#ff9ec4]">●</span>
+        <span className="text-[#b9a6ff]">●</span>
+        <span className="text-[#9fe0ff]">●</span>
+        <span className="text-[#ffd27a]">●</span>
+      </p>
+      <p className="mt-2 text-[1.25rem] tracking-[-0.02em] text-white">¿Es un regalo?</p>
+      <p className="mt-2 text-[13px] leading-6 text-[#cfc6ee]">
+        Comparte una página navideña con el anillo, con imagen y PDF para imprimir. No muestra precios ni tus datos.
+      </p>
+      {rings.map((ring, index) => (
+        <div key={index}>
+          <button
+            type="button"
+            onClick={() => void open(index)}
+            disabled={busy !== null}
+            className="mt-3 min-h-11 w-full rounded-full bg-[#ffdf9e] px-4 text-[13px] font-medium text-[#1d1240] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ffd58a] disabled:opacity-60"
+          >
+            {busy === index
+              ? "Abriendo…"
+              : rings.length > 1
+                ? `Comprobante · ${giftReceiptRingName(ring)}`
+                : "Comprobante de regalo"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void copy(index)}
+            className="mt-2 min-h-11 w-full rounded-full border border-[#ffdf9e]/45 px-4 text-[13px] text-[#ffe2ac] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ffd58a]"
+          >
+            {copied === index ? "¡Link copiado!" : "Copiar link de regalo"}
+          </button>
+        </div>
+      ))}
+      {error ? (
+        <p className="mt-3 text-[13px] text-[#ffc2d6]" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function OrderStatusCard({
   order,
   onRetry,
@@ -430,6 +525,10 @@ function OrderStatusCard({
                 }`
               : "Pagar otra vez"}
         </button>
+      ) : null}
+
+      {order.giftAvailable && order.giftRings?.length ? (
+        <GiftReceiptCard orderNumber={order.orderNumber} rings={order.giftRings} />
       ) : null}
 
       {!cancelled && !waitingPay && needsSize ? (

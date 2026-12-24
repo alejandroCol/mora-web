@@ -1894,7 +1894,8 @@ export function publicOrderView(order: MoraOrder) {
     trackingNumber: order.shipping.trackingNumber ?? null,
     deliveryEstimate: order.shipping.deliveryEstimate ?? null,
     totals: { total: order.totals.total, shipping: order.totals.shipping },
-    timeline: order.timeline,
+    // Solo estado y fecha: `by` (uid del equipo) y `note` (interna) no salen de aquí.
+    timeline: order.timeline.map(({ status, at }) => ({ status, at })),
     createdAt: order.createdAt,
     paidAt: order.paidAt ?? null,
     dispatchedAt: order.dispatchedAt ?? null,

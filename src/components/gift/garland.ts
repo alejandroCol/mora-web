@@ -1,5 +1,5 @@
-/** Geometría de la guirnalda, igual en la página (SVG) y en la imagen descargable (canvas). */
-export const BULB_COLORS = ["#ffd27a", "#ff9ec4", "#b9a6ff", "#9fe0ff", "#ffe9b0", "#a8f0c9"];
+/** Geometría de la guirnalda de la página. */
+export const BULB_COLORS = ["#ffb636", "#f46fae", "#8f6fe8", "#46b6ee", "#ffcf4d", "#3fc98a"];
 
 /** Bombillo dibujado colgando desde (0, 0); mide unos 18 × 28. */
 export const BULB_GLASS = "M -4 7 C -11 12 -10 23 0 29 C 10 23 11 12 4 7 Z";

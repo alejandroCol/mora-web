@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { BRAND } from "@/brand";
-import { giftReceiptRingName, type GiftReceiptRing } from "@/commerce/giftReceipt";
-import { drawGiftArt, PENDING_NOTE, type GiftArtAssets, type GiftOrientation } from "./giftArt";
+import { drawGiftArt, loadGiftAssets, type GiftArtAssets, type GiftOrientation } from "./giftArt";
 import { GiftEffects, type GiftEffectsHandle } from "./GiftEffects";
 import { GiftGarland } from "./GiftGarland";
 import { jpegToPdf } from "./giftPdf";
+import { ARRIVAL_NOTE, GIFT_ASSETS, ICONS, PILL_TEXT, SPARKLE, THANKS_LINES } from "./giftStyle";
 import "./gift.css";
 
 type GiftFiles = { png: File; pngUrl: string; pdf: File; printUrl: string };
@@ -17,13 +17,6 @@ const SIZES: Record<GiftOrientation, { image: [number, number]; paper: [number, 
 };
 const ORIENTATIONS: GiftOrientation[] = ["vertical", "horizontal"];
 
-async function loadImage(src: string) {
-  const image = new Image();
-  image.src = src;
-  await image.decode();
-  return image;
-}
-
 function toBlob(canvas: HTMLCanvasElement, type: string) {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("canvas"))), type, 0.93);
@@ -32,13 +25,14 @@ function toBlob(canvas: HTMLCanvasElement, type: string) {
 
 async function buildFiles(
   orientation: GiftOrientation,
-  assets: GiftArtAssets & { ringName: string; delivered: boolean },
+  assets: GiftArtAssets,
+  delivered: boolean,
 ): Promise<GiftFiles> {
   const { image, paper } = SIZES[orientation];
   const canvas = document.createElement("canvas");
-  drawGiftArt(canvas, ...image, assets);
+  drawGiftArt(canvas, ...image, assets, delivered);
   const png = await toBlob(canvas, "image/png");
-  drawGiftArt(canvas, ...paper, assets);
+  drawGiftArt(canvas, ...paper, assets, delivered);
   const jpeg = await toBlob(canvas, "image/jpeg");
   const pdf = await jpegToPdf(jpeg, ...paper);
   canvas.width = 0;
@@ -94,9 +88,18 @@ async function copyText(value: string) {
   }
 }
 
-export function GiftLanding({ modelId, finishId, delivered }: GiftReceiptRing & { delivered: boolean }) {
-  const ringSrc = `/ring/${modelId}-${finishId}.webp`;
-  const ringName = giftReceiptRingName({ modelId, finishId });
+function Icon({ name, className }: { name: keyof typeof ICONS; className: string }) {
+  const { width, height, paths } = ICONS[name];
+  return (
+    <svg className={className} viewBox={`0 0 ${width} ${height}`} aria-hidden>
+      {paths.map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
+
+export function GiftLanding({ delivered }: { delivered: boolean }) {
   const effects = useRef<GiftEffectsHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -110,10 +113,9 @@ export function GiftLanding({ modelId, finishId, delivered }: GiftReceiptRing & 
     const urls: string[] = [];
     void (async () => {
       try {
-        const [ring, logo] = await Promise.all([loadImage(ringSrc), loadImage(BRAND.assets.wordmark)]);
-        await document.fonts.ready;
+        const assets = await loadGiftAssets();
         for (const id of ORIENTATIONS) {
-          const built = await buildFiles(id, { ring, logo, ringName, delivered });
+          const built = await buildFiles(id, assets, delivered);
           urls.push(built.pngUrl, built.printUrl);
           if (cancelled) break;
           setFiles((current) => ({ ...current, [id]: built }));
@@ -128,12 +130,12 @@ export function GiftLanding({ modelId, finishId, delivered }: GiftReceiptRing & 
       cancelled = true;
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [ringSrc, ringName, delivered, attempt]);
+  }, [delivered, attempt]);
 
   const ready = files[orientation];
 
   function celebrate(event: MouseEvent) {
-    if ((event.target as Element).closest("button, a, .gift-card")) return;
+    if ((event.target as Element).closest("button, a, .gift-download")) return;
     effects.current?.burst(event.clientX, event.clientY);
   }
 
@@ -145,35 +147,53 @@ export function GiftLanding({ modelId, finishId, delivered }: GiftReceiptRing & 
         <GiftGarland />
 
         <header className="gift-hero">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="gift-logo" src={BRAND.assets.wordmark} alt={BRAND.siteName} />
-          <p className="gift-kicker">✦ Feliz Navidad ✦</p>
-          <h1 className="gift-title">
-            <span>¡Te regalaron</span>
-            <strong>un Mora Ring!</strong>
-          </h1>
+          <article className="gift-paper gift-card">
+            <div ref={stage} className="gift-photo">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={GIFT_ASSETS.photo} alt="Un Mora Ring puesto en una mano" width={1500} height={2000} />
+            </div>
 
-          <div ref={stage} className="gift-stage">
-            <div className="gift-rays" />
-            <div className="gift-halo" />
-            <div className="gift-orbit" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="gift-ring" src={ringSrc} alt={ringName} width={900} height={1000} />
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <i key={n} className={`gift-star gift-star-${n}`} />
-            ))}
-            <div className="gift-shadow" />
-          </div>
-
-          <p className="gift-ring-name">{ringName}</p>
-          {delivered ? null : <p className="gift-note">{PENDING_NOTE}</p>}
-          <a className="gift-jump" href="#comprobante">
-            Guardar mi regalo
-          </a>
+            <div className="gift-copy">
+              <span className="gift-logo" role="img" aria-label={BRAND.siteName} />
+              <Icon name="gift" className="gift-icon" />
+              <h1 className="gift-title">
+                <span>¡Te regalaron</span> <span>un Mora Ring!</span>
+              </h1>
+              {delivered ? null : (
+                <>
+                  <p className="gift-pill">
+                    {PILL_TEXT}
+                    <Icon name="truck" className="gift-truck" />
+                  </p>
+                  <p className="gift-note">{ARRIVAL_NOTE}</p>
+                </>
+              )}
+              <div className="gift-divider">
+                <Icon name="bow" className="gift-bow" />
+              </div>
+              <p className="gift-thanks">
+                {THANKS_LINES[0]}
+                <br />
+                {THANKS_LINES[1]}
+              </p>
+              <a className="gift-btn is-main gift-jump" href="#comprobante">
+                Guardar mi regalo
+              </a>
+              {[1, 2, 3].map((n) => (
+                <svg key={n} className={`gift-spark gift-spark-${n}`} viewBox="-13 -20 26 40" aria-hidden>
+                  <path d={SPARKLE} />
+                </svg>
+              ))}
+            </div>
+          </article>
+          {(["pine", "ribbonTop", "ribbonBottom", "bauble"] as const).map((name) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={name} className={`gift-deco gift-deco-${name}`} src={GIFT_ASSETS[name]} alt="" />
+          ))}
         </header>
 
-        <section id="comprobante" className="gift-card" aria-labelledby="gift-card-title">
-          <h2 id="gift-card-title">Tu comprobante de regalo</h2>
+        <section id="comprobante" className="gift-paper gift-download" aria-labelledby="gift-download-title">
+          <h2 id="gift-download-title">Tu comprobante de regalo</h2>
           <p>Guárdalo como imagen o imprímelo para ponerlo debajo del árbol.</p>
 
           <div className="gift-segment" role="group" aria-label="Formato">
@@ -187,7 +207,7 @@ export function GiftLanding({ modelId, finishId, delivered }: GiftReceiptRing & 
           <div className={`gift-preview is-${orientation}`}>
             {ready ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={ready.pngUrl} alt={`Comprobante de regalo: te regalaron un ${ringName}`} />
+              <img src={ready.pngUrl} alt="Comprobante de regalo: ¡Te regalaron un Mora Ring!" />
             ) : (
               <div role="status">
                 <p>{failed ? "No pudimos crear la imagen." : "Envolviendo tu regalo…"}</p>

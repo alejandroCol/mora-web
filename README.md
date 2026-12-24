@@ -49,7 +49,7 @@ Morita (con permiso de ventas) busca con `buscar_venta` en todo el historial y m
 
 ## Comprobante de regalo
 
-Página navideña en `/regalo/[token]` que el comprador le comparte a quien recibe el anillo. Muestra solo el anillo (modelo y acabado), sin precio ni datos del pedido, y «Tu Mora Ring llegará pronto.» mientras el pedido no esté entregado. No tiene relación con las cortesías (`meta.gift`, colección `gifts`).
+Página navideña en `/regalo/[token]` que el comprador le comparte a quien recibe el anillo. Tiene el estilo de tarjeta de papel lila, sin precio ni datos del pedido; la foto del anillo es la misma para todos los modelos y acabados. Mientras el pedido no esté entregado dice «está en camino» y «Llegará muy pronto para celebrar esta Navidad» (sin fecha). No tiene relación con las cortesías (`meta.gift`, colección `gifts`).
 
 - **Quién lo tiene** (`giftReceiptRings`, `src/commerce/giftReceipt.ts`): pedidos `paid`, `sizer_transit`, `in_transit` o `delivered` que no sean cortesía (regalo o garantía). Hay un comprobante por línea de anillo del pedido (`?a=1`, `?a=2`… desde la segunda).
 - **Dónde se obtiene:**
@@ -58,7 +58,8 @@ Página navideña en `/regalo/[token]` que el comprador le comparte a quien reci
   - Super admin, detalle de la venta: «Copiar link de regalo» y «Abrir» (`POST /api/admin/orders/[id]/gift-link`, permiso `sales`).
 - **Token:** se crea la primera vez que se pide y se guarda en `orders.giftToken` y en `giftLinks/{token}` (solo Admin SDK; las reglas actuales ya niegan el acceso desde el cliente). El mismo token sirve para todo el pedido y deja de abrir si el pedido deja de ser elegible.
 - **Imagen y PDF:** se generan en el navegador (canvas), en vertical (1080×1920) u horizontal (1920×1080); el PDF y la impresión van en A4. El servidor no guarda archivos.
-- **Privacidad:** en `/regalo` no se carga Analytics, píxel ni atribución, y la página va con `noindex` y `referrer: no-referrer`. La vista previa al compartir usa la imagen genérica `public/brand/regalo-og.jpg`.
+- **Privacidad:** en `/regalo` no se carga Analytics, píxel ni atribución, y la página va con `noindex` y `referrer: no-referrer`. La vista previa al compartir usa la imagen genérica `public/brand/regalo-og.jpg`. Es la imagen de `drawGiftArt` a 1200×630 con `delivered` (sin «está en camino»).
+- **Arte:** foto y decoraciones en `public/gift/` (recortes de la tarjeta de referencia, sin metadatos); textos e iconos se dibujan en código (`src/components/gift/giftStyle.ts`).
 
 No requiere variables de entorno, índices ni reglas nuevas.
 

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useImperativeHandle, useRef, type Ref, type RefObject } from "react";
-import { BULB_COLORS } from "./garland";
 
 export type GiftEffectsHandle = { burst: (x: number, y: number) => void };
 
@@ -11,10 +10,10 @@ type Piece = {
   color: string; round: boolean;
 };
 
-const CONFETTI = [...BULB_COLORS, "#ffffff", "#ffd58a"];
+const CONFETTI = ["#3d1859", "#7d57b8", "#a98ad8", "#cbb4ee", "#e6b453", "#f08fbd", "#8fc7e8"];
 const MAX_PIECES = 600;
 
-/** Nieve detrás del contenido y confeti por delante. Con «reducir movimiento» no se anima nada. */
+/** Nieve lila detrás del contenido y confeti por delante. Con «reducir movimiento» no se anima nada. */
 export function GiftEffects({ ref, origin }: { ref: Ref<GiftEffectsHandle>; origin: RefObject<HTMLElement | null> }) {
   const snowRef = useRef<HTMLCanvasElement>(null);
   const confettiRef = useRef<HTMLCanvasElement>(null);
@@ -73,8 +72,8 @@ export function GiftEffects({ ref, origin }: { ref: Ref<GiftEffectsHandle>; orig
       phase: Math.random() * Math.PI * 2,
     }));
 
-    // Estalla desde el anillo y desde los lados; el título va en una capa por encima.
-    const fromRing = () => {
+    // Estalla desde el anillo y desde los lados; el texto va en una capa por encima.
+    const fromPhoto = () => {
       const box = origin.current?.getBoundingClientRect();
       if (box) burst(box.left + box.width / 2, box.top + box.height / 2, 110, -Math.PI / 2, Math.PI * 2, 12);
     };
@@ -83,7 +82,7 @@ export function GiftEffects({ ref, origin }: { ref: Ref<GiftEffectsHandle>; orig
         burst(-10, height * 0.8, 80, -Math.PI / 3, 0.9, 17);
         burst(width + 10, height * 0.8, 80, (-Math.PI * 2) / 3, 0.9, 17);
       }, 250),
-      window.setTimeout(fromRing, 650),
+      window.setTimeout(fromPhoto, 650),
     ];
 
     let frame = 0;
@@ -96,7 +95,7 @@ export function GiftEffects({ ref, origin }: { ref: Ref<GiftEffectsHandle>; orig
       for (const flake of flakes) {
         flake.y = (flake.y + (dt * (0.25 + flake.r * 0.22)) / height) % 1;
         const x = flake.x * width + Math.sin(now / 1400 + flake.phase) * 14;
-        snowCtx.fillStyle = `rgba(255,255,255,${0.25 + flake.r * 0.18})`;
+        snowCtx.fillStyle = `rgba(150,122,196,${0.14 + flake.r * 0.1})`;
         snowCtx.beginPath();
         snowCtx.arc(x, flake.y * height, flake.r, 0, Math.PI * 2);
         snowCtx.fill();

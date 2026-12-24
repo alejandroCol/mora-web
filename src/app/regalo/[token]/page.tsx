@@ -42,5 +42,5 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function GiftReceiptPage(props: Props) {
   const gift = await giftOf(props);
-  return gift ? <GiftLanding {...gift} /> : <GiftUnavailable />;
+  return gift ? <GiftLanding delivered={gift.delivered} /> : <GiftUnavailable />;
 }

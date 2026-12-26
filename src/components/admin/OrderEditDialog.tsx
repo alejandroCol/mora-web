@@ -6,6 +6,7 @@ import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
 import {
   BONUS_MAX_PER_LINE,
   RINGS_FLOW_TARGETS,
+  samePiece,
   SIZER_FLOW_TARGETS,
   type OrderEditRequest,
   type ShipFlowRequest,
@@ -473,7 +474,7 @@ export function OrderEditDialog({
                         stockReady={Boolean(stock)}
                         left={left}
                         actionLabel={(line) => `Cambiar por ${commerceLineLabel({ ...line, qty: 1 })}`}
-                        excludeSku={item.sku}
+                        current={item}
                         need={item.qty}
                         onPick={(line) => swapPiece(index, line)}
                       />
@@ -762,7 +763,7 @@ function PiecePicker({
   stockReady,
   left,
   actionLabel,
-  excludeSku,
+  current,
   need,
   onPick,
 }: {
@@ -773,8 +774,8 @@ function PiecePicker({
   stockReady: boolean;
   left: (sku: string) => number;
   actionLabel: (line: CartLine) => string;
-  /** La misma pieza que ya tiene: no se ofrece como cambio. */
-  excludeSku?: string;
+  /** La pieza que ya tiene: no se ofrece como cambio. */
+  current?: OrderItem;
   need: number;
   onPick: (line: CartLine) => void;
 }) {
@@ -824,7 +825,7 @@ function PiecePicker({
               qty: 1,
             };
   const draftSku = draft ? skuOf(draft) : "";
-  const same = Boolean(draft && excludeSku !== undefined && draftSku === excludeSku && (draftSku || draft.sizing === "kit"));
+  const same = Boolean(draft && current && samePiece(current, { ...draft, sku: draftSku }));
   const enough = draft ? (draftSku ? left(draftSku) >= need : true) : false;
 
   return (
@@ -952,7 +953,9 @@ function PiecePicker({
         {!stockReady
           ? "Leyendo inventario…"
           : !draft
-            ? "Elige la talla"
+            ? allowPending
+              ? "Elige la talla o Medidor"
+              : "Elige la talla"
             : same
               ? "Es la misma pieza"
               : !enough

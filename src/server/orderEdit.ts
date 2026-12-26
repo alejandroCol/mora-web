@@ -4,6 +4,7 @@ import {
   BONUS_MAX_PER_LINE,
   bonusKey,
   orderEditBlocker,
+  samePiece,
   type OrderEditRequest,
 } from "@/commerce/orderEdit";
 import { COLLECTIONS } from "@/commerce/paths";
@@ -107,10 +108,7 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
       next = { ...next, sizedAt: current.sizedAt };
     }
     if (ring && !next.sku && !isSizePending(next)) fail("Elige la talla del anillo nuevo.");
-    const same = next.sku
-      ? next.sku === current.sku
-      : !current.sku && next.modelId === current.modelId && next.finishId === current.finishId;
-    if (same) continue;
+    if (samePiece(current, next)) continue;
     if (toSizer) unsized = true;
     const qty = Math.max(1, Math.round(current.qty));
     add(take, next.sku, qty);

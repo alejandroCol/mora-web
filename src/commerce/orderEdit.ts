@@ -1,4 +1,4 @@
-import type { CartLine, MoraOrder, OrderStatus } from "./types";
+import type { CartLine, MoraOrder, OrderItem, OrderStatus } from "./types";
 
 /**
  * Editar una venta ya pagada: cambiar una pieza por otra y añadir obsequios.
@@ -50,6 +50,18 @@ export const EDITABLE_ORDER_STATUSES: OrderStatus[] = [
 ];
 
 export const BONUS_MAX_PER_LINE = 10;
+
+type PieceRef = Pick<OrderItem, "sku" | "modelId" | "finishId">;
+
+/**
+ * Si el cambio deja la misma pieza. Con referencia de inventario manda el SKU; sin ella
+ * (anillo que espera el medidor) se comparan modelo y color.
+ */
+export function samePiece(current: PieceRef, next: PieceRef): boolean {
+  return next.sku
+    ? next.sku === current.sku
+    : !current.sku && next.modelId === current.modelId && next.finishId === current.finishId;
+}
 
 /** Por qué no se puede editar, o null si se puede. */
 export function orderEditBlocker(order: Pick<MoraOrder, "status" | "meta">): string | null {

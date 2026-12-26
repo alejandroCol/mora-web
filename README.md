@@ -49,6 +49,11 @@ La tarjeta de cada venta muestra sus observaciones internas (`notes`), recortada
 El listado trae todas las ventas y las muestra de 60 en 60 («Ver más»). La búsqueda ignora pestaña, fecha y demás filtros, y encuentra por número, cédula, teléfono, nombre, correo o guía (`src/commerce/orderSearch.ts`).
 Morita (con permiso de ventas) busca con `buscar_venta` en todo el historial y muestra hasta 5 tarjetas con «Ir a la venta». Los datos del cliente de la tarjeta no van al modelo; lo que se escribe en el chat sí.
 
+## Super admin: venta manual
+
+Al crear una venta, «Añadir datos desde texto» permite pegar un párrafo y «Tomar datos» llena cliente y entrega (no productos ni pago). No usa IA: `parseOrderText` (`src/crm/orderData.ts`) reutiliza la lectura del chat.
+Si no está seguro de un dato, deja el campo vacío; revisa todo antes de guardar. Pruebas: `node --test src/crm/orderData.test.ts`.
+
 ## Comprobante de regalo
 
 Página navideña en `/regalo/[token]` que el comprador le comparte a quien recibe el anillo. Tiene el estilo de tarjeta de papel lila, sin precio ni datos del pedido; la foto del anillo es la misma para todos los modelos y acabados. Mientras el pedido no esté entregado dice «está en camino» y «Llegará muy pronto para celebrar esta Navidad» (sin fecha). No tiene relación con las cortesías (`meta.gift`, colección `gifts`).

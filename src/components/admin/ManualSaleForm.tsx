@@ -38,7 +38,7 @@ import {
   type ModelId,
 } from "@/lib/catalog";
 import { ColombiaFields, useDebounced } from "@/components/checkout/ColombiaFields";
-import { hasOrderData, type ChatOrderData, type OrderData } from "@/crm/orderData";
+import { hasOrderData, parseOrderText, type ChatOrderData, type OrderData } from "@/crm/orderData";
 import { formatoDepartamentoEtiqueta } from "@/lib/colombiaGeo";
 import { siteUrl } from "@/lib/site";
 import { usePricing } from "@/components/sales/SalesProvider";
@@ -159,6 +159,8 @@ export function ManualSaleForm({
   const topRef = useRef<HTMLDivElement>(null);
 
   const [releasing, setReleasing] = useState("");
+  /** Cambia en cada venta nueva: el panel de «datos desde texto» arranca limpio. */
+  const [textRound, setTextRound] = useState(0);
 
   function fill(data: OrderData) {
     if (data.firstName) setFirstName(data.firstName);
@@ -178,6 +180,29 @@ export function ManualSaleForm({
   }
 
   useImperativeHandle(ref, () => ({ fill }));
+
+  function fillFromText(data: OrderData) {
+    // Otra cédula (u otro celular, fuera del chat) es otra persona: nada de la anterior se queda.
+    const otherPerson =
+      Boolean(data.documentNumber && digits(documentNumber) && data.documentNumber !== digits(documentNumber)) ||
+      Boolean(!fromChat && data.phone && digits(phone) && !digits(phone).endsWith(data.phone));
+    if (otherPerson) {
+      setFirstName("");
+      setLastName("");
+      setEmail("");
+      setDocumentNumber("");
+      setDocumentType("CC");
+      setDireccion("");
+      setReferencia("");
+      setDepartamento("");
+      setCiudad("");
+      setCarrier("");
+    }
+    fill(data);
+    if (data.documentNumber) setDocumentType(data.documentType ?? "CC");
+    // Un nombre sin apellido no se junta con el apellido que ya estaba.
+    if (data.firstName && !data.lastName) setLastName("");
+  }
 
   useEffect(() => {
     let alive = true;
@@ -494,6 +519,7 @@ export function ManualSaleForm({
     setTried(false);
     setError("");
     setCopied(false);
+    setTextRound((round) => round + 1);
     // El stock cambió con la venta anterior.
     void reloadContext();
     topRef.current?.scrollIntoView({ block: "start" });
@@ -591,6 +617,8 @@ export function ManualSaleForm({
       }
     >
       <div ref={topRef} />
+
+      <TextDataCard key={textRound} onFill={fillFromText} noun={gift ? "el regalo" : "la venta"} />
 
       {chatData ? (
         <ChatDataCard
@@ -1447,6 +1475,109 @@ function ChatDataCard({
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+function documentLabel(data: OrderData) {
+  return DOCUMENT_TYPES.find((item) => item.value === (data.documentType ?? "CC"))?.label ?? "Cédula";
+}
+
+/** Lo que falta de lo que casi siempre se necesita. */
+function missingFromText(data: OrderData) {
+  return [
+    !data.firstName && "nombre",
+    !data.phone && "celular",
+    !data.documentNumber && "cédula",
+    !data.direccion && "dirección",
+    !(data.departamento && data.ciudad) && "ciudad",
+  ].filter(Boolean);
+}
+
+/** Lo que `fill` de verdad pasa al formulario, para contarlo. */
+function appliedRows(data: OrderData) {
+  return [
+    { label: "Nombre", value: [data.firstName, data.lastName].filter(Boolean).join(" ") },
+    { label: documentLabel(data), value: data.documentNumber },
+    { label: "Celular", value: data.phone },
+    { label: "Correo", value: data.email },
+    // La ciudad solo entra si se sabe también el departamento.
+    {
+      label: "Ciudad",
+      value:
+        data.departamento && data.ciudad
+          ? `${formatoDepartamentoEtiqueta(data.ciudad)}, ${formatoDepartamentoEtiqueta(data.departamento)}`
+          : "",
+    },
+    { label: "Dirección", value: data.direccion },
+    { label: "Barrio / apto", value: data.referencia },
+  ].filter((row) => row.value);
+}
+
+/** Pegar un párrafo con los datos del cliente y llenar el formulario. */
+function TextDataCard({ onFill, noun }: { onFill: (data: OrderData) => void; noun: string }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [result, setResult] = useState<OrderData | null>(null);
+  const rows = result ? appliedRows(result) : null;
+  const notFound = result ? missingFromText(result) : [];
+
+  function take() {
+    const data = parseOrderText(text);
+    setResult(data);
+    // El texto se queda en el cuadro, para corregirlo o compararlo.
+    if (appliedRows(data).length > 0) onFill(data);
+  }
+
+  return (
+    <section className="sale-step sale-chat sale-paste">
+      <button type="button" onClick={() => setOpen((value) => !value)} className="sale-chat-all" aria-expanded={open}>
+        Añadir datos desde texto
+      </button>
+      {open ? (
+        <div className="sale-send">
+          <textarea
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value);
+              setResult(null);
+            }}
+            rows={5}
+            autoFocus
+            placeholder="Pega aquí los datos del cliente"
+            aria-label="Datos del cliente en texto"
+          />
+          <p className="sale-hint">
+            Toma nombre, cédula, celular, correo y dirección. Los productos y el pago se eligen aparte. Revisa los datos antes de guardar.
+          </p>
+          {rows?.length === 0 ? (
+            <p className="sale-error" role="alert">
+              No encontramos datos en ese texto.
+            </p>
+          ) : null}
+          <button type="button" onClick={take} disabled={!text.trim()} className="admin-cta">
+            Tomar datos
+          </button>
+        </div>
+      ) : null}
+      {open && rows && rows.length > 0 ? (
+        <div role="status">
+          <p className="sale-hint">Pasamos a {noun}. Revísalo antes de crear.</p>
+          <ul className="sale-card">
+            {rows.map((row) => (
+              <li key={row.label}>
+                <div className="sale-chat-row">
+                  <span className="sale-chat-text">
+                    <small>{row.label}</small>
+                    <strong>{row.value}</strong>
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {notFound.length > 0 ? <p className="sale-hint">No encontramos: {notFound.join(", ")}.</p> : null}
+        </div>
+      ) : null}
     </section>
   );
 }

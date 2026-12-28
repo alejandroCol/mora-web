@@ -1,28 +1,14 @@
 import { ORDER_STATUS_LABEL } from "./labels";
 import { isAccessoryLine } from "./lines";
+import { isLocalDelivery } from "./localDelivery";
 import type { MoraOrder, OrderItem, OrderStatus, ShipmentKind, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
 
-/** Envíos dentro de Cali: los lleva un domiciliario de Mora con nuestro rótulo, sin transportadora. */
+export { isLocalDelivery, localCityName, placeKey } from "./localDelivery";
+
+/** Envíos locales (Cali y Jamundí): los lleva un domiciliario de Mora con nuestro rótulo, sin transportadora. */
 export const LOCAL_CARRIER = "mora_local";
 export const LOCAL_CARRIER_LABEL = "Domiciliario Mora";
-
-function placeKey(raw: string) {
-  return raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z ]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export function isLocalDelivery(order: Pick<MoraOrder, "shipping">) {
-  const city = placeKey(order.shipping.ciudad.split(",")[0] ?? "");
-  if (city !== "cali" && city !== "santiago de cali") return false;
-  const dept = placeKey(order.shipping.departamento || "");
-  return !dept || dept.includes("valle");
-}
 
 /** El tramo salió (o sale) con rótulo de Mora y domiciliario. */
 export function isLocalLeg(leg: Pick<ShipmentLeg, "guideProvider"> | undefined) {
@@ -158,7 +144,10 @@ export function movingCarrierLabel(order: MoraOrder) {
     const own = leg?.carrierLabel?.trim();
     if (own) return own;
     if (!orderHasSizer(order.items)) {
-      return isLocalDelivery(order) ? LOCAL_CARRIER_LABEL : order.shipping.carrierLabel?.trim() || "";
+      // Con número de guía y sin ser rótulo de Mora, salió con transportadora aunque el destino sea local.
+      return isLocalDelivery(order) && !ringsTrackingNumber(order)
+        ? LOCAL_CARRIER_LABEL
+        : order.shipping.carrierLabel?.trim() || "";
     }
     return "";
   }
@@ -168,7 +157,9 @@ export function movingCarrierLabel(order: MoraOrder) {
     return (
       leg?.carrierLabel?.trim() ||
       order.shipping.carrierLabel?.trim() ||
-      (isLocalDelivery(order) ? LOCAL_CARRIER_LABEL : "")
+      (isLocalDelivery(order) && !(leg?.trackingNumber?.trim() || order.shipping.trackingNumber?.trim())
+        ? LOCAL_CARRIER_LABEL
+        : "")
     );
   }
   return "";

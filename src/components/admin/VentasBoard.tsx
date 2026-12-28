@@ -32,6 +32,7 @@ import {
   guideKindFor,
   isLocalDelivery,
   isLocalLeg,
+  localCityName,
   movingCarrierLabel,
   orderStatusLabel,
   ringsGuideId,
@@ -1408,7 +1409,7 @@ function CarrierPicker({
         <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
           {order.orderNumber} · {quote.kind === "sizer" ? "Medidor" : "Anillos"}
         </p>
-        <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">Entrega local en Cali</h2>
+        <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">Entrega local en {localCityName(order)}</h2>
         <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
           Sale con un domiciliario de Mora, sin transportadora y sin costo de guía. Se crea el rótulo
           de Mora para pegar en la caja.
@@ -3072,7 +3073,7 @@ function OrderDrawer({
     !orderNeedsSize(order.items) &&
     !sizerPending(order) &&
     !correctedMeterTraveling(order);
-  // Cali con rótulo de Mora: el domiciliario lo entrega el mismo día, se puede marcar entregado ya.
+  // Envío local (Cali o Jamundí) con rótulo de Mora: el domiciliario lo entrega el mismo día, se puede marcar entregado ya.
   const localDeliver =
     deliverByHand && camino?.kind === "rings" && isLocalLeg(order.shipments?.rings) && Boolean(ringsGuideId(order));
   const [copied, setCopied] = useState(false);

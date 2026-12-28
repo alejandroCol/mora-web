@@ -19,7 +19,7 @@ import { getOrder } from "@/server/orders";
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
- * Guías de una venta. Cali sale con rótulo de Mora y domiciliario; el resto, medidor y
+ * Guías de una venta. Cali y Jamundí salen con rótulo de Mora y domiciliario; el resto, medidor y
  * anillos por Dropi si hay token y si no por Heka.
  */
 export async function POST(request: Request, ctx: Ctx) {

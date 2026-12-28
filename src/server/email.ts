@@ -1,7 +1,7 @@
 import { BRAND } from "@/brand";
 import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
 import { courtesyKind, courtesyLabel, isCourtesyOrder } from "@/commerce/courtesy";
-import { isLocalLeg } from "@/commerce/shipments";
+import { isLocalLeg, localCityName } from "@/commerce/shipments";
 import { giftReceiptPath, giftReceiptRingName, giftReceiptRings } from "@/commerce/giftReceipt";
 import { orderNeedsSize, sizeCopy, tallaPath } from "@/commerce/sizing";
 import { caseColor } from "@/lib/cases";
@@ -667,7 +667,7 @@ export async function sendDispatchedCustomerEmail(order: MoraOrder) {
     title: "Tu anillo ya va en camino.",
     intro: `${name ? `Hola, ${name}. ` : ""}${
       local
-        ? "Tu pedido ya salió con un domiciliario de Mora y va hacia tu dirección en Cali."
+        ? `Tu pedido ya salió con un domiciliario de Mora y va hacia tu dirección en ${localCityName(order)}.`
         : `Tu pedido ya salió y va hacia ${escapeHtml(order.shipping.ciudad)}.`
     } Muy pronto lo tienes en tus manos.`,
     body: `${guia ? guideBox("Tu guía", guia, carrier) : ""}

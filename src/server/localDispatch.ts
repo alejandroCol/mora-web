@@ -6,6 +6,7 @@ import {
   guideKindFor,
   isLocalDelivery,
   isLocalLeg,
+  localCityName,
   ringsGuideId,
   trackedKind,
 } from "@/commerce/shipments";
@@ -15,7 +16,7 @@ import { LABEL_LOGO_DATA_URI } from "./labelLogo";
 import { attachShippingGuide, getOrder } from "./orders";
 import { loadCommerceSettings } from "./quoteShipping";
 
-/** Cali sale con domiciliario y rótulo de Mora: no hay transportadora que cotizar ni cobrar. */
+/** Cali y Jamundí salen con domiciliario y rótulo de Mora: no hay transportadora que cotizar ni cobrar. */
 export function orderGuideGoesLocal(order: MoraOrder) {
   return isLocalDelivery(order) && Boolean(guideKindFor(order));
 }
@@ -55,7 +56,8 @@ export async function dispatchOrderLocal(orderId: string, by: string) {
   const order = await getOrder(orderId);
   if (!order) throw new Error("Pedido no encontrado.");
   const kind = localTarget(order);
-  const number = `${order.orderNumber}-${kind === "sizer" ? "MEDIDOR" : "CALI"}`;
+  const suffix = localCityName(order) === "Jamundí" ? "JAMUNDI" : "CALI";
+  const number = `${order.orderNumber}-${kind === "sizer" ? "MEDIDOR" : suffix}`;
   await attachShippingGuide({
     orderId,
     by,
@@ -130,7 +132,7 @@ export function renderLocalLabel(order: MoraOrder, kind: ShipmentKind, settings:
   .chip { border: 0.4mm solid #111; border-radius: 999px; padding: 1.2mm 3mm; font-size: 2.8mm; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
   .order { text-align: center; padding: 1mm 0; }
   .order .k { font-size: 2.6mm; letter-spacing: 0.2em; text-transform: uppercase; color: #555; }
-  .order .n { margin-top: 1mm; font-size: 8mm; font-weight: 700; letter-spacing: 0.04em; }
+  .order .n { margin-top: 1mm; font-size: 7mm; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
   .box { border: 0.35mm solid #111; border-radius: 3mm; padding: 3mm 3.5mm; }
   .k { font-size: 2.5mm; letter-spacing: 0.16em; text-transform: uppercase; color: #555; }
   .to .name { margin-top: 1.2mm; font-size: 5.4mm; font-weight: 700; line-height: 1.15; }
@@ -155,7 +157,7 @@ export function renderLocalLabel(order: MoraOrder, kind: ShipmentKind, settings:
   <main class="label">
     <div class="head">
       <img class="brand" src="${LABEL_LOGO_DATA_URI}" alt="Mora Ring">
-      <div class="chip">Entrega local · Cali</div>
+      <div class="chip">Entrega local · ${localCityName(order)}</div>
     </div>
 
     <div class="order">

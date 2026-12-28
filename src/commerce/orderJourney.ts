@@ -5,6 +5,7 @@ import { orderHasSizer, orderNeedsSize } from "./sizing";
 import {
   isLocalDelivery,
   isLocalLeg,
+  localCityName,
   legFromShipping,
   ringsGuideId,
   correctedMeterTraveling,
@@ -237,7 +238,7 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       : {
           title: "Enviar el medidor",
           body: local
-            ? "Primero va el medidor de talla. Es en Cali: crea el rótulo de Mora y sale con un domiciliario."
+            ? `Primero va el medidor de talla. Es en ${localCityName(order)}: crea el rótulo de Mora y sale con un domiciliario.`
             : "Primero va el medidor de talla. Crea la guía con Heka o escribe la guía si ya la tienes.",
           action: "heka_create",
           actionLabel: local ? "Crear rótulo del medidor" : "Crear guía del medidor",
@@ -285,7 +286,7 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       : {
           title: hasSizer ? "Enviar los anillos" : "Enviar el pedido",
           body: local
-            ? `${hasSizer ? "La talla ya está confirmada. " : ""}Es en Cali: crea el rótulo de Mora y sale con un domiciliario, sin transportadora.`
+            ? `${hasSizer ? "La talla ya está confirmada. " : ""}Es en ${localCityName(order)}: crea el rótulo de Mora y sale con un domiciliario, sin transportadora.`
             : hasSizer
               ? "La talla ya está confirmada. Crea la guía o escribe la guía si ya la tienes."
               : "Crea la guía o escribe la guía si ya la tienes.",

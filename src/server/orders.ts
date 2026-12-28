@@ -1574,7 +1574,7 @@ export async function transitionOrder(input: {
   }
   if (input.to === "delivered") {
     patch.deliveredAt = now;
-    // Rótulo de Mora (Cali): el domiciliario lo entrega sin pasar por «en camino».
+    // Rótulo de Mora (Cali o Jamundí): el domiciliario lo entrega sin pasar por «en camino».
     // El tramo de los anillos se cierra con él para que el rastreo no quede pendiente.
     const rings = order.shipments?.rings;
     if (rings && isLocalLeg(rings)) {

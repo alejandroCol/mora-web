@@ -68,7 +68,7 @@ Las ventas con destino Cali o Jamundí (Valle) se despachan con rótulo de Mora 
 
 En «Editar venta», «Añadir artículo (con cobro)» vende anillos (con talla) y cases sin cambiar la venta original: se arma una lista (hasta 10 referencias, 5 por línea) y crea una sola venta pagada, enlazada con `meta.addonOf`, con un método de pago, un valor cobrado (entre $1.000 y el catálogo) y una factura DIAN (`src/server/addonSale.ts`, `src/commerce/addonSale.ts`).
 
-- **Entrega:** con el envío de la original (solo si está pagada y sin guía ni despacho; la nueva venta no lleva guía propia) o aparte / en mano.
+- **Entrega:** con el envío de la original (pagada y sin salir; si ya tiene guía hay que confirmar que el paquete no ha salido, y esa guía no sube valor declarado ni peso) o aparte / en mano. En el listado la añadidura se ve dentro de la original; solo tiene tarjeta propia («Añadidura de MORA-x») si pide atención (`addonCardVisibility`).
 - **Factura:** pide documento y correo. Si falla, la venta queda guardada y no se reintenta sola: emítela a mano en MATIAS, sin volver a crear la venta.
 - **Duplicados:** reintentar la misma solicitud (`requestId`) devuelve la misma venta. Las mismas piezas, cantidades y valor en menos de 15 minutos responde 409 y pide confirmar que es otra compra.
 

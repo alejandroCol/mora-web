@@ -3117,8 +3117,45 @@ a.crm-ad-card.is-compact:hover {
   gap: 0.35rem;
 }
 
-.order-card-item-from {
+.order-card-item-more {
   font-size: 11.5px;
+  color: var(--admin-muted);
+}
+
+/* Lo añadido con cobro, dentro de la tarjeta de la venta principal. */
+.order-card-addon {
+  display: block;
+  margin-top: 0.5rem;
+  border-left: 2px solid var(--admin-line);
+  padding-left: 0.6rem;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.order-card-addon-title {
+  display: block;
+  font-weight: 600;
+}
+
+.order-card-addon-place,
+.order-card-addon-items,
+.order-card-addon-error {
+  display: block;
+}
+
+.order-card-addon-place {
+  color: var(--admin-muted);
+  font-weight: 600;
+}
+
+.order-card-addon-error {
+  color: var(--admin-danger);
+}
+
+.order-card-addon.is-cancelled .order-card-addon-title,
+.order-card-addon.is-cancelled .order-card-addon-items {
+  text-decoration: line-through;
   color: var(--admin-muted);
 }
 

@@ -62,7 +62,18 @@ import { GiftsPanel } from "./GiftsPanel";
 import { ManualSaleForm } from "./ManualSaleForm";
 import { OrderEditDialog } from "./OrderEditDialog";
 import { AddressDialog } from "./AddressDialog";
-import { addonPackageItems, ridesWithParent } from "@/commerce/addonSale";
+import {
+  addonDescendants,
+  addonLagsParent,
+  addonListVisibility,
+  addonOwnNotes,
+  addonPackageItems,
+  addonPlaceLabel,
+  addonRoot,
+  addonRootNumber,
+  refundDue,
+  ridesWithParent,
+} from "@/commerce/addonSale";
 import { orderCarrierLabel } from "@/commerce/orderCarrier";
 import { orderEditBlocker } from "@/commerce/orderEdit";
 
@@ -171,11 +182,6 @@ function inRange(at: number, range: DateRange) {
 type AskKind = "deliver" | "cancel" | "refund";
 
 type AuthorizedFetch = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
-
-/** Cancelado y la plata todavía no vuelve al cliente. */
-function refundDue(order: MoraOrder) {
-  return order.status === "cancelled" && Boolean(order.refund && order.refund.amountCop > 0 && !order.refund.settledAt);
-}
 
 /** Va en camino o entregado y nadie le ha hecho seguimiento. */
 function needsFollowUp(order: MoraOrder) {
@@ -482,15 +488,25 @@ export function VentasBoard() {
     }
   }
 
+  const ordersById = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
+  /**
+   * Las ventas con tarjeta propia: una añadidura que ya no pide nada se ve dentro de la principal.
+   * De aquí salen contadores, pestañas, columnas, filtros y opciones; el detalle usa todas.
+   */
+  const listed = useMemo(
+    () => orders.filter((order) => addonListVisibility(order, ordersById) !== "inside"),
+    [orders, ordersById],
+  );
+
   const stats = useMemo(() => {
-    const paid = orders.filter((o) => pipelineColumn(o) === "ready").length;
-    const transit = orders.filter((o) => pipelineColumn(o) === "transit").length;
-    const awaiting = orders.filter((o) => o.status === "awaiting_payment").length;
-    const needsSize = orders.filter((o) => o.status === "paid" && orderNeedsSize(o.items)).length;
-    const followUp = orders.filter(needsFollowUp).length;
-    const refunds = orders.filter(refundDue).length;
+    const paid = listed.filter((o) => pipelineColumn(o) === "ready").length;
+    const transit = listed.filter((o) => pipelineColumn(o) === "transit").length;
+    const awaiting = listed.filter((o) => o.status === "awaiting_payment").length;
+    const needsSize = listed.filter((o) => o.status === "paid" && orderNeedsSize(o.items)).length;
+    const followUp = listed.filter(needsFollowUp).length;
+    const refunds = listed.filter(refundDue).length;
     return { paid, transit, awaiting, needsSize, followUp, refunds };
-  }, [orders]);
+  }, [listed]);
 
   /** Con texto en el buscador se busca en todos los pedidos, sin importar pestaña ni filtros. */
   const searching = tab !== "gifts" && query.trim() !== "";
@@ -498,7 +514,6 @@ export function VentasBoard() {
   /** El filtro por fecha no aplica a las columnas de «Por despachar». */
   const datable = view !== "pipeline" && view !== "gifts";
 
-  const ordersById = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
   const carriers = useMemo(
     () =>
       new Map(
@@ -512,27 +527,26 @@ export function VentasBoard() {
   /** Sin distinguir mayúsculas: cada transportadora aparece una vez. */
   const carrierOptions = useMemo(() => {
     const options = new Map<string, string>();
-    for (const label of carriers.values()) {
+    for (const order of listed) {
+      const label = carriers.get(order.id);
       if (label && !options.has(label.toLocaleLowerCase("es"))) options.set(label.toLocaleLowerCase("es"), label);
     }
     if (carrierFilter && carrierFilter !== NO_CARRIER && !options.has(carrierFilter)) {
       options.set(carrierFilter, carrierFilterLabel);
     }
     return [...options].sort((a, b) => a[1].localeCompare(b[1], "es"));
-  }, [carriers, carrierFilter, carrierFilterLabel]);
-  /** Ventas hijas de cada venta, para mostrar en la tarjeta lo que va en su paquete. */
-  const addonsByParent = useMemo(() => {
-    const map = new Map<string, MoraOrder[]>();
-    for (const order of orders) {
-      const parentId = order.meta?.addonOf?.orderId;
-      if (parentId) map.set(parentId, [...(map.get(parentId) ?? []), order]);
-    }
-    return map;
-  }, [orders]);
+  }, [listed, carriers, carrierFilter, carrierFilterLabel]);
+  /** Todas las añadiduras de cada venta, también las hechas sobre otra añadidura. */
+  const addonsByParent = useMemo(() => addonDescendants(orders), [orders]);
 
   const filtered = useMemo(() => {
-    const list = orders.filter((order) => {
-      if (searching) return matchesOrderQuery(order, query);
+    // La venta y las añadiduras que solo se ven dentro de ella: buscarlas la encuentra.
+    const withHidden = (order: MoraOrder) => [
+      order,
+      ...(addonsByParent.get(order.id) ?? []).filter((child) => addonListVisibility(child, ordersById) === "inside"),
+    ];
+    const list = listed.filter((order) => {
+      if (searching) return withHidden(order).some((item) => matchesOrderQuery(item, query));
       if (view === "pipeline" && !["paid", "sizer_transit", "in_transit"].includes(order.status)) return false;
       if (view === "awaiting_payment" && order.status !== "awaiting_payment") return false;
       if (view === "delivered" && order.status !== "delivered") return false;
@@ -548,10 +562,24 @@ export function VentasBoard() {
     // Las columnas se ordenan al pintarlas, cada una con su fecha.
     if (!datable) return list;
     // Quien escribe el número de un pedido lo quiere de primero, antes que las coincidencias parciales.
-    const exact = (order: MoraOrder) => Number(searching && isExactOrderNumber(order, query));
+    const exact = (order: MoraOrder) =>
+      Number(searching && withHidden(order).some((item) => isExactOrderNumber(item, query)));
     const compare = compareOrders(sort, (order) => orderDate(order, view), ordersById);
     return list.sort((a, b) => exact(b) - exact(a) || compare(a, b));
-  }, [orders, query, searching, view, datable, sort, dateRange, followStatus, carrierFilter, carriers, ordersById]);
+  }, [
+    listed,
+    addonsByParent,
+    query,
+    searching,
+    view,
+    datable,
+    sort,
+    dateRange,
+    followStatus,
+    carrierFilter,
+    carriers,
+    ordersById,
+  ]);
 
   // Cambiar de pestaña, búsqueda o filtros vuelve a la primera tanda.
   const pageKey = [tab, query.trim(), sort, dateRange, followStatus, carrierFilter].join("|");
@@ -1298,6 +1326,7 @@ export function VentasBoard() {
                         busy={busy}
                         carrier={carriers.get(order.id) ?? ""}
                         addons={addonsByParent.get(order.id)}
+                        ordersById={ordersById}
                         onOpen={() => {
                           setSelected(order);
                           setTracking(pendingGuideFor(order));
@@ -1338,6 +1367,7 @@ export function VentasBoard() {
                 busy={busy}
                 carrier={carriers.get(order.id) ?? ""}
                 addons={addonsByParent.get(order.id)}
+                ordersById={ordersById}
                 onOpen={() => {
                   setSelected(order);
                   setTracking(pendingGuideFor(order));
@@ -1406,7 +1436,9 @@ export function VentasBoard() {
           linkedStatus={
             orders.find((item) => item.id === selectedFresh.meta?.warrantyOrderId)?.status ?? ""
           }
-          addons={orders.filter((item) => item.meta?.addonOf?.orderId === selectedFresh.id)}
+          addons={addonsByParent.get(selectedFresh.id) ?? []}
+          ordersById={ordersById}
+          lagging={addonLagsParent(selectedFresh, ordersById.get(selectedFresh.meta?.addonOf?.orderId ?? ""))}
           onWarranty={() => askWarranty(selectedFresh)}
           onWarrantyReceived={() => askWarrantyReceived(selectedFresh)}
           onOpenOrder={(id) => void openOrder(id)}
@@ -1423,7 +1455,7 @@ export function VentasBoard() {
         <AddressDialog
           key={addressing.id}
           order={ordersById.get(addressing.id) ?? addressing}
-          addons={addonsByParent.get(addressing.id) ?? []}
+          addons={orders.filter((item) => item.meta?.addonOf?.orderId === addressing.id)}
           authorizedFetch={authorizedFetch}
           onClose={() => setAddressing(null)}
           onStale={() => void load()}
@@ -2481,6 +2513,7 @@ function OrderCard({
   order,
   carrier,
   addons,
+  ordersById,
   when,
   busy,
   onOpen,
@@ -2491,8 +2524,9 @@ function OrderCard({
 }: {
   order: MoraOrder;
   carrier: string;
-  /** Ventas hijas de esta venta. */
+  /** Añadiduras de esta venta, de cualquier nivel. */
   addons?: MoraOrder[];
+  ordersById: Map<string, MoraOrder>;
   /** Fecha que importa en la vista (creación, talla puesta, entrega o cancelación). */
   when?: string;
   busy: string;
@@ -2506,10 +2540,7 @@ function OrderCard({
   const guideTag = showsGuideTag(order);
   const enCursoOpen = canMarkEnCurso(order);
   const enCurso = enCursoOpen ? order.enCurso : undefined;
-  const lines = [
-    ...order.items.map((item) => ({ item, from: "" })),
-    ...addonPackageItems(order.id, addons ?? []).map((row) => ({ item: row.item, from: row.orderNumber })),
-  ];
+  const addonOf = order.meta?.addonOf;
   const guide = guideKindFor(order);
   const local = isLocalDelivery(order);
   // Sin guía del tramo, primero se crea; la guía a mano se escribe en el detalle.
@@ -2521,7 +2552,10 @@ function OrderCard({
     <li className="ventas-row">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
-            <p className="font-medium tracking-[0.02em]">{order.orderNumber}</p>
+            <p className="font-medium tracking-[0.02em]">
+              {addonOf ? `Añadidura de ${addonRootNumber(order, ordersById)}` : order.orderNumber}
+            </p>
+            {addonOf ? <p className="text-[11px] text-[var(--admin-muted)]">{order.orderNumber}</p> : null}
             <p className="mt-1 text-[14px]">
               {order.customer.firstName} {order.customer.lastName}
             </p>
@@ -2529,17 +2563,43 @@ function OrderCard({
               {order.shipping.ciudad || "Sin ciudad"} · {ORDER_CHANNEL_LABEL[order.channel]}
             </p>
             <span className="order-card-items">
-              {lines.slice(0, CARD_ITEM_LINES).map(({ item, from }, index) => (
-                <span key={`${from}-${item.key}-${index}`} className="order-card-item">
+              {order.items.slice(0, CARD_ITEM_LINES).map((item, index) => (
+                <span key={`${item.key}-${index}`} className="order-card-item">
                   <span>{commerceLineLabel(item)}</span>
                   {item.bonus ? <span className="order-gift-tag">Obsequio</span> : null}
-                  {from ? <span className="order-card-item-from">de {from}</span> : null}
                 </span>
               ))}
-              {lines.length > CARD_ITEM_LINES ? (
-                <span className="order-card-item order-card-item-from">+{lines.length - CARD_ITEM_LINES} más</span>
+              {order.items.length > CARD_ITEM_LINES ? (
+                <span className="order-card-item order-card-item-more">
+                  +{order.items.length - CARD_ITEM_LINES} más
+                </span>
               ) : null}
             </span>
+            {(addons ?? []).map((child) => {
+              const own = addonOwnNotes(child);
+              return (
+                <span
+                  key={child.id}
+                  className={`order-card-addon${child.status === "cancelled" ? " is-cancelled" : ""}`}
+                >
+                  <span className="order-card-addon-title">
+                    Añadidura {child.orderNumber} · {formatMoney(child.totals.total)}
+                  </span>
+                  <span className="order-card-addon-place">
+                    {addonPlaceLabel(child, order.id, ordersById.get(child.meta?.addonOf?.orderId ?? ""))}
+                  </span>
+                  <span className="order-card-addon-items">
+                    {child.items.map((item) => commerceLineLabel(item)).join(" · ")}
+                  </span>
+                  {child.status !== "cancelled" && child.invoice?.status === "failed" ? (
+                    <span className="order-card-addon-error">
+                      Factura sin emitir: {child.invoice.error ?? "error"}
+                    </span>
+                  ) : null}
+                  {own ? <span className="order-card-notes-text">{own}</span> : null}
+                </span>
+              );
+            })}
             <p className="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--admin-muted)]">
               {courtesyLabel(order) ? (
                 <span className={`order-courtesy-pill is-${courtesyKind(order)}`}>{courtesyLabel(order)}</span>
@@ -3232,21 +3292,28 @@ function WarrantyCard({
 function AddonCard({
   order,
   addons,
+  ordersById,
   onOpen,
 }: {
   order: MoraOrder;
   addons: MoraOrder[];
+  ordersById: Map<string, MoraOrder>;
   onOpen: (id: string) => void;
 }) {
   const parent = order.meta?.addonOf;
   if (!parent && addons.length === 0) return null;
+  const root = addonRoot(order, ordersById);
   return (
     <section className="order-warranty mt-4 rounded-2xl bg-[var(--admin-field)] p-4 text-[13px]">
       <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">Ventas enlazadas</p>
       {parent ? (
         <>
-          <button type="button" onClick={() => onOpen(parent.orderId)} className="order-step-link mt-2">
-            Ver venta original {parent.orderNumber}
+          <button
+            type="button"
+            onClick={() => onOpen(root.id === order.id ? parent.orderId : root.id)}
+            className="order-step-link mt-2"
+          >
+            Ver venta original {addonRootNumber(order, ordersById)}
           </button>
           {parent.withShipment ? <p className="mt-2">Va con {parent.orderNumber}. No lleva guía propia.</p> : null}
           {parent.released ? (
@@ -3271,7 +3338,11 @@ function AddonCard({
                 : child.invoice?.status === "failed"
                   ? `Factura sin emitir: ${child.invoice.error ?? "error"}`
                   : "Factura pendiente"}
-            {ridesWithParent(child) ? " · va en este envío" : ""}
+            {!ridesWithParent(child)
+              ? ""
+              : child.meta?.addonOf?.orderId === order.id
+                ? " · va en este envío"
+                : ` · va con ${child.meta?.addonOf?.orderNumber}`}
           </p>
           {child.status !== "cancelled" && child.invoice?.status === "failed" ? (
             <p className="text-[12px] text-amber-900" role="alert">
@@ -3380,11 +3451,16 @@ function OrderDrawer({
   onWarrantyReceived,
   onOpenOrder,
   addons,
+  ordersById,
+  lagging,
 }: {
   order: MoraOrder;
   carrier: string;
-  /** Ventas hijas de «Añadir artículo». */
+  /** Añadiduras de «Añadir artículo», de cualquier nivel. */
   addons: MoraOrder[];
+  ordersById: Map<string, MoraOrder>;
+  /** Añadidura que viaja con otra venta que ya avanzó sin ella. */
+  lagging: boolean;
   tracking: string;
   setTracking: (value: string) => void;
   busy: string;
@@ -3597,7 +3673,8 @@ function OrderDrawer({
                   : "Te toca a ti"}
           </p>
           <h3 className="order-next-title">{next.title}</h3>
-          <p className="order-next-body">{next.body}</p>
+          {/* Atrasada ya no se puede empacar en esa caja: queda solo el aviso de abajo. */}
+          {lagging ? null : <p className="order-next-body">{next.body}</p>}
           {packageExtraRows.length > 0 && next.tone !== "done" && next.tone !== "cancelled" ? (
             <p className="order-next-body">
               Incluye también:{" "}
@@ -3694,6 +3771,23 @@ function OrderDrawer({
             </button>
           ) : null}
 
+          {lagging ? (
+            <>
+              <p className="order-next-body">
+                {order.meta?.addonOf?.orderNumber} ya avanzó y esta añadidura quedó atrás. Si el cliente ya la
+                recibió, márcala entregada.
+              </p>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => onAsk("deliver")}
+                className="admin-cta mt-3 h-11 w-full disabled:opacity-40"
+              >
+                Marcar entregado
+              </button>
+            </>
+          ) : null}
+
           {next.action === "deliver" ? (
             <button
               type="button"
@@ -3719,7 +3813,7 @@ function OrderDrawer({
           ) : null}
         </section>
 
-        <AddonCard order={order} addons={addons} onOpen={onOpenOrder} />
+        <AddonCard order={order} addons={addons} ordersById={ordersById} onOpen={onOpenOrder} />
 
         <WarrantyCard
           order={order}

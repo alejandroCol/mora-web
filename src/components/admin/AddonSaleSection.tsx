@@ -7,6 +7,7 @@ import {
   addonLinesError,
   addonPriceError,
   canShipWithParent,
+  hasAnyGuide,
   mergeAddonLines,
   needsPaymentReference,
   sameQuantities,
@@ -17,6 +18,7 @@ import { subtotalOf } from "@/commerce/cartMath";
 import { DOCUMENT_TYPES } from "@/commerce/labels";
 import { lineSwatch, lineUnitPrice } from "@/commerce/lines";
 import { looksLikeEmail, MANUAL_PAY_LABEL, MANUAL_PAY_METHODS, type ManualPayMethod } from "@/commerce/manualSale";
+import { sizerHasGuide, sizerPending } from "@/commerce/shipments";
 import { commerceLineLabel, orderNeedsSize } from "@/commerce/sizing";
 import { stockSku } from "@/commerce/sku";
 import type { CartLine, MoraOrder } from "@/commerce/types";
@@ -92,7 +94,11 @@ export function AddonSaleSection({
   const [method, setMethod] = useState<ManualPayMethod>("transferencia");
   const [reference, setReference] = useState("");
   const canRide = canShipWithParent(order);
+  /** Con guía ya creada hay que confirmar, además, que el paquete no ha salido. */
+  const guided = hasAnyGuide(order);
+  const meterGuide = sizerPending(order) && sizerHasGuide(order);
   const [delivery, setDelivery] = useState<AddonDelivery>(canRide ? "with_parent" : "separate");
+  const [notShipped, setNotShipped] = useState(false);
   const [documentType, setDocumentType] = useState(order.customer.documentType?.trim() || "CC");
   const [documentNumber, setDocumentNumber] = useState(order.customer.documentNumber ?? "");
   const [email, setEmail] = useState(order.customer.email ?? "");
@@ -111,7 +117,13 @@ export function AddonSaleSection({
   const waitsSize = orderNeedsSize(order.items);
   const rideLabel = waitsSize
     ? "Sale con los anillos, después de confirmar la talla"
-    : "Va con el envío de esta venta";
+    : meterGuide
+      ? "Sale con los anillos"
+      : "Va con el envío de esta venta";
+  const rides = canRide && delivery === "with_parent";
+  const guideWarning = meterGuide
+    ? "Ya hay guía del medidor: lo añadido no va en esa caja, sale con los anillos."
+    : "La guía ya creada no sube el valor declarado ni el peso. Mete las piezas en la misma caja.";
   const dirty = open && lines.length > 0;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   const priceError = addonPriceError(chargedCop, catalogCop);
@@ -124,7 +136,9 @@ export function AddonSaleSection({
         ? "Falta el documento"
         : !looksLikeEmail(email)
           ? "Falta un correo válido"
-          : "");
+          : rides && guided && !notShipped
+            ? "Confirma que el paquete no ha salido"
+            : "");
   const skuOf = (line: CartLine) => stockSku(line) ?? "";
   const inList = (sku: string) => lines.reduce((sum, line) => sum + (skuOf(line) === sku ? line.qty : 0), 0);
   const free = (sku: string) => Math.max(0, left(sku) - inList(sku));
@@ -137,6 +151,8 @@ export function AddonSaleSection({
     setPriceReset(false);
     setPickError("");
     setReference("");
+    setDelivery(canRide ? "with_parent" : "separate");
+    setNotShipped(false);
     setConfirming(false);
     setUncertain(false);
     setDuplicate("");
@@ -181,6 +197,7 @@ export function AddonSaleSection({
       method,
       reference: reference.trim() || undefined,
       delivery: canRide ? delivery : "separate",
+      ...(rides && guided ? { packageNotShipped: notShipped } : {}),
       documentType,
       documentNumber,
       email,
@@ -300,12 +317,15 @@ export function AddonSaleSection({
             {reference.trim() ? ` · ${reference.trim()}` : ""}
           </p>
           <p>
-            {canRide && delivery === "with_parent"
+            {rides
               ? waitsSize
                 ? `Sale con los anillos de ${order.orderNumber}, después de confirmar la talla.`
-                : `Va con el envío de ${order.orderNumber}.`
+                : meterGuide
+                  ? `Sale con los anillos de ${order.orderNumber}.`
+                  : `Va con el envío de ${order.orderNumber}.`
               : "Envío aparte o entrega en mano."}
           </p>
+          {rides && guided ? <p className="sale-note oe-ship-warn">{guideWarning}</p> : null}
           <p>
             {documentType} {documentNumber.replace(/\D/g, "")} · {email.trim()}
           </p>
@@ -468,28 +488,46 @@ export function AddonSaleSection({
                 </label>
               </div>
               {canRide ? (
-                <div className="sale-seg" role="tablist" aria-label="Entrega de lo añadido">
-                  {(
-                    [
-                      ["with_parent", rideLabel],
-                      ["separate", "Envío aparte / entrega en mano"],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      role="tab"
-                      aria-selected={delivery === id}
-                      className={delivery === id ? "is-on" : ""}
-                      onClick={() => setDelivery(id)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <div className="sale-seg" role="tablist" aria-label="Entrega de lo añadido">
+                    {(
+                      [
+                        ["with_parent", rideLabel],
+                        ["separate", "Envío aparte / entrega en mano"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={delivery === id}
+                        className={delivery === id ? "is-on" : ""}
+                        onClick={() => setDelivery(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                {rides && guided ? (
+                  <>
+                    <p className="sale-note oe-ship-warn" role="status">
+                      {guideWarning}
+                    </p>
+                    <label className="flex items-start gap-2 text-[13px]">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={notShipped}
+                        onChange={(event) => setNotShipped(event.target.checked)}
+                      />
+                      <span>El paquete no ha salido</span>
+                    </label>
+                  </>
+                ) : null}
+                </>
               ) : (
                 <p className="sale-hint">
-                  Esta venta ya salió o tiene guía: lo añadido va con envío aparte o entrega en mano.
+                  Esta venta ya salió: lo añadido va con envío aparte o entrega en mano.
                 </p>
               )}
             </>

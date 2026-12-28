@@ -31,6 +31,8 @@ export type AddonSaleRequest = {
   method: PaymentMethod;
   reference?: string;
   delivery: AddonDelivery;
+  /** La original ya tiene guía: el vendedor confirmó que el paquete no ha salido. */
+  packageNotShipped?: boolean;
   documentType?: string;
   documentNumber?: string;
   email?: string;
@@ -90,12 +92,132 @@ export function ridesWithParent(order: Pick<MoraOrder, "meta">) {
   return order.meta?.addonOf?.withShipment === true;
 }
 
-/** Solo se puede sumar al paquete si la original no ha salido ni tiene guía en ningún tramo. */
-export function canShipWithParent(order: Pick<MoraOrder, "status" | "meta" | "shipping" | "shipments">) {
-  if (order.status !== "paid" || ridesWithParent(order)) return false;
-  return [order.shipping, order.shipments?.sizer, order.shipments?.rings].every(
-    (leg) => !leg?.hekaGuideId?.trim() && !leg?.trackingNumber?.trim() && !leg?.dropiOrderId?.trim(),
+/** Se puede sumar al paquete mientras la original siga pagada y sin salir, tenga o no guía. */
+export function canShipWithParent(order: Pick<MoraOrder, "status" | "meta">) {
+  return order.status === "paid" && !ridesWithParent(order);
+}
+
+/** La venta ya tiene guía (o número) en algún tramo: sumar al paquete pide confirmar que no ha salido. */
+export function hasAnyGuide(order: Pick<MoraOrder, "shipping" | "shipments">) {
+  return [order.shipping, order.shipments?.sizer, order.shipments?.rings].some((leg) =>
+    Boolean(leg?.hekaGuideId?.trim() || leg?.trackingNumber?.trim() || leg?.dropiOrderId?.trim()),
   );
+}
+
+/** Observación con la que nace la venta añadida. */
+export function addonAutoNote(parentNumber: string) {
+  return `Añadido a ${parentNumber}`;
+}
+
+/** Las observaciones escritas en la añadidura, sin la automática. */
+export function addonOwnNotes(child: Pick<MoraOrder, "meta" | "notes">) {
+  const auto = addonAutoNote(child.meta?.addonOf?.orderNumber ?? "");
+  return (child.notes ?? "")
+    .split("\n")
+    .filter((line) => line.trim() !== auto)
+    .join("\n")
+    .trim();
+}
+
+/** Cancelado y la plata todavía no vuelve al cliente. */
+export function refundDue(order: Pick<MoraOrder, "status" | "refund">) {
+  return order.status === "cancelled" && Boolean(order.refund && order.refund.amountCop > 0 && !order.refund.settledAt);
+}
+
+type AddonView = Pick<MoraOrder, "id" | "status" | "meta" | "refund">;
+
+/** Va en la caja de la original, pero la original ya avanzó y ella se quedó atrás. */
+export function addonLagsParent(child: AddonView, parent: AddonView | undefined) {
+  if (!parent || !ridesWithParent(child) || child.meta?.addonOf?.orderId !== parent.id) return false;
+  if (parent.status === "in_transit") return child.status === "paid";
+  if (parent.status === "delivered") return child.status !== "delivered" && child.status !== "cancelled";
+  return false;
+}
+
+/**
+ * Cómo se lista una venta: `order`, venta normal; `inside`, añadidura que solo se ve dentro de la
+ * principal; `addon`, añadidura con tarjeta propia porque todavía pide atención.
+ */
+export function addonCardVisibility(child: AddonView, parent: AddonView | undefined): "order" | "addon" | "inside" {
+  const link = child.meta?.addonOf;
+  if (!link) return "order";
+  if (!parent || parent.id !== link.orderId || parent.status === "cancelled" || refundDue(child)) return "addon";
+  if (ridesWithParent(child)) return addonLagsParent(child, parent) ? "addon" : "inside";
+  return child.status === "delivered" || child.status === "cancelled" ? "inside" : "addon";
+}
+
+type AddonNode = Pick<MoraOrder, "id" | "orderNumber" | "meta">;
+
+/**
+ * La venta principal de una añadidura, subiendo también por las añadiduras de añadiduras: la más alta
+ * que esté cargada. Sin principal cargada, o con un ciclo en los datos, es ella misma.
+ */
+export function addonRoot<T extends AddonNode>(order: T, byId: ReadonlyMap<string, T>): T {
+  const seen = new Set([order.id]);
+  let current = order;
+  for (;;) {
+    const parent = byId.get(current.meta?.addonOf?.orderId ?? "");
+    if (!parent) return current;
+    if (seen.has(parent.id)) return order;
+    seen.add(parent.id);
+    current = parent;
+  }
+}
+
+/** Número de la venta principal, para nombrar la añadidura; `""` si no es añadidura. */
+export function addonRootNumber<T extends AddonNode>(order: T, byId: ReadonlyMap<string, T>) {
+  const link = order.meta?.addonOf;
+  if (!link) return "";
+  const root = addonRoot(order, byId);
+  if (root.id === order.id) return link.orderNumber;
+  return root.meta?.addonOf?.orderNumber ?? root.orderNumber;
+}
+
+/** Cada venta con todas sus descendientes: hijas, hijas de las hijas, etc. */
+export function addonDescendants<T extends AddonNode>(orders: T[]): Map<string, T[]> {
+  const byId = new Map(orders.map((order) => [order.id, order]));
+  const map = new Map<string, T[]>();
+  for (const order of orders) {
+    const seen = new Set([order.id]);
+    let parentId = order.meta?.addonOf?.orderId;
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      map.set(parentId, [...(map.get(parentId) ?? []), order]);
+      parentId = byId.get(parentId)?.meta?.addonOf?.orderId;
+    }
+  }
+  return map;
+}
+
+/**
+ * `addonCardVisibility` contando la cadena completa: solo queda `inside` si hay una principal viva que
+ * la muestre.
+ */
+export function addonListVisibility<T extends AddonNode & AddonView>(
+  order: T,
+  byId: ReadonlyMap<string, T>,
+): "order" | "addon" | "inside" {
+  const link = order.meta?.addonOf;
+  if (!link) return "order";
+  const root = addonRoot(order, byId);
+  if (root.id === order.id || root.status === "cancelled") return "addon";
+  return addonCardVisibility(order, byId.get(link.orderId));
+}
+
+/**
+ * Dónde va una añadidura, para su bloque en la tarjeta de `holderId` (una ascendiente suya).
+ * `parent` es su venta inmediata.
+ */
+export function addonPlaceLabel(child: AddonView, holderId: string, parent: AddonView | undefined) {
+  if (child.status === "cancelled") return "Cancelada";
+  if (child.status === "delivered") return "Ya entregada";
+  const link = child.meta?.addonOf;
+  if (ridesWithParent(child)) {
+    if (addonLagsParent(child, parent)) return "Quedó atrás";
+    return link?.orderId === holderId ? "Va en la caja" : `Va en la caja de ${link?.orderNumber}`;
+  }
+  // La original se canceló cuando ya iba en camino: la pieza salió en esa caja.
+  return link?.released && child.status === "in_transit" ? "Va en esa caja" : "Envío aparte";
 }
 
 export function needsPaymentReference(method: PaymentMethod) {

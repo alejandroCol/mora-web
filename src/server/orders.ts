@@ -448,6 +448,8 @@ export async function createManualOrder(input: {
       tx.set(db.collection(COLLECTIONS.orderNumbers).doc(orderNumber), { orderId: ref.id, createdAt: now });
       tx.update(parentRef, {
         "meta.addonOrderIds": FieldValue.arrayUnion(ref.id),
+        // Entra algo a la caja: la original vuelve a quedar sin alistar.
+        ...(addon.withShipment ? { alistar: FieldValue.delete() } : {}),
         updatedAt: now,
         timeline: [
           ...parent.timeline,

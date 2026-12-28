@@ -1,11 +1,13 @@
 import {
   ADDON_MAX_LINES,
   ADDON_MAX_QTY,
+  addonAutoNote,
   addonLinesError,
   addonOrderId,
   addonPriceError,
   addonRequestLines,
   canShipWithParent,
+  hasAnyGuide,
   mergeAddonLines,
   needsPaymentReference,
   validAddonRequestId,
@@ -58,12 +60,15 @@ function cleanLines(body: AddonSaleRequest): CartLine[] {
   return lines;
 }
 
-function assertParent(parent: MoraOrder, withShipment: boolean) {
+function assertParent(parent: MoraOrder, withShipment: boolean, packageNotShipped: boolean) {
   const blocker = orderEditBlocker(parent);
   if (blocker) fail(blocker, 409);
   if (isCourtesyOrder(parent)) fail("No se añaden artículos cobrados a un regalo o una garantía.", 409);
   if (withShipment && !canShipWithParent(parent)) {
-    fail("Ese envío ya salió o tiene guía. Elige «Envío aparte».", 409);
+    fail("Ese envío ya salió. Elige «Envío aparte».", 409);
+  }
+  if (withShipment && hasAnyGuide(parent) && !packageNotShipped) {
+    fail("Esa venta ya tiene guía. Vuelve a abrirla y confirma que el paquete no ha salido.", 409);
   }
 }
 
@@ -84,7 +89,8 @@ export async function createAddonSale(input: {
   if (!parent) fail("Pedido no encontrado.", 404);
   if (body.delivery !== "with_parent" && body.delivery !== "separate") fail("Elige cómo se entrega.");
   const withShipment = body.delivery === "with_parent";
-  assertParent(parent, withShipment);
+  const packageNotShipped = body.packageNotShipped === true;
+  assertParent(parent, withShipment, packageNotShipped);
 
   const method = body.method as ManualPayMethod;
   if (!MANUAL_PAY_METHODS.includes(method)) fail("Elige el medio de pago.");
@@ -127,14 +133,14 @@ export async function createAddonSale(input: {
     payment: { method, paid: true, reference },
     invoice: true,
     discountCop: catalogCop - chargedCop,
-    notes: `Añadido a ${parent.orderNumber}`,
+    notes: addonAutoNote(parent.orderNumber),
     createdBy: input.staff.uid,
     ...(parent.channel !== "online" ? { channel: parent.channel } : {}),
     addon: {
       id,
       parentId: parent.id,
       withShipment,
-      assertParent: (fresh) => assertParent(fresh, withShipment),
+      assertParent: (fresh) => assertParent(fresh, withShipment, packageNotShipped),
       confirmDuplicate: body.confirmDuplicate === true,
     },
   });

@@ -26,14 +26,12 @@ import { commerceLineLabel, isSizePending, orderHasSizer, orderNeedsSize } from 
 import {
   awaitsDispatch,
   correctedMeterTraveling,
-  dispatchCarrierLabel,
   enCaminoHasGuide,
   enCaminoTarget,
   guideKindFor,
   isLocalDelivery,
   isLocalLeg,
   localCityName,
-  movingCarrierLabel,
   orderStatusLabel,
   ringsGuideId,
   ringsTrackingNumber,
@@ -56,18 +54,32 @@ import { GiftsPanel } from "./GiftsPanel";
 import { ManualSaleForm } from "./ManualSaleForm";
 import { OrderEditDialog } from "./OrderEditDialog";
 import { addonPackageItems, ridesWithParent } from "@/commerce/addonSale";
+import { orderCarrierLabel } from "@/commerce/orderCarrier";
 import { orderEditBlocker } from "@/commerce/orderEdit";
 
 type Tab = "pipeline" | "awaiting_payment" | "delivered" | "followup" | "cancelled" | "all" | "gifts";
 
 type FollowUpAction = "whatsapp" | "resend" | "manual" | "clear";
 
-type SortDir = "newest" | "oldest";
+type SortOrder = "newest" | "oldest" | "alistados" | "sin_alistar";
 type DateRange = "all" | "today" | "week" | "older";
 type FollowStatus = "all" | "delivered" | "in_transit";
 
 /** Cuántas tarjetas pinta una vista de lista antes de «Ver más». */
 const PAGE_SIZE = 60;
+
+const SORT_ORDERS: { id: SortOrder; label: string }[] = [
+  { id: "newest", label: "Más recientes" },
+  { id: "oldest", label: "Más antiguos" },
+  { id: "alistados", label: "Alistados primero" },
+  { id: "sin_alistar", label: "Sin alistar primero" },
+];
+
+/** Valor del filtro para las ventas sin transportadora; "" es «Todas». */
+const NO_CARRIER = "__none";
+
+/** Líneas de artículos que muestra la tarjeta antes de «+N más». */
+const CARD_ITEM_LINES = 4;
 
 const DATE_RANGES: { id: DateRange; label: string }[] = [
   { id: "all", label: "Cualquier fecha" },
@@ -101,6 +113,32 @@ function orderDateLabel(order: MoraOrder, tab: Tab) {
   if (tab === "delivered") return `Entregado ${when}`;
   if (tab === "cancelled") return `Cancelado ${when}`;
   return `Creado ${when}`;
+}
+
+/** Fecha por la que se ordena cada columna de la pipeline, como se lee en la tarjeta. */
+function pipelineDateLabel(order: MoraOrder, column: string) {
+  if (column !== "ready") return `Creado ${ago(order.createdAt)}`;
+  const at = readySince(order);
+  return `${at > order.createdAt ? "Talla puesta" : "Creado"} ${ago(at)}`;
+}
+
+/** Orden de la lista y de cada columna; entre iguales por alistado, la fecha más reciente va primero. */
+function compareOrders(
+  sort: SortOrder,
+  dateOf: (order: MoraOrder) => number,
+  ordersById: Map<string, MoraOrder>,
+) {
+  // La venta que va en el envío de otra se alista con su original.
+  const alistarOf = (order: MoraOrder) =>
+    ridesWithParent(order)
+      ? (ordersById.get(order.meta?.addonOf?.orderId ?? "") ?? order).alistar
+      : order.alistar;
+  return (a: MoraOrder, b: MoraOrder) => {
+    if (sort === "oldest") return dateOf(a) - dateOf(b);
+    const packed = Number(Boolean(alistarOf(b))) - Number(Boolean(alistarOf(a)));
+    const byPacked = sort === "alistados" ? packed : sort === "sin_alistar" ? -packed : 0;
+    return byPacked || dateOf(b) - dateOf(a);
+  };
 }
 
 function inRange(at: number, range: DateRange) {
@@ -233,6 +271,26 @@ function formatWhen(at: number) {
   }).format(at);
 }
 
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+/** «24 dic 10:34 pm» en hora de Colombia; con el año solo si no es el actual. */
+function formatUpdated(at: number) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Bogota",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+  const read = (time: number) =>
+    Object.fromEntries(parts.formatToParts(time).map((part) => [part.type, part.value]));
+  const date = read(at);
+  const year = date.year === read(Date.now()).year ? "" : ` ${date.year}`;
+  return `${date.day} ${MONTHS[Number(date.month) - 1]}${year} ${date.hour}:${date.minute} ${date.dayPeriod.toLowerCase()}`;
+}
+
 /** Espera máxima al pedir la guía o el rótulo. */
 const GUIDE_TIMEOUT_MS = 40_000;
 
@@ -254,7 +312,10 @@ export function VentasBoard() {
   const [giftOpen, setGiftOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("pipeline");
-  const [sortDir, setSortDir] = useState<SortDir>("newest");
+  const [sort, setSort] = useState<SortOrder>("newest");
+  const [carrierFilter, setCarrierFilter] = useState("");
+  /** Nombre de la opción elegida, para conservarla aunque se quede sin ventas. */
+  const [carrierFilterLabel, setCarrierFilterLabel] = useState("");
   const [dateRange, setDateRange] = useState<DateRange>("all");
   const [followStatus, setFollowStatus] = useState<FollowStatus>("all");
   const [tracking, setTracking] = useState("");
@@ -415,7 +476,40 @@ export function VentasBoard() {
   /** Con texto en el buscador se busca en todos los pedidos, sin importar pestaña ni filtros. */
   const searching = tab !== "gifts" && query.trim() !== "";
   const view: Tab = searching ? "all" : tab;
-  const sortable = view !== "pipeline" && view !== "gifts";
+  /** El filtro por fecha no aplica a las columnas de «Por despachar». */
+  const datable = view !== "pipeline" && view !== "gifts";
+
+  const ordersById = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
+  const carriers = useMemo(
+    () =>
+      new Map(
+        orders.map((order) => [
+          order.id,
+          orderCarrierLabel(order, ordersById.get(order.meta?.addonOf?.orderId ?? "")),
+        ]),
+      ),
+    [orders, ordersById],
+  );
+  /** Sin distinguir mayúsculas: cada transportadora aparece una vez. */
+  const carrierOptions = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const label of carriers.values()) {
+      if (label && !options.has(label.toLocaleLowerCase("es"))) options.set(label.toLocaleLowerCase("es"), label);
+    }
+    if (carrierFilter && carrierFilter !== NO_CARRIER && !options.has(carrierFilter)) {
+      options.set(carrierFilter, carrierFilterLabel);
+    }
+    return [...options].sort((a, b) => a[1].localeCompare(b[1], "es"));
+  }, [carriers, carrierFilter, carrierFilterLabel]);
+  /** Ventas hijas de cada venta, para mostrar en la tarjeta lo que va en su paquete. */
+  const addonsByParent = useMemo(() => {
+    const map = new Map<string, MoraOrder[]>();
+    for (const order of orders) {
+      const parentId = order.meta?.addonOf?.orderId;
+      if (parentId) map.set(parentId, [...(map.get(parentId) ?? []), order]);
+    }
+    return map;
+  }, [orders]);
 
   const filtered = useMemo(() => {
     const list = orders.filter((order) => {
@@ -426,17 +520,22 @@ export function VentasBoard() {
       if (view === "followup" && !needsFollowUp(order)) return false;
       if (view === "cancelled" && order.status !== "cancelled") return false;
       if (view === "followup" && followStatus !== "all" && order.status !== followStatus) return false;
-      return !sortable || inRange(orderDate(order, view), dateRange);
+      if (carrierFilter) {
+        const key = carriers.get(order.id)?.toLocaleLowerCase("es") || NO_CARRIER;
+        if (key !== carrierFilter) return false;
+      }
+      return !datable || inRange(orderDate(order, view), dateRange);
     });
-    if (!sortable) return list;
-    const sign = sortDir === "newest" ? -1 : 1;
+    // Las columnas se ordenan al pintarlas, cada una con su fecha.
+    if (!datable) return list;
     // Quien escribe el número de un pedido lo quiere de primero, antes que las coincidencias parciales.
     const exact = (order: MoraOrder) => Number(searching && isExactOrderNumber(order, query));
-    return list.sort((a, b) => exact(b) - exact(a) || sign * (orderDate(a, view) - orderDate(b, view)));
-  }, [orders, query, searching, view, sortable, sortDir, dateRange, followStatus]);
+    const compare = compareOrders(sort, (order) => orderDate(order, view), ordersById);
+    return list.sort((a, b) => exact(b) - exact(a) || compare(a, b));
+  }, [orders, query, searching, view, datable, sort, dateRange, followStatus, carrierFilter, carriers, ordersById]);
 
   // Cambiar de pestaña, búsqueda o filtros vuelve a la primera tanda.
-  const pageKey = [tab, query.trim(), sortDir, dateRange, followStatus].join("|");
+  const pageKey = [tab, query.trim(), sort, dateRange, followStatus, carrierFilter].join("|");
   const [page, setPage] = useState({ key: pageKey, size: PAGE_SIZE });
   if (page.key !== pageKey) setPage({ key: pageKey, size: PAGE_SIZE });
 
@@ -1028,18 +1127,40 @@ export function VentasBoard() {
         className="h-11 w-full max-w-lg rounded-full bg-white/8 px-4 text-[13px] outline-none"
       />
 
-      {sortable ? (
+      {view !== "gifts" ? (
         <div className="flex flex-wrap items-center gap-2">
           <select
-            value={sortDir}
-            onChange={(event) => setSortDir(event.target.value as SortDir)}
-            aria-label="Ordenar por fecha"
+            value={sort}
+            onChange={(event) => setSort(event.target.value as SortOrder)}
+            aria-label="Ordenar ventas"
             className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white/80 outline-none"
           >
-            <option value="newest">Más recientes primero</option>
-            <option value="oldest">Más antiguos primero</option>
+            {SORT_ORDERS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
           </select>
           {searching ? null : (
+            <select
+              value={carrierFilter}
+              onChange={(event) => {
+                setCarrierFilter(event.target.value);
+                setCarrierFilterLabel(event.target.selectedOptions[0]?.text ?? "");
+              }}
+              aria-label="Transportadora"
+              className="h-9 rounded-full bg-white/8 px-3 text-[12px] text-white/80 outline-none"
+            >
+              <option value="">Transportadora: Todas</option>
+              {carrierOptions.map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+              <option value={NO_CARRIER}>Sin transportadora</option>
+            </select>
+          )}
+          {searching || !datable ? null : (
             <select
               value={dateRange}
               onChange={(event) => setDateRange(event.target.value as DateRange)}
@@ -1074,17 +1195,22 @@ export function VentasBoard() {
               {searching ? " · buscando en todos" : ""}
             </span>
           ) : null}
-          {!searching && (sortDir !== "newest" || dateRange !== "all" || followStatus !== "all") ? (
+          {!searching &&
+          (sort !== "newest" ||
+            carrierFilter ||
+            (datable && dateRange !== "all") ||
+            (view === "followup" && followStatus !== "all")) ? (
             <button
               type="button"
               onClick={() => {
-                setSortDir("newest");
+                setSort("newest");
+                setCarrierFilter("");
                 setDateRange("all");
                 setFollowStatus("all");
               }}
               className="text-[12px] text-white/55 underline"
             >
-              Quitar filtros
+              Restablecer
             </button>
           ) : null}
         </div>
@@ -1112,7 +1238,9 @@ export function VentasBoard() {
         <div className="grid gap-4 xl:grid-cols-2">
           {PIPELINE.map((column) => {
             const list = filtered.filter((order) => pipelineColumn(order) === column.id);
-            if (column.id === "ready") list.sort((a, b) => readySince(b) - readySince(a));
+            list.sort(
+              compareOrders(sort, column.id === "ready" ? readySince : (order) => order.createdAt, ordersById),
+            );
             return (
               <section key={column.id} className="ventas-column">
                 <div className="flex items-baseline justify-between px-1">
@@ -1128,7 +1256,7 @@ export function VentasBoard() {
                   {list.length === 0 ? (
                     !loaded && loadFailed ? null : (
                       <li className="rounded-2xl bg-[var(--admin-field)] px-4 py-6 text-[13px] text-[var(--admin-muted)]">
-                        {loaded ? "Vacío" : "Cargando ventas…"}
+                        {!loaded ? "Cargando ventas…" : carrierFilter ? "Nada con esta transportadora" : "Vacío"}
                       </li>
                     )
                   ) : (
@@ -1136,15 +1264,16 @@ export function VentasBoard() {
                       <OrderCard
                         key={order.id}
                         order={order}
+                        when={pipelineDateLabel(order, column.id)}
                         busy={busy}
-                        opening={opening}
+                        carrier={carriers.get(order.id) ?? ""}
+                        addons={addonsByParent.get(order.id)}
                         onOpen={() => {
                           setSelected(order);
                           setTracking(pendingGuideFor(order));
                           setHekaError("");
                         }}
                         onCreate={() => askGuide(order)}
-                        onView={(leg) => void viewGuide(order, leg)}
                         onAlistar={() => askAlistar(order)}
                         onEnCurso={() => askEnCurso(order)}
                         onEnCamino={() => askEnCamino(order)}
@@ -1161,7 +1290,13 @@ export function VentasBoard() {
           {filtered.length === 0 ? (
             !loaded && loadFailed ? null : (
               <li className="rounded-[1.25rem] bg-white px-5 py-8 text-[14px] text-[var(--admin-muted)] shadow-[var(--admin-shadow)]">
-                {!loaded ? "Cargando ventas…" : searching ? "Ningún pedido coincide con la búsqueda." : "Nada en esta vista."}
+                {!loaded
+                  ? "Cargando ventas…"
+                  : searching
+                    ? "Ningún pedido coincide con la búsqueda."
+                    : carrierFilter
+                      ? "Nada con esta transportadora"
+                      : "Nada en esta vista."}
               </li>
             )
           ) : (
@@ -1171,14 +1306,14 @@ export function VentasBoard() {
                 order={order}
                 when={orderDateLabel(order, view)}
                 busy={busy}
-                opening={opening}
+                carrier={carriers.get(order.id) ?? ""}
+                addons={addonsByParent.get(order.id)}
                 onOpen={() => {
                   setSelected(order);
                   setTracking(pendingGuideFor(order));
                   setHekaError("");
                 }}
                 onCreate={() => askGuide(order)}
-                onView={(leg) => void viewGuide(order, leg)}
                 onAlistar={() => askAlistar(order)}
                 onEnCurso={() => askEnCurso(order)}
                 onEnCamino={() => askEnCamino(order)}
@@ -1203,6 +1338,7 @@ export function VentasBoard() {
         <OrderDrawer
           key={selectedFresh.id}
           order={selectedFresh}
+          carrier={orderCarrierLabel(selectedFresh, ordersById.get(selectedFresh.meta?.addonOf?.orderId ?? ""))}
           tracking={tracking}
           setTracking={setTracking}
           busy={busy}
@@ -2288,25 +2424,26 @@ function Kpi({
 }
 
 function OrderCard({
-  opening,
   order,
+  carrier,
+  addons,
   when,
   busy,
   onOpen,
   onCreate,
-  onView,
   onAlistar,
   onEnCurso,
   onEnCamino,
 }: {
   order: MoraOrder;
-  /** Fecha que importa en la vista; sin ella, la última actualización. */
+  carrier: string;
+  /** Ventas hijas de esta venta. */
+  addons?: MoraOrder[];
+  /** Fecha que importa en la vista (creación, talla puesta, entrega o cancelación). */
   when?: string;
   busy: string;
   onOpen: () => void;
   onCreate: () => void;
-  opening: string[];
-  onView: (leg?: "sizer" | "rings") => void;
   onAlistar: () => void;
   onEnCurso: () => void;
   onEnCamino: () => void;
@@ -2315,14 +2452,14 @@ function OrderCard({
   const guideTag = showsGuideTag(order);
   const enCursoOpen = canMarkEnCurso(order);
   const enCurso = enCursoOpen ? order.enCurso : undefined;
-  // Solo por despachar: con quién sale el paquete.
-  const carrier = dispatchCarrierLabel(order) || movingCarrierLabel(order);
+  const lines = [
+    ...order.items.map((item) => ({ item, from: "" })),
+    ...addonPackageItems(order.id, addons ?? []).map((row) => ({ item: row.item, from: row.orderNumber })),
+  ];
   const guide = guideKindFor(order);
   const local = isLocalDelivery(order);
   // Sin guía del tramo, primero se crea; la guía a mano se escribe en el detalle.
   const camino = enCaminoHasGuide(order) ? enCaminoTarget(order) : null;
-  const sizerGuide = order.shipments?.sizer?.hekaGuideId;
-  const ringsGuide = ringsGuideId(order);
   // La del tramo más reciente: con medidor, `order.shipping` puede traer la del medidor.
   const latestGuide = orderGuides(order).at(-1);
   const notes = order.notes?.trim();
@@ -2337,14 +2474,30 @@ function OrderCard({
             <p className="mt-1 text-[13px] text-[var(--admin-muted)]">
               {order.shipping.ciudad || "Sin ciudad"} · {ORDER_CHANNEL_LABEL[order.channel]}
             </p>
+            <span className="order-card-items">
+              {lines.slice(0, CARD_ITEM_LINES).map(({ item, from }, index) => (
+                <span key={`${from}-${item.key}-${index}`} className="order-card-item">
+                  <span>{commerceLineLabel(item)}</span>
+                  {item.bonus ? <span className="order-gift-tag">Obsequio</span> : null}
+                  {from ? <span className="order-card-item-from">de {from}</span> : null}
+                </span>
+              ))}
+              {lines.length > CARD_ITEM_LINES ? (
+                <span className="order-card-item order-card-item-from">+{lines.length - CARD_ITEM_LINES} más</span>
+              ) : null}
+            </span>
             <p className="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--admin-muted)]">
               {courtesyLabel(order) ? (
                 <span className={`order-courtesy-pill is-${courtesyKind(order)}`}>{courtesyLabel(order)}</span>
               ) : (
                 <span>{PAYMENT_METHOD_LABEL[order.payment.method]}</span>
               )}
-              <span>·</span>
-              <span>{when ?? ago(order.updatedAt)}</span>
+              {when ? (
+                <>
+                  <span>·</span>
+                  <span>{when}</span>
+                </>
+              ) : null}
               {latestGuide ? (
                 <>
                   <span>·</span>
@@ -2366,15 +2519,14 @@ function OrderCard({
                 </>
               ) : null}
             </p>
-            {order.followUp || order.alistar || guideTag || carrier || enCurso ? (
-              <p className="mt-2 flex flex-wrap gap-1.5">
-                {carrier ? <CarrierTag label={carrier} /> : null}
-                {order.alistar ? <LogisticsTag kind="alistar" /> : null}
-                {guideTag ? <LogisticsTag kind="guide" /> : null}
-                {enCurso ? <EnCursoTag at={enCurso.at} /> : null}
-                {order.followUp ? <FollowUpTag /> : null}
-              </p>
-            ) : null}
+            <p className="mt-2 flex flex-wrap gap-1.5">
+              {carrier ? <CarrierTag label={carrier} /> : null}
+              {order.alistar ? <LogisticsTag kind="alistar" /> : null}
+              {guideTag ? <LogisticsTag kind="guide" /> : null}
+              {enCurso ? <EnCursoTag at={enCurso.at} /> : null}
+              {order.followUp ? <FollowUpTag /> : null}
+              <span className="order-logistics-tag is-updated">Actualizado {formatUpdated(order.updatedAt)}</span>
+            </p>
             {notes ? (
               <span className="order-card-notes">
                 <span className="order-card-notes-label">Observaciones</span>
@@ -2437,28 +2589,6 @@ function OrderCard({
               >
                 <Spin on={busy === `${order.id}:status:${camino.to}`} />
                 {camino.label}
-              </button>
-            ) : null}
-            {sizerGuide ? (
-              <button
-                type="button"
-                disabled={Boolean(busy) || opening.includes(`${order.id}:view:sizer`)}
-                onClick={() => onView("sizer")}
-                className="h-9 rounded-full bg-[var(--admin-field)] px-4 text-[12px] disabled:opacity-40"
-              >
-                <Spin on={opening.includes(`${order.id}:view:sizer`)} />
-                {isLocalLeg(order.shipments?.sizer) ? "Rótulo medidor" : "Ver medidor"}
-              </button>
-            ) : null}
-            {ringsGuide ? (
-              <button
-                type="button"
-                disabled={Boolean(busy) || opening.includes(`${order.id}:view:rings`)}
-                onClick={() => onView("rings")}
-                className="h-9 rounded-full bg-[var(--admin-field)] px-4 text-[12px] disabled:opacity-40"
-              >
-                <Spin on={opening.includes(`${order.id}:view:rings`)} />
-                {isLocalLeg(order.shipments?.rings) ? "Ver rótulo" : "Ver guía"}
               </button>
             ) : null}
           </div>
@@ -2581,18 +2711,19 @@ function CarrierTag({ label }: { label: string }) {
  */
 function LogisticsCard({
   order,
+  carrier,
   busy,
   onAlistar,
   onEnCurso,
 }: {
   order: MoraOrder;
+  carrier: string;
   busy: string;
   onAlistar: () => void;
   onEnCurso: () => void;
 }) {
   const mark = order.alistar;
   const guideTag = showsGuideTag(order);
-  const carrier = dispatchCarrierLabel(order) || movingCarrierLabel(order);
   const enCursoOpen = canMarkEnCurso(order);
   const enCurso = enCursoOpen ? order.enCurso : undefined;
   const enCursoToday = Boolean(enCurso && daysSince(enCurso.at) === 0);
@@ -3111,6 +3242,7 @@ function GiftReceiptLinks({ orderId, rings }: { orderId: string; rings: GiftRece
 
 function OrderDrawer({
   order,
+  carrier,
   tracking,
   setTracking,
   busy,
@@ -3141,6 +3273,7 @@ function OrderDrawer({
   addons,
 }: {
   order: MoraOrder;
+  carrier: string;
   /** Ventas hijas de «Añadir artículo». */
   addons: MoraOrder[];
   tracking: string;
@@ -3223,8 +3356,6 @@ function OrderDrawer({
   const caminoReady = enCaminoHasGuide(order) || Boolean(tracking.trim());
   const sizerLocal = isLocalLeg(order.shipments?.sizer);
   const ringsLocal = isLocalLeg(order.shipments?.rings);
-  // Misma transportadora que ve la lista.
-  const drawerCarrier = dispatchCarrierLabel(order) || movingCarrierLabel(order);
   const idDocument = order.customer.documentNumber?.trim()
     ? `${order.customer.documentType?.trim() || "CC"} ${order.customer.documentNumber.trim()}`
     : "";
@@ -3249,7 +3380,7 @@ function OrderDrawer({
             {courtesyLabel(order) ? `${courtesyLabel(order)} · ` : ""}
             {orderStatusLabel(order)}
           </p>
-          {drawerCarrier ? <CarrierTag label={drawerCarrier} /> : null}
+          {carrier ? <CarrierTag label={carrier} /> : null}
         </div>
         <h2 className="mt-2 font-display text-3xl tracking-[-0.04em]">{order.orderNumber}</h2>
         <p className="mt-1 text-[13px] text-[var(--admin-muted)]">
@@ -3489,7 +3620,7 @@ function OrderDrawer({
         <NotesCard order={order} onSave={onSaveNotes} />
 
         {order.alistar || canAlistar(order) || showsGuideTag(order) || canMarkEnCurso(order) ? (
-          <LogisticsCard order={order} busy={busy} onAlistar={onAlistar} onEnCurso={onEnCurso} />
+          <LogisticsCard order={order} carrier={carrier} busy={busy} onAlistar={onAlistar} onEnCurso={onEnCurso} />
         ) : null}
 
         {guides.length > 0 ? (
@@ -3549,6 +3680,19 @@ function OrderDrawer({
             </li>
           ))}
         </ol>
+
+        {/* Con la talla ya sin medidor no hay paso donde colgar su guía. */}
+        {sizerGuide && !steps.some((step) => step.id === "sizer") ? (
+          <button
+            type="button"
+            disabled={Boolean(busy) || opening.includes(`${order.id}:view:sizer`)}
+            onClick={() => onView("sizer")}
+            className="order-step-link"
+          >
+            <Spin on={opening.includes(`${order.id}:view:sizer`)} />
+            {sizerLocal ? "Ver rótulo del medidor" : "Ver guía del medidor"}
+          </button>
+        ) : null}
 
         {canRefreshHeka ? (
           <button

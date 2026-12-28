@@ -61,7 +61,7 @@ type Tab = "pipeline" | "awaiting_payment" | "delivered" | "followup" | "cancell
 
 type FollowUpAction = "whatsapp" | "resend" | "manual" | "clear";
 
-type SortOrder = "newest" | "oldest" | "alistados" | "sin_alistar";
+type SortOrder = "newest" | "oldest" | "alistados" | "sin_alistar" | "number_desc" | "number_asc";
 type DateRange = "all" | "today" | "week" | "older";
 type FollowStatus = "all" | "delivered" | "in_transit";
 
@@ -73,6 +73,8 @@ const SORT_ORDERS: { id: SortOrder; label: string }[] = [
   { id: "oldest", label: "Más antiguos" },
   { id: "alistados", label: "Alistados primero" },
   { id: "sin_alistar", label: "Sin alistar primero" },
+  { id: "number_desc", label: "Número: mayor a menor" },
+  { id: "number_asc", label: "Número: menor a mayor" },
 ];
 
 /** Valor del filtro para las ventas sin transportadora; "" es «Todas». */
@@ -122,6 +124,11 @@ function pipelineDateLabel(order: MoraOrder, column: string) {
   return `${at > order.createdAt ? "Talla puesta" : "Creado"} ${ago(at)}`;
 }
 
+/** `MORA-1305` → 1305. Garantías y añadidos salen del mismo consecutivo, sin sufijos. */
+function orderSeq(order: MoraOrder) {
+  return Number(order.orderNumber.match(/\d+/)?.[0] ?? 0);
+}
+
 /** Orden de la lista y de cada columna; entre iguales por alistado, la fecha más reciente va primero. */
 function compareOrders(
   sort: SortOrder,
@@ -135,6 +142,8 @@ function compareOrders(
       : order.alistar;
   return (a: MoraOrder, b: MoraOrder) => {
     if (sort === "oldest") return dateOf(a) - dateOf(b);
+    if (sort === "number_desc") return orderSeq(b) - orderSeq(a);
+    if (sort === "number_asc") return orderSeq(a) - orderSeq(b);
     const packed = Number(Boolean(alistarOf(b))) - Number(Boolean(alistarOf(a)));
     const byPacked = sort === "alistados" ? packed : sort === "sin_alistar" ? -packed : 0;
     return byPacked || dateOf(b) - dateOf(a);

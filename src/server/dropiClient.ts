@@ -86,7 +86,7 @@ export function dropiStatusLabel(status: string) {
 
 async function dropiFetch(
   path: string,
-  init: { method?: string; body?: unknown } = {},
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<DropiEnvelope> {
   const key = integrationKey();
   if (!key) throw new Error("Falta DROPI_INTEGRATION_KEY.");
@@ -100,6 +100,7 @@ async function dropiFetch(
     },
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
     cache: "no-store",
+    signal: init.signal,
   });
   const text = await res.text();
   let data: DropiEnvelope = {};
@@ -296,8 +297,8 @@ export async function createDropiOrder(body: Record<string, unknown>): Promise<D
   return order;
 }
 
-export async function getDropiOrder(orderId: string): Promise<DropiOrder> {
-  const data = await dropiFetch(`orders/myorders/${encodeURIComponent(orderId)}`);
+export async function getDropiOrder(orderId: string, signal?: AbortSignal): Promise<DropiOrder> {
+  const data = await dropiFetch(`orders/myorders/${encodeURIComponent(orderId)}`, { signal });
   const order = readOrder(data.objects);
   if (!data.isSuccess || !order) {
     throw new Error(envelopeMessage(data, "Dropi no devolvió la orden."));
@@ -327,7 +328,7 @@ function isoDay(at: number) {
  * La ruta del rótulo (`guia_urls3`) solo viene en la lista de órdenes, no en el detalle.
  * La lista exige un rango de fechas de máximo 90 días.
  */
-async function findDropiOrderInList(orderId: string): Promise<DropiOrder | null> {
+async function findDropiOrderInList(orderId: string, signal?: AbortSignal): Promise<DropiOrder | null> {
   const query = new URLSearchParams({
     result_number: "5",
     start: "0",
@@ -337,17 +338,30 @@ async function findDropiOrderInList(orderId: string): Promise<DropiOrder | null>
     filter_by: "ORDEN ID",
     value_filter_by: orderId,
   });
-  const data = await dropiFetch(`orders/myorders?${query.toString()}`);
+  const data = await dropiFetch(`orders/myorders?${query.toString()}`, { signal });
   if (!data.isSuccess || !Array.isArray(data.objects)) return null;
   return (
     (data.objects as unknown[]).map(readOrder).find((row) => row?.id === orderId) ?? null
   );
 }
 
+/** Tope total para traer el PDF del rótulo. */
+const STICKER_TIMEOUT_MS = 30_000;
+
 /** PDF del rótulo, tal como lo publica Dropi (verificado con Coordinadora el 2026-11-21). */
 export async function fetchDropiSticker(orderId: string): Promise<Buffer> {
-  const listed = await findDropiOrderInList(orderId).catch(() => null);
-  const order = listed ?? (await getDropiOrder(orderId));
+  const signal = AbortSignal.timeout(STICKER_TIMEOUT_MS);
+  try {
+    return await readDropiSticker(orderId, signal);
+  } catch (error) {
+    if (signal.aborted) throw new Error("Dropi no respondió a tiempo al pedir el rótulo. Intenta de nuevo.");
+    throw error;
+  }
+}
+
+async function readDropiSticker(orderId: string, signal: AbortSignal): Promise<Buffer> {
+  const listed = await findDropiOrderInList(orderId, signal).catch(() => null);
+  const order = listed ?? (await getDropiOrder(orderId, signal));
   const carrier = order.carrier.toLowerCase();
   const sticker =
     order.sticker || (order.guide ? `ORDEN-${order.id}-GUIA-${order.guide}.pdf` : "");
@@ -358,7 +372,7 @@ export async function fetchDropiSticker(orderId: string): Promise<Buffer> {
   ].filter((url, index, all) => url && all.indexOf(url) === index);
   for (const url of urls) {
     try {
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetch(url, { cache: "no-store", signal });
       if (!res.ok) continue;
       const pdf = Buffer.from(await res.arrayBuffer());
       if (pdf.subarray(0, 5).toString("latin1").startsWith("%PDF")) return pdf;

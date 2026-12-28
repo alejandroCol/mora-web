@@ -112,9 +112,12 @@ export async function hekaPreferredWarehouseId() {
   return (await resolveEnv()).warehouseId;
 }
 
+/** Tope total para traer el PDF de la guía. */
+const STICKER_TIMEOUT_MS = 30_000;
+
 async function hekaFetch(
   path: string,
-  init: { method?: string; token?: string; body?: unknown; query?: Record<string, string> },
+  init: { method?: string; token?: string; body?: unknown; query?: Record<string, string>; signal?: AbortSignal },
 ): Promise<HekaEnvelope> {
   const env = await resolveEnv();
   const query = init.query
@@ -130,6 +133,7 @@ async function hekaFetch(
     method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
     headers,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    signal: init.signal,
   });
   const text = await res.text();
   let data: HekaEnvelope = {};
@@ -166,7 +170,7 @@ function ok(data: HekaEnvelope) {
   return data.code === 200 || data.code === 201;
 }
 
-async function login(): Promise<HekaSession> {
+async function login(signal?: AbortSignal): Promise<HekaSession> {
   const env = await resolveEnv();
   if (!env.apiKey || !env.email || !env.password) {
     throw new Error(
@@ -193,6 +197,7 @@ async function login(): Promise<HekaSession> {
       method: "POST",
       headers,
       body: JSON.stringify(attempt.body),
+      signal,
     });
     const data = (await res.json().catch(() => ({}))) as HekaEnvelope;
     if (!ok(data)) {
@@ -376,12 +381,20 @@ export async function createHekaGuide(body: Record<string, unknown>): Promise<He
 }
 
 export async function fetchHekaSticker(guideId: string): Promise<Buffer> {
-  const session = await login();
-  const data = await hekaFetch("/api/v1/documents/sticker", {
-    token: session.token,
-    query: { type: "guide" },
-    body: { guides: [guideId] },
-  });
+  const signal = AbortSignal.timeout(STICKER_TIMEOUT_MS);
+  let data: HekaEnvelope;
+  try {
+    const session = await login(signal);
+    data = await hekaFetch("/api/v1/documents/sticker", {
+      token: session.token,
+      query: { type: "guide" },
+      body: { guides: [guideId] },
+      signal,
+    });
+  } catch (error) {
+    if (signal.aborted) throw new Error("Heka no respondió a tiempo al pedir la guía. Intenta de nuevo.");
+    throw error;
+  }
   if (!ok(data)) throw new Error(envelopeMessage(data));
   const pdf = data.response;
   if (typeof pdf !== "string" || pdf.length < 100) {

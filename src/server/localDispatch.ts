@@ -193,7 +193,6 @@ export function renderLocalLabel(order: MoraOrder, kind: ShipmentKind, settings:
     <div class="sign"><span>Recibe (nombre y firma)</span><span>Fecha y hora</span></div>
     <div class="foot">${e(LOCAL_CARRIER_LABEL)} · ${e(today)} · Frágil, manipular con cuidado</div>
   </main>
-  <script>window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 250); });</script>
 </body>
 </html>`;
 }

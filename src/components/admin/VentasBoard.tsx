@@ -232,6 +232,9 @@ function formatWhen(at: number) {
   }).format(at);
 }
 
+/** Espera máxima al pedir la guía o el rótulo. */
+const GUIDE_TIMEOUT_MS = 40_000;
+
 export function VentasBoard() {
   const { authorizedFetch, me, can } = useAdminAuth();
   const canRefund = me ? isPrivilegedRole(me.role) : false;
@@ -257,6 +260,10 @@ export function VentasBoard() {
   const [busy, setBusy] = useState("");
   const [hekaError, setHekaError] = useState("");
   const [sandbox, setSandbox] = useState(false);
+  /** Guías que se están abriendo: solo bloquean su propio botón. */
+  const [opening, setOpening] = useState<string[]>([]);
+  /** El navegador bloqueó la pestaña de la guía: se ofrece como enlace. */
+  const [guideLink, setGuideLink] = useState<{ orderId: string; url: string } | null>(null);
   const [picker, setPicker] = useState<{ order: MoraOrder; quote: GuideQuote; freight?: Freight } | null>(null);
   const [freightAsk, setFreightAsk] = useState<MoraOrder | null>(null);
   /** Aviso neutro de la guía que se crea con la ventana de transportadora ya cerrada. */
@@ -354,11 +361,19 @@ export function VentasBoard() {
   }
 
   async function viewGuide(order: MoraOrder, leg?: "sizer" | "rings") {
-    setBusy(`${order.id}:view:${leg ?? "rings"}`);
+    const key = `${order.id}:view:${leg ?? "rings"}`;
+    // La pestaña se abre ya, dentro del clic; la guía llega después.
+    const win = window.open("about:blank", "_blank");
+    if (win) win.opener = null;
+    setOpening((list) => [...list, key]);
     setHekaError("");
+    if (guideLink) URL.revokeObjectURL(guideLink.url);
+    setGuideLink(null);
+    const signal = AbortSignal.timeout(GUIDE_TIMEOUT_MS);
     try {
       const res = await authorizedFetch(
         `/api/admin/orders/${order.id}/heka/label${leg ? `?leg=${leg}` : ""}`,
+        { signal },
       );
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -366,12 +381,23 @@ export function VentasBoard() {
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener");
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      if (win && !win.closed) {
+        win.location.replace(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } else {
+        setGuideLink({ orderId: order.id, url });
+      }
     } catch (error) {
-      setHekaError(error instanceof Error ? error.message : "No se pudo abrir la guía.");
+      win?.close();
+      setHekaError(
+        signal.aborted
+          ? "La guía tardó demasiado en responder. Intenta de nuevo."
+          : error instanceof Error
+            ? error.message
+            : "No se pudo abrir la guía.",
+      );
     } finally {
-      setBusy("");
+      setOpening((list) => list.filter((item) => item !== key));
     }
   }
 
@@ -927,6 +953,14 @@ export function VentasBoard() {
       {hekaError ? (
         <p className="rounded-2xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-900">{hekaError}</p>
       ) : null}
+      {guideLink ? (
+        <p role="status" className="rounded-2xl bg-white/[0.08] px-4 py-3 text-[13px] leading-5 text-white/80">
+          El navegador bloqueó la pestaña.{" "}
+          <a href={guideLink.url} target="_blank" rel="noopener" className="font-semibold underline">
+            Abrir guía
+          </a>
+        </p>
+      ) : null}
       {guideNote ? (
         <p role="status" className="flex items-center rounded-2xl bg-white/[0.08] px-4 py-3 text-[13px] leading-5 text-white/80">
           <Spin on={guideNote.startsWith("Creando") || guideNote.includes("tardando")} />
@@ -1102,6 +1136,7 @@ export function VentasBoard() {
                         key={order.id}
                         order={order}
                         busy={busy}
+                        opening={opening}
                         onOpen={() => {
                           setSelected(order);
                           setTracking(pendingGuideFor(order));
@@ -1135,6 +1170,7 @@ export function VentasBoard() {
                 order={order}
                 when={orderDateLabel(order, view)}
                 busy={busy}
+                opening={opening}
                 onOpen={() => {
                   setSelected(order);
                   setTracking(pendingGuideFor(order));
@@ -1169,6 +1205,8 @@ export function VentasBoard() {
           tracking={tracking}
           setTracking={setTracking}
           busy={busy}
+          opening={opening}
+          guideUrl={guideLink?.orderId === selectedFresh.id ? guideLink.url : ""}
           hekaError={hekaError}
           followError={followError}
           onFollowUp={(action) => askFollow(selectedFresh, action)}
@@ -2239,6 +2277,7 @@ function Kpi({
 }
 
 function OrderCard({
+  opening,
   order,
   when,
   busy,
@@ -2255,6 +2294,7 @@ function OrderCard({
   busy: string;
   onOpen: () => void;
   onCreate: () => void;
+  opening: string[];
   onView: (leg?: "sizer" | "rings") => void;
   onAlistar: () => void;
   onEnCurso: () => void;
@@ -2385,22 +2425,22 @@ function OrderCard({
             {sizerGuide ? (
               <button
                 type="button"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || opening.includes(`${order.id}:view:sizer`)}
                 onClick={() => onView("sizer")}
                 className="h-9 rounded-full bg-[var(--admin-field)] px-4 text-[12px] disabled:opacity-40"
               >
-                <Spin on={busy === `${order.id}:view:sizer`} />
+                <Spin on={opening.includes(`${order.id}:view:sizer`)} />
                 {isLocalLeg(order.shipments?.sizer) ? "Rótulo medidor" : "Ver medidor"}
               </button>
             ) : null}
             {ringsGuide ? (
               <button
                 type="button"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || opening.includes(`${order.id}:view:rings`)}
                 onClick={() => onView("rings")}
                 className="h-9 rounded-full bg-[var(--admin-field)] px-4 text-[12px] disabled:opacity-40"
               >
-                <Spin on={busy === `${order.id}:view:rings`} />
+                <Spin on={opening.includes(`${order.id}:view:rings`)} />
                 {isLocalLeg(order.shipments?.rings) ? "Ver rótulo" : "Ver guía"}
               </button>
             ) : null}
@@ -3001,6 +3041,8 @@ function OrderDrawer({
   tracking,
   setTracking,
   busy,
+  opening,
+  guideUrl,
   hekaError,
   followError,
   onFollowUp,
@@ -3028,6 +3070,9 @@ function OrderDrawer({
   tracking: string;
   setTracking: (value: string) => void;
   busy: string;
+  opening: string[];
+  /** Enlace a la guía cuando el navegador bloqueó la pestaña. */
+  guideUrl: string;
   hekaError: string;
   followError: string;
   onFollowUp: (action: FollowUpAction) => void;
@@ -3262,11 +3307,11 @@ function OrderDrawer({
           {next.action === "en_camino" && camino && (camino.kind === "sizer" ? sizerGuide : ringsGuide) ? (
             <button
               type="button"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || opening.includes(`${order.id}:view:${camino.kind}`)}
               onClick={() => onView(camino.kind)}
               className="admin-cta mt-4 h-11 w-full disabled:opacity-40"
             >
-              <Spin on={busy === `${order.id}:view:${camino.kind}`} />
+              <Spin on={opening.includes(`${order.id}:view:${camino.kind}`)} />
               {(camino.kind === "sizer" ? sizerLocal : ringsLocal) ? "Imprimir el rótulo" : "Imprimir la guía (PDF)"}
             </button>
           ) : null}
@@ -3330,6 +3375,11 @@ function OrderDrawer({
           ) : null}
 
           {hekaError ? <p className="order-error">{hekaError}</p> : null}
+          {guideUrl ? (
+            <a href={guideUrl} target="_blank" rel="noopener" className="order-soft-btn mt-4">
+              Abrir guía
+            </a>
+          ) : null}
         </section>
 
         <WarrantyCard
@@ -3385,14 +3435,24 @@ function OrderDrawer({
                 </p>
                 {step.detail ? <p className="order-step-detail">{step.detail}</p> : null}
                 {step.id === "sizer" && sizerGuide ? (
-                  <button type="button" disabled={Boolean(busy)} onClick={() => onView("sizer")} className="order-step-link">
-                    <Spin on={busy === `${order.id}:view:sizer`} />
+                  <button
+                    type="button"
+                    disabled={Boolean(busy) || opening.includes(`${order.id}:view:sizer`)}
+                    onClick={() => onView("sizer")}
+                    className="order-step-link"
+                  >
+                    <Spin on={opening.includes(`${order.id}:view:sizer`)} />
                     {sizerLocal ? "Ver rótulo del medidor" : "Ver guía del medidor"}
                   </button>
                 ) : null}
                 {step.id === "rings" && ringsGuide ? (
-                  <button type="button" disabled={Boolean(busy)} onClick={() => onView("rings")} className="order-step-link">
-                    <Spin on={busy === `${order.id}:view:rings`} />
+                  <button
+                    type="button"
+                    disabled={Boolean(busy) || opening.includes(`${order.id}:view:rings`)}
+                    onClick={() => onView("rings")}
+                    className="order-step-link"
+                  >
+                    <Spin on={opening.includes(`${order.id}:view:rings`)} />
                     {ringsLocal ? "Ver rótulo de los anillos" : "Ver guía de los anillos"}
                   </button>
                 ) : null}

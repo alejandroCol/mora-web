@@ -984,11 +984,16 @@ export function VentasBoard() {
 
   async function createWarranty(
     order: MoraOrder,
-    opts: { lines?: { index: number; qty: number }[]; reason: "size" | "defect"; size?: number },
+    opts: { lines?: { index: number; qty: number }[]; reason: "size" | "defect"; size?: number; sizer?: boolean },
   ) {
     const res = await authorizedFetch(`/api/admin/orders/${order.id}/warranty`, {
       method: "POST",
-      body: JSON.stringify({ ...(opts.lines ? { lines: opts.lines } : {}), reason: opts.reason, size: opts.size }),
+      body: JSON.stringify({
+        ...(opts.lines ? { lines: opts.lines } : {}),
+        reason: opts.reason,
+        size: opts.size,
+        sizer: opts.sizer,
+      }),
     });
     const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder; parent?: MoraOrder };
     if (!data.ok || !data.order) throw new Error(data.error || "No se pudo crear la garantía.");
@@ -1491,9 +1496,13 @@ export function VentasBoard() {
           <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
             {freightAsk.orderNumber} · Garantía
           </p>
-          <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">¿Quién paga el envío?</h2>
+          <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">
+            {enCaminoTarget(freightAsk)?.kind === "sizer" ? "Envío del medidor" : "¿Quién paga el envío?"}
+          </h2>
           <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
-            Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar.
+            {enCaminoTarget(freightAsk)?.kind === "sizer"
+              ? "El envío del medidor lo paga Mora. El envío por cobrar solo aplica al anillo."
+              : "Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar."}
           </p>
           <UnattachedGuides order={freightAsk} />
           <button
@@ -1507,17 +1516,19 @@ export function VentasBoard() {
           >
             Lo paga Mora
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              const order = freightAsk;
-              setFreightAsk(null);
-              void pickCarrier(order, "customer");
-            }}
-            className="order-soft-btn order-soft-btn-outline mt-2 h-11 w-full"
-          >
-            Lo paga el cliente (por cobrar)
-          </button>
+          {enCaminoTarget(freightAsk)?.kind === "sizer" ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                const order = freightAsk;
+                setFreightAsk(null);
+                void pickCarrier(order, "customer");
+              }}
+              className="order-soft-btn order-soft-btn-outline mt-2 h-11 w-full"
+            >
+              Lo paga el cliente (por cobrar)
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setFreightAsk(null)}
@@ -1904,7 +1915,7 @@ function ConfirmDialog({
   );
 }
 
-/** Garantía: por talla (sale ya con la talla nueva) o por defecto de fábrica (primero el medidor). */
+/** Garantía: por talla (sale ya con la talla nueva, o primero el medidor) o por defecto de fábrica (primero el medidor). */
 function WarrantyPickDialog({
   order,
   onClose,
@@ -1916,6 +1927,7 @@ function WarrantyPickDialog({
     lines?: { index: number; qty: number }[];
     reason: "size" | "defect";
     size?: number;
+    sizer?: boolean;
   }) => Promise<void>;
 }) {
   const rings = order.items.flatMap((item, index) =>
@@ -1928,6 +1940,8 @@ function WarrantyPickDialog({
   const [qty, setQty] = useState<Record<number, number>>({});
   const [pickIndex, setPickIndex] = useState<number | null>(rings.length === 1 ? rings[0].index : null);
   const [size, setSize] = useState<number | null>(null);
+  /** Por talla sin saber la talla: va el medidor. Excluyente con `size`. */
+  const [sizer, setSizer] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const defectLines = rings
@@ -1940,7 +1954,7 @@ function WarrantyPickDialog({
     setError("");
     if (reason === "size") {
       if (!sizeRing) return setError("Elige qué anillo se cambia.");
-      if (!size) return setError("Elige la talla que le vas a enviar.");
+      if (!size && !sizer) return setError("Elige la talla que le vas a enviar, o Medidor.");
     } else if (reason === "defect") {
       if (totalUnits > 1 && defectLines.length === 0) return setError("Elige qué anillo se repone.");
     } else {
@@ -1949,7 +1963,11 @@ function WarrantyPickDialog({
     setRunning(true);
     try {
       if (reason === "size") {
-        await onConfirm({ reason: "size", size: size!, lines: [{ index: sizeRing!.index, qty: 1 }] });
+        await onConfirm({
+          reason: "size",
+          ...(sizer ? { sizer: true } : { size: size! }),
+          lines: [{ index: sizeRing!.index, qty: 1 }],
+        });
       } else {
         await onConfirm({ reason: "defect", ...(defectLines.length ? { lines: defectLines } : {}) });
       }
@@ -1981,7 +1999,9 @@ function WarrantyPickDialog({
       {reason === "size" ? (
         <>
           <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
-            Queda pendiente de envío con etiqueta de garantía. La talla nueva se descuenta del inventario ya; el anillo que devuelva el cliente entra al apartado Garantías.
+            {sizer
+              ? "Primero sale el medidor: al crear la garantía sigues con su guía. La talla nueva se descuenta del inventario cuando se confirme; el anillo que devuelva el cliente entra al apartado Garantías."
+              : "Queda pendiente de envío con etiqueta de garantía. La talla nueva se descuenta del inventario ya; el anillo que devuelva el cliente entra al apartado Garantías."}
           </p>
           {rings.length > 1 ? (
             <ul className="mt-4 space-y-2">
@@ -1993,6 +2013,7 @@ function WarrantyPickDialog({
                     onClick={() => {
                       setPickIndex(row.index);
                       setSize(null);
+                      setSizer(false);
                     }}
                     className={`w-full rounded-xl px-3 py-2 text-left text-[14px] ${
                       pickIndex === row.index ? "bg-[var(--admin-ink,#111)] text-white" : "bg-[var(--admin-field)]"
@@ -2008,14 +2029,18 @@ function WarrantyPickDialog({
           ) : null}
           {sizeRing ? (
             <>
-              <p className="mt-4 text-[12px] text-[var(--admin-muted)]">Talla que se envía</p>
+              <p className="mt-4 text-[12px] text-[var(--admin-muted)]">Qué se envía</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {sizeOptions.map((option) => (
                   <button
                     key={option}
                     type="button"
                     disabled={running}
-                    onClick={() => setSize(option)}
+                    aria-pressed={size === option}
+                    onClick={() => {
+                      setSize(option);
+                      setSizer(false);
+                    }}
                     className={`h-9 min-w-9 rounded-full px-3 text-[14px] ${
                       size === option ? "bg-[var(--admin-ink,#111)] text-white" : "bg-[var(--admin-field)]"
                     }`}
@@ -2023,6 +2048,20 @@ function WarrantyPickDialog({
                     {option}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  disabled={running}
+                  aria-pressed={sizer}
+                  onClick={() => {
+                    setSizer(true);
+                    setSize(null);
+                  }}
+                  className={`h-9 rounded-full px-3 text-[14px] ${
+                    sizer ? "bg-[var(--admin-ink,#111)] text-white" : "bg-[var(--admin-field)]"
+                  }`}
+                >
+                  Medidor
+                </button>
               </div>
             </>
           ) : null}
@@ -2077,7 +2116,7 @@ function WarrantyPickDialog({
           className="admin-cta mt-5 h-11 w-full disabled:opacity-40"
         >
           <Spin on={running} />
-          {reason === "size" ? "Hacer garantía" : "Crear garantía"}
+          {reason === "size" && !sizer ? "Hacer garantía" : "Crear garantía"}
         </button>
       ) : null}
       <button

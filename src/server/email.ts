@@ -505,7 +505,11 @@ export async function sendPaidCustomerEmail(order: MoraOrder) {
             : "¡Gracias por tu compra!",
     intro:
       courtesy === "warranty"
-        ? "Confirmamos tu reposición por garantía de fábrica. No tiene costo. Aquí tienes todo el detalle; guarda este correo para seguir cada paso."
+        ? `${
+            order.meta?.warranty?.reason === "size"
+              ? "Confirmamos tu cambio de talla por garantía."
+              : "Confirmamos tu reposición por garantía de fábrica."
+          } No tiene costo. Aquí tienes todo el detalle; guarda este correo para seguir cada paso.`
         : courtesy === "gift"
           ? "Tu pedido está confirmado. Es un regalo, no tiene costo. Aquí tienes todo el detalle; guarda este correo para seguir cada paso."
           : "Tu pago quedó aprobado y tu pedido está confirmado. Aquí tienes todo el detalle; guarda este correo para seguir cada paso.",

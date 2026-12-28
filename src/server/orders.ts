@@ -855,8 +855,9 @@ function warrantyParentIssue(order: MoraOrder): string | null {
  * Garantía de fábrica: abre un pedido hijo en cero que repone los anillos de una venta entregada.
  * Nace pagado y con anillos con medidor sin talla, así que primero sale el medidor (guía nueva) y
  * luego el anillo de reposición. El anillo nuevo descuenta inventario al confirmar la talla
- * (`confirmOrderSizes`), igual que cualquier kit. Con `reason: "size"` sale ya con la talla nueva y
- * descuenta inventario al crear. No es una venta: sin estadísticas, Meta, factura
+ * (`confirmOrderSizes`), igual que cualquier kit. Con `reason: "size"` es de un solo anillo y sale ya
+ * con la talla nueva, descontando inventario al crear; con `sizer` además, sale primero el medidor y
+ * la talla se confirma (y descuenta) después, como en el defecto. No es una venta: sin estadísticas, Meta, factura
  * ni chat vendido. El anillo dañado NO vuelve al inventario.
  */
 export async function createFactoryWarranty(input: {
@@ -867,6 +868,8 @@ export async function createFactoryWarranty(input: {
   /** `size`: cambio por talla, sale ya con `size` y descuenta inventario. Por defecto, defecto de fábrica. */
   reason?: "defect" | "size";
   size?: number;
+  /** Solo con `reason: "size"`: la talla aún no se sabe, sale primero el medidor. */
+  sizer?: boolean;
 }): Promise<{ order: MoraOrder; parent: MoraOrder }> {
   await Promise.all([releaseExpiredCheckouts().catch(() => undefined), ensurePricing()]);
   const db = adminDb();
@@ -876,17 +879,19 @@ export async function createFactoryWarranty(input: {
   if (!first) warrantyFail("Pedido no encontrado.", 404);
   const issue = warrantyParentIssue(first);
   if (issue) warrantyFail(issue, 409);
+  // Motivo talla (un solo anillo y se devuelve el anterior) y si además sale ya con la talla nueva.
   const bySize = input.reason === "size";
-  const newSize = bySize ? Math.round(Number(input.size)) : 0;
+  const shipsSized = bySize && !input.sizer;
+  const newSize = shipsSized ? Math.round(Number(input.size)) : 0;
   if (bySize) {
-    if (!Number.isFinite(newSize) || newSize < 1) warrantyFail("Elige la talla que se envía.");
+    if (shipsSized && (!Number.isFinite(newSize) || newSize < 1)) warrantyFail("Elige la talla que se envía.");
     const picked = warrantyRingLines(first, input.lines, newSize);
     if (picked.reduce((sum, line) => sum + line.qty, 0) !== 1) {
       warrantyFail("El cambio por talla es de un solo anillo.");
     }
     const ring = picked[0];
     const product = isModelId(ring.modelId) ? products[ring.modelId] : undefined;
-    if (!product?.sizes.includes(newSize)) warrantyFail("Esa talla no existe para este anillo.");
+    if (shipsSized && !product?.sizes.includes(newSize)) warrantyFail("Esa talla no existe para este anillo.");
   }
 
   // Antes de la transacción: si ésta falla se pierde un número, no queda un hijo a medias.
@@ -895,8 +900,8 @@ export async function createFactoryWarranty(input: {
   const now = Date.now();
   const by = input.actor.uid;
 
-  // Por talla: el anillo nuevo sale ya, así que descuenta inventario antes de abrir el pedido.
-  const demand = bySize ? demandBySku(warrantyRingLines(first, input.lines, newSize)) : new Map<string, number>();
+  // Con talla: el anillo nuevo sale ya, así que descuenta inventario antes de abrir el pedido.
+  const demand = shipsSized ? demandBySku(warrantyRingLines(first, input.lines, newSize)) : new Map<string, number>();
   if (demand.size) {
     try {
       await consumeWithoutReservation(db, demand);
@@ -930,16 +935,16 @@ export async function createFactoryWarranty(input: {
       }
     }
 
-    const items = warrantyRingLines(current, input.lines, bySize ? newSize : undefined).map(lineToOrderItem);
-    if (items.some((item) => !item.unitPrice || (bySize ? !item.sku : item.sku))) {
+    const items = warrantyRingLines(current, input.lines, shipsSized ? newSize : undefined).map(lineToOrderItem);
+    if (items.some((item) => !item.unitPrice || (shipsSized ? !item.sku : item.sku))) {
       warrantyFail(
-        bySize
+        shipsSized
           ? "No se pudo fijar la talla de la garantía."
           : "La garantía tiene que salir sin talla, para mandar el medidor primero.",
         409,
       );
     }
-    if (bySize) {
+    if (shipsSized) {
       const picked = items.map((item) => ({ ...item, sizedAt: now }));
       items.splice(0, items.length, ...picked);
     }
@@ -949,6 +954,7 @@ export async function createFactoryWarranty(input: {
         current.items.find((item) => !item.bonus && !isAccessoryLine(item) && isModelId(item.modelId))
       : undefined;
     const returnedSku = returnedRow?.sku || "";
+    const sizerNote = `Garantía por talla de ${current.orderNumber}. Primero el medidor; la talla se confirma después.`;
     const customer = current.customer;
     const shipping = current.shipping;
     const conversationId = current.conversationId;
@@ -981,18 +987,22 @@ export async function createFactoryWarranty(input: {
       items,
       // Subtotal al precio comercial, descuento total: la guía declara el valor real.
       totals: totalsOf(items, 0, items.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)),
-      notes: bySize
+      notes: shipsSized
         ? `Garantía por talla de ${current.orderNumber}. Se envía talla ${newSize}.`
-        : `Garantía de fábrica de ${current.orderNumber}. Primero el medidor; la talla se confirma después.`,
+        : bySize
+          ? sizerNote
+          : `Garantía de fábrica de ${current.orderNumber}. Primero el medidor; la talla se confirma después.`,
       timeline: [
         { status: "awaiting_payment", at: now, by },
         {
           status: "paid",
           at: now,
           by,
-          note: bySize
+          note: shipsSized
             ? `Garantía por talla de ${current.orderNumber}: talla ${newSize}`
-            : `Garantía de ${current.orderNumber}`,
+            : bySize
+              ? sizerNote
+              : `Garantía de ${current.orderNumber}`,
         },
       ],
       meta: {

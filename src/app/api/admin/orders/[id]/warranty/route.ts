@@ -18,6 +18,7 @@ export async function POST(request: Request, ctx: Ctx) {
       lines?: { index: number; qty: number }[];
       reason?: string;
       size?: number;
+      sizer?: boolean;
     } | null;
     const body = raw && typeof raw === "object" ? raw : {};
     const { order, parent } = await createFactoryWarranty({
@@ -26,6 +27,7 @@ export async function POST(request: Request, ctx: Ctx) {
       lines: Array.isArray(body.lines) ? body.lines : undefined,
       reason: body.reason === "size" ? "size" : "defect",
       size: typeof body.size === "number" ? body.size : undefined,
+      sizer: body.sizer === true,
     });
     return Response.json({ ok: true, order, parent });
   } catch (error) {

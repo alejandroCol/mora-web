@@ -62,7 +62,7 @@ export function trackingSteps(order: {
   const courtesy: CourtesyKind | null = order.courtesy ?? (order.gift ? "gift" : null);
   const paidDescription =
     courtesy === "warranty"
-      ? "Tu reposición está confirmada. Es por garantía de fábrica, no tiene costo."
+      ? "Tu reposición está confirmada. Es por garantía, no tiene costo."
       : courtesy === "gift"
         ? "Tu pedido está confirmado. Es un regalo, no tiene costo."
         : order.deliveryLabel

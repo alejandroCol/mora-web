@@ -124,7 +124,6 @@ export const products: Record<ModelId, RingProduct> = {
     promise: "Se siente. No se anuncia.",
     details: [
       "Tu estrés del día, sin tocar nada.",
-      "Gestos para una foto, el pulso o jugar.",
       "Para llevar todo el día, y olvidarlo.",
     ],
   },

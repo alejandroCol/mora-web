@@ -127,7 +127,6 @@ export const specCompare: { label: string; aero: string; titan: string }[] = [
   { label: "Agua", aero: "5 ATM", titan: "IP67" },
   { label: "Estrés", aero: "Lectura del día", titan: "Cuando lo mides" },
   { label: "Meditación", aero: "Camino de calma", titan: "Camino de calma y meditación con el anillo" },
-  { label: "Gestos", aero: "Foto, pulso y juego", titan: "Foto" },
   { label: "Colores", aero: colorList("aero"), titan: colorList("titan") },
 ];
 

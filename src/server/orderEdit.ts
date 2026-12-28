@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { addonRollsBack, ridesWithParent } from "@/commerce/addonSale";
 import { isAccessoryLine } from "@/commerce/lines";
 import {
   BONUS_MAX_PER_LINE,
@@ -25,7 +26,7 @@ import type { FinishId, ModelId } from "@/lib/catalog";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { inventoryRef, seedInventoryIfNeeded } from "./inventory";
 import { ensurePricing } from "./pricing";
-import { serializeOrder, sizerVoidWrite } from "./orders";
+import { followParentShipment, serializeOrder, sizerVoidWrite } from "./orders";
 
 type Actor = { uid: string; name?: string };
 
@@ -182,12 +183,15 @@ export async function editOrderItems(input: {
   await seedInventoryIfNeeded(db);
   const ref = db.collection(COLLECTIONS.orders).doc(input.orderId);
 
-  return db.runTransaction(async (tx) => {
+  const saved = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) fail("Pedido no encontrado.", 404);
     const order = serializeOrder(snap.id, snap.data()!);
     const body = input.body;
     const shipFlow = body.shipFlow;
+    if (shipFlow && ridesWithParent(order)) {
+      fail(`Va con el envío de ${order.meta?.addonOf?.orderNumber}: corrige el envío desde esa venta.`, 409);
+    }
     const hasEdits =
       (body.swaps?.length ?? 0) > 0 || (body.addBonus?.length ?? 0) > 0 || (body.removeBonus?.length ?? 0) > 0;
     const now = Date.now();
@@ -245,6 +249,19 @@ export async function editOrderItems(input: {
       for (const [sku, qty] of net) if (qty === 0) net.delete(sku);
     }
     const plan = { items, net, note: notes.join(" · "), sized };
+
+    // Hijas que van en esta caja: si el pedido deja de ir en camino, vuelven con él.
+    const childSnaps =
+      flow && order.status === "in_transit"
+        ? await Promise.all(
+            (order.meta?.addonOrderIds ?? []).map((id) => tx.get(db.collection(COLLECTIONS.orders).doc(id))),
+          )
+        : [];
+    const rollingBack = childSnaps.flatMap((doc) => {
+      if (!flow || !doc.exists) return [];
+      const child = serializeOrder(doc.id, doc.data()!);
+      return addonRollsBack(child, order.id, order.status, flow.status) ? [{ ref: doc.ref, child }] : [];
+    });
 
     const refs = [...plan.net.keys()].map((sku) => inventoryRef(db, sku));
     const stock = await Promise.all(refs.map((item) => tx.get(item)));
@@ -308,6 +325,23 @@ export async function editOrderItems(input: {
     }
     const voidWrite = voided ? sizerVoidWrite(order, voided) : null;
     tx.update(ref, { ...patch, ...voidWrite?.patch });
+    for (const { ref: childRef, child } of rollingBack) {
+      tx.update(childRef, {
+        status: "paid",
+        updatedAt: now,
+        dispatchedAt: del,
+        "emails.dispatchedSentAt": del,
+        timeline: [
+          ...child.timeline,
+          {
+            status: "paid",
+            at: now,
+            by: input.actor.uid,
+            note: `${order.orderNumber} ya no va en camino: esta pieza vuelve con ese envío`,
+          },
+        ],
+      });
+    }
 
     const next: MoraOrder = { ...order, ...voidWrite?.next, items: plan.items, timeline, updatedAt: now };
     if (dropMarks) delete next.alistar;
@@ -331,4 +365,7 @@ export async function editOrderItems(input: {
     }
     return next;
   });
+  // Corregir el envío puede dejar el pedido en camino o entregado: las hijas van con él.
+  if (input.body.shipFlow) await followParentShipment(saved, saved.status, input.actor.uid);
+  return saved;
 }

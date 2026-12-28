@@ -1,3 +1,4 @@
+import { ridesWithParent } from "./addonSale";
 import { ORDER_STATUS_LABEL } from "./labels";
 import { isAccessoryLine } from "./lines";
 import { isLocalDelivery } from "./localDelivery";
@@ -37,7 +38,7 @@ export function sizerHasGuide(order: MoraOrder) {
  * y no hay guía ni orden de envío en ningún tramo. Lo usan el editor de la venta y su API.
  */
 export function canSwapToSizer(order: MoraOrder, item: OrderItem) {
-  if (order.status !== "paid" || sizerSent(order)) return false;
+  if (order.status !== "paid" || sizerSent(order) || ridesWithParent(order)) return false;
   if (item.bonus || isAccessoryLine(item) || !(item.size > 0)) return false;
   return [order.shipping, order.shipments?.sizer, order.shipments?.rings].every(
     (leg) => !leg?.hekaGuideId?.trim() && !leg?.trackingNumber?.trim() && !leg?.dropiOrderId?.trim(),
@@ -117,7 +118,7 @@ function sizedAfterPaying(order: MoraOrder) {
  * Vacío si el pedido no está por despachar o nadie ha elegido transportadora.
  */
 export function dispatchCarrierLabel(order: MoraOrder) {
-  if (!awaitsDispatch(order)) return "";
+  if (!awaitsDispatch(order) || ridesWithParent(order)) return "";
   const fromOrder = isLocalDelivery(order) ? LOCAL_CARRIER_LABEL : order.shipping.carrierLabel?.trim() || "";
   if (sizerPending(order)) return order.shipments?.sizer?.carrierLabel?.trim() || fromOrder;
   const rings = order.shipments?.rings;
@@ -192,6 +193,7 @@ export function ringsTrackingNumber(order: MoraOrder) {
 
 export function guideKindFor(order: MoraOrder): ShipmentKind | null {
   if (
+    ridesWithParent(order) ||
     order.status === "cancelled" ||
     order.status === "delivered" ||
     order.status === "awaiting_payment" ||
@@ -219,7 +221,7 @@ export function enCaminoTarget(order: MoraOrder): {
   if (order.status === "cancelled" || order.status === "delivered" || order.status === "awaiting_payment") {
     return null;
   }
-  if (order.status === "in_transit") return null;
+  if (order.status === "in_transit" || ridesWithParent(order)) return null;
   // Medidor corregido que va en camino: no se ofrece «Anillos en camino» hasta que llegue.
   if (correctedMeterTraveling(order)) return null;
   if (sizerPending(order)) {

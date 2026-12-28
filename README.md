@@ -51,7 +51,15 @@ Morita (con permiso de ventas) busca con `buscar_venta` en todo el historial y m
 
 ## Super admin: entrega local (Cali y Jamundí)
 
-Las ventas con destino Cali o Jamundí (Valle) se despachan con rótulo de Mora y domiciliario, sin transportadora (la regla está en `src/commerce/localDelivery.ts`). El número del rótulo es el del pedido más `-CALI` o `-JAMUNDI`; el del medidor, `-MEDIDOR`.
+Las ventas con destino Cali o Jamundí (Valle) se despachan con rótulo de Mora y domiciliario, sin transportadora (la regla está en `src/commerce/localDelivery.ts`). El número del rótulo es el del pedido más `-CALI` o `-JAMUNDI`; el del medidor, `-MEDIDOR`. El rótulo ya no se imprime solo al abrirlo: se usa el botón «Imprimir rótulo».
+
+## Super admin: añadir artículo con cobro
+
+En «Editar venta», «Añadir artículo (con cobro)» vende un anillo (con talla) o un case sin cambiar la venta original: crea otra venta pagada, enlazada con `meta.addonOf`, con su método de pago y su factura DIAN (`src/server/addonSale.ts`, `src/commerce/addonSale.ts`).
+
+- **Entrega:** con el envío de la original (solo si está pagada y sin guía ni despacho; la nueva venta no lleva guía propia) o aparte / en mano.
+- **Factura:** pide documento y correo. Si falla, la venta queda guardada y no se reintenta sola: emítela a mano en MATIAS, sin volver a crear la venta.
+- **Duplicados:** reintentar la misma solicitud (`requestId`) devuelve la misma venta. La misma pieza, cantidad y valor en menos de 15 minutos responde 409 y pide confirmar que es otra compra.
 
 ## Super admin: venta manual
 

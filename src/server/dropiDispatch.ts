@@ -1,3 +1,4 @@
+import { addonDeclaredCop } from "@/commerce/addonSale";
 import { isAccessoryLine } from "@/commerce/lines";
 import { trackedKind } from "@/commerce/shipments";
 import { orderHasSizer } from "@/commerce/sizing";
@@ -18,7 +19,13 @@ import {
   resolveDropiCity,
 } from "./dropiClient";
 import { guideTarget } from "./hekaDispatch";
-import { attachShippingGuide, getOrder, notifyGuideReadySoon, transitionOrder } from "./orders";
+import {
+  attachShippingGuide,
+  getOrder,
+  notifyGuideReadySoon,
+  packageExtras,
+  transitionOrder,
+} from "./orders";
 
 /** Con token, el medidor y los anillos salen por Dropi; cada tramo con su producto. */
 export function orderGuideGoesByDropi(order: MoraOrder) {
@@ -58,8 +65,11 @@ function shopOrderId(order: MoraOrder, kind: "sizer" | "rings") {
   return hadSizer ? `${order.orderNumber}-ANILLOS` : order.orderNumber;
 }
 
-function declaredValue(order: MoraOrder, kind: "sizer" | "rings") {
-  return kind === "sizer" ? 25000 : Math.max(25000, Math.round(order.totals.subtotal));
+async function declaredValue(order: MoraOrder, kind: "sizer" | "rings") {
+  if (kind === "sizer") return 25000;
+  // Las piezas añadidas que van en la caja de los anillos también se declaran.
+  const extrasCop = addonDeclaredCop(await packageExtras(order));
+  return Math.max(25000, Math.round(order.totals.subtotal + extrasCop));
 }
 
 /** Lo que el super admin ve antes de crear la guía: transportadoras y flete de Dropi. */
@@ -70,7 +80,7 @@ export async function quoteOrderWithDropi(orderId: string, opts: { freight?: "mo
   const { kind, destinationDane } = guideTarget(order);
   const options = await quoteDropi({
     destinationDane,
-    declaredValue: declaredValue(order, kind),
+    declaredValue: await declaredValue(order, kind),
     withCollection: opts.freight === "customer",
   });
   if (!options.length) throw new Error("Dropi no tiene cobertura para esa ciudad.");
@@ -103,7 +113,7 @@ export async function dispatchOrderWithDropi(
   if (!order) throw new Error("Pedido no encontrado.");
   const { kind, phone, destinationDane } = guideTarget(order);
   const isSizer = kind === "sizer";
-  const declared = declaredValue(order, kind);
+  const declared = await declaredValue(order, kind);
   // Envío por cobrar (garantía): la orden va con recaudo y lo recaudado es el flete.
   const byCustomer = choice.freight === "customer";
   if (byCustomer && isSizer) throw new Error("El envío por cobrar es solo para el anillo de la garantía.");
@@ -140,7 +150,7 @@ export async function dispatchOrderWithDropi(
       : Math.max(1, Math.ceil(Math.max(declared, floor) / pieces));
     const detail = isSizer
       ? "Medidor de tallas"
-      : order.items
+      : [...order.items, ...(await packageExtras(order)).map((row) => row.item)]
           .map((item) => `${item.finishTitle}${item.size ? ` talla ${item.size}` : ""}`)
           .join(", ");
     const email = order.customer.email.trim();

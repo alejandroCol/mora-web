@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { ridesWithParent } from "@/commerce/addonSale";
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
 import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
 import {
@@ -27,6 +29,7 @@ import {
   type FinishId,
   type ModelId,
 } from "@/lib/catalog";
+import { AddonSaleSection } from "./AddonSaleSection";
 
 type ProductPick = ModelId | "case" | "combo";
 type Fetcher = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
@@ -90,11 +93,14 @@ export function OrderEditDialog({
   authorizedFetch,
   onClose,
   onSaved,
+  onAddonCreated,
 }: {
   order: MoraOrder;
   authorizedFetch: Fetcher;
   onClose: () => void;
   onSaved: (order: MoraOrder) => void;
+  /** Se creó una venta hija: la lista se recarga y el editor sigue abierto. */
+  onAddonCreated: () => void;
 }) {
   const [stock, setStock] = useState<Record<string, number> | null>(null);
   const [stockError, setStockError] = useState("");
@@ -106,6 +112,9 @@ export function OrderEditDialog({
   /** Qué selector está abierto: un ítem que se cambia o el de obsequios. */
   const [picking, setPicking] = useState<number | "bonus" | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addonBusy, setAddonBusy] = useState(false);
+  /** El formulario de «Añadir artículo» está abierto con datos: guardar cerraría y se perdería. */
+  const [addonDirty, setAddonDirty] = useState(false);
   const [error, setError] = useState("");
   /** Corregir el envío: qué se envió en realidad, hacia dónde queda el pedido, tallas y guía. */
   const [flow, setFlow] = useState<ShipFlowRequest["to"] | null>(null);
@@ -146,7 +155,8 @@ export function OrderEditDialog({
   );
   const offersSizerSwap = order.items.some((item) => canSwapToSizer(order, item));
   const ringUnits = flowRings.reduce((sum, { item }) => sum + item.qty, 0);
-  const flowStatusOk = SHIP_FLOW_STATUSES.includes(order.status) && flowRings.length > 0;
+  const flowStatusOk =
+    SHIP_FLOW_STATUSES.includes(order.status) && flowRings.length > 0 && !ridesWithParent(order);
   const hasSizer = orderHasSizer(order.items);
   const sizerLeg = order.shipments?.sizer;
   const ringsLeg = order.shipments?.rings;
@@ -369,7 +379,7 @@ export function OrderEditDialog({
             <p className="oe-kicker">Editar venta</p>
             <h2>{order.orderNumber}</h2>
           </div>
-          <button type="button" onClick={onClose} disabled={busy} className="sale-close">
+          <button type="button" onClick={onClose} disabled={busy || addonBusy} className="sale-close">
             Cerrar
           </button>
         </header>
@@ -708,6 +718,32 @@ export function OrderEditDialog({
               ) : null}
             </section>
           ) : null}
+
+          {!isCourtesyOrder(order) ? (
+            <AddonSaleSection
+              order={order}
+              authorizedFetch={authorizedFetch}
+              disabled={busy}
+              stockReady={Boolean(stock)}
+              onBusy={setAddonBusy}
+              onDirty={setAddonDirty}
+              onRefresh={() => {
+                setReload((n) => n + 1);
+                onAddonCreated();
+              }}
+              picker={(onPick) => (
+                <PiecePicker
+                  initialProduct="aero"
+                  hideCombo
+                  stockReady={Boolean(stock)}
+                  left={left}
+                  actionLabel={(line) => `Añadir · ${commerceLineLabel({ ...line, qty: 1 })}`}
+                  need={1}
+                  onPick={onPick}
+                />
+              )}
+            />
+          ) : null}
         </div>
 
         <footer className="sale-foot">
@@ -735,7 +771,7 @@ export function OrderEditDialog({
           ) : null}
           <button
             type="button"
-            disabled={busy || changes === 0 || !stock || !flowReady}
+            disabled={busy || addonBusy || addonDirty || changes === 0 || !stock || !flowReady}
             onClick={() => void save()}
             className="admin-cta sale-cta"
           >
@@ -748,7 +784,9 @@ export function OrderEditDialog({
                   ? flowUnsized.some(({ index }) => !(flowSizes[index] > 0))
                     ? "Falta la talla"
                     : "Falta la guía"
-                  : "Guardar cambios"}
+                  : addonDirty
+                    ? "Termina o descarta el artículo"
+                    : "Guardar cambios"}
           </button>
         </footer>
       </div>
@@ -760,6 +798,7 @@ function PiecePicker({
   initial,
   initialProduct,
   allowPending = false,
+  hideCombo = false,
   stockReady,
   left,
   actionLabel,
@@ -771,6 +810,8 @@ function PiecePicker({
   initialProduct?: ProductPick;
   /** La pieza original esperaba el medidor: el anillo nuevo puede seguir sin talla. */
   allowPending?: boolean;
+  /** «Añadir artículo» solo vende anillos y cases. */
+  hideCombo?: boolean;
   stockReady: boolean;
   left: (sku: string) => number;
   actionLabel: (line: CartLine) => string;
@@ -850,9 +891,11 @@ function PiecePicker({
         <button type="button" role="tab" aria-selected={isCase} className={isCase ? "is-on" : ""} onClick={() => setProduct("case")}>
           Mora Case
         </button>
-        <button type="button" role="tab" aria-selected={isCombo} className={isCombo ? "is-on" : ""} onClick={() => setProduct("combo")}>
-          Combo Regalo
-        </button>
+        {hideCombo ? null : (
+          <button type="button" role="tab" aria-selected={isCombo} className={isCombo ? "is-on" : ""} onClick={() => setProduct("combo")}>
+            Combo Regalo
+          </button>
+        )}
       </div>
 
       {isCombo ? (

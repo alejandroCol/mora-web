@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { ridesWithParent } from "@/commerce/addonSale";
 import { todayISO } from "@/commerce/finance";
 import { isCourtesyOrder } from "@/commerce/courtesy";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
@@ -61,6 +62,12 @@ export async function refundPreview(orderId: string): Promise<RefundPreview> {
           : "none",
     ...(order.invoice?.documentNumber ? { invoiceLabel: invoiceLabel(order.invoice) } : {}),
     oversold: order.meta?.oversold === true,
+    releasedAddons: (await Promise.all((order.meta?.addonOrderIds ?? []).map((id) => getOrder(id)))).flatMap(
+      (child) =>
+        child && child.status !== "cancelled" && child.status !== "delivered" && ridesWithParent(child)
+          ? [child.orderNumber]
+          : [],
+    ),
   };
 }
 
@@ -98,6 +105,15 @@ export async function cancelPaidOrder(input: {
     const warrantyParentId = current.meta?.warranty?.parentOrderId;
     const warrantyParentRef = warrantyParentId ? orderRef(warrantyParentId) : null;
     const warrantyParentSnap = warrantyParentRef ? await tx.get(warrantyParentRef) : null;
+    // Ventas hijas que iban en este paquete: quedan independientes.
+    const addonSnaps = await Promise.all((current.meta?.addonOrderIds ?? []).map((id) => tx.get(orderRef(id))));
+    const riding = addonSnaps.flatMap((doc) => {
+      if (!doc.exists) return [];
+      const child = serializeOrder(doc.id, doc.data()!);
+      return child.status !== "cancelled" && child.status !== "delivered" && ridesWithParent(child)
+        ? [child]
+        : [];
+    });
     const now = Date.now();
     const courtesy = isCourtesyOrder(current);
     const refund: OrderRefund = {
@@ -117,6 +133,11 @@ export async function cancelPaidOrder(input: {
       refund.amountCop ? `se devuelven ${formatMoney(refund.amountCop)}` : "",
       input.restock ? "la pieza vuelve al inventario" : "la pieza no vuelve al inventario",
       reason ?? "",
+      riding.length
+        ? `${riding.map((child) => child.orderNumber).join(", ")} queda independiente: ${
+            current.status === "in_transit" ? "ya va en esa caja, no la reenvíes" : "revisa su envío"
+          }`
+        : "",
     ]
       .filter(Boolean)
       .join(" · ");
@@ -142,6 +163,24 @@ export async function cancelPaidOrder(input: {
           ],
         });
       }
+    }
+    for (const child of riding) {
+      tx.update(orderRef(child.id), {
+        "meta.addonOf.withShipment": false,
+        "meta.addonOf.released": true,
+        updatedAt: now,
+        timeline: [
+          ...child.timeline,
+          {
+            status: child.status,
+            at: now,
+            by: input.actor.uid,
+            note: `${current.orderNumber} se canceló: esta venta queda independiente, ${
+              child.status === "in_transit" ? "ya va en esa caja: no la reenvíes" : "revisa su envío"
+            }`,
+          },
+        ],
+      });
     }
     if (input.restock) {
       for (const [sku, qty] of demandFromItems(current.items)) {

@@ -1,3 +1,4 @@
+import { addonDeclaredCop, ridesWithParent } from "@/commerce/addonSale";
 import { codigoDaneEnviaCiudad } from "@/lib/colombiaGeo";
 import type { MoraOrder, ShipmentKind } from "@/commerce/types";
 import { orderNeedsSize } from "@/commerce/sizing";
@@ -13,7 +14,13 @@ import {
   quoteHeka,
   refreshHekaGuide,
 } from "./hekaClient";
-import { attachShippingGuide, getOrder, notifyGuideReadySoon, transitionOrder } from "./orders";
+import {
+  attachShippingGuide,
+  getOrder,
+  notifyGuideReadySoon,
+  packageExtras,
+  transitionOrder,
+} from "./orders";
 import { loadCommerceSettings } from "./quoteShipping";
 
 /** type_payment de Heka: flete pagado por Mora (el de siempre) y contraentrega con flete incluido. */
@@ -40,6 +47,9 @@ function packageOf(order: MoraOrder, settings: Awaited<ReturnType<typeof loadCom
 export function guideTarget(order: MoraOrder) {
   if (order.status !== "paid" && order.status !== "sizer_transit" && order.status !== "in_transit") {
     throw new Error("Solo se guía un pedido pagado.");
+  }
+  if (ridesWithParent(order)) {
+    throw new Error(`Va con el envío de ${order.meta?.addonOf?.orderNumber}: no lleva guía propia.`);
   }
   const kind = guideKindFor(order);
   if (!kind) {
@@ -83,7 +93,9 @@ async function quoteGuide(order: MoraOrder, kind: ShipmentKind) {
   }
 
   const pack = packageOf(order, settings);
-  const declared = kind === "sizer" ? 25000 : Math.max(25000, Math.round(order.totals.subtotal));
+  // Las piezas añadidas que van en la caja de los anillos también se declaran.
+  const extrasCop = kind === "rings" ? addonDeclaredCop(await packageExtras(order)) : 0;
+  const declared = kind === "sizer" ? 25000 : Math.max(25000, Math.round(order.totals.subtotal + extrasCop));
   const opciones = await quoteHeka({
     originDepartamento: warehouse.departamento || settings.origin.departamento,
     originCiudad: warehouse.city || settings.origin.ciudad,
@@ -156,7 +168,8 @@ export async function dispatchOrderWithHeka(
       throw new Error("El envío por cobrar es solo para el anillo de la garantía.");
     }
 
-    const extra = order.items
+    const added = kind === "rings" ? await packageExtras(order) : [];
+    const extra = [...order.items, ...added.map((row) => row.item)]
       .map((item) => `${item.finishTitle}${item.size ? ` talla ${item.size}` : ""}`)
       .join(", ");
     const email = order.customer.email.trim();

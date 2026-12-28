@@ -1,4 +1,5 @@
 import { BRAND } from "@/brand";
+import { ridesWithParent } from "@/commerce/addonSale";
 import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
 import { courtesyKind, courtesyLabel, isCourtesyOrder } from "@/commerce/courtesy";
 import { isLocalLeg, localCityName } from "@/commerce/shipments";
@@ -12,7 +13,7 @@ import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import { getSalesPresentation } from "./salesPolicy";
 import { ensureGiftReceiptToken } from "./giftReceipt";
 import { listGallery } from "./gallery";
-import type { AbandonedCart, CartLine, MoraOrder } from "@/commerce/types";
+import type { AbandonedCart, CartLine, MoraOrder, OrderItem } from "@/commerce/types";
 import { formatoDepartamentoEtiqueta } from "@/lib/colombiaGeo";
 
 function escapeHtml(value: string) {
@@ -463,7 +464,13 @@ export async function sendPaidCustomerEmail(order: MoraOrder) {
   ]);
   const withSizer = orderNeedsSize(order.items);
   const name = firstNameOf(order);
-  const steps = withSizer
+  const parentNumber = ridesWithParent(order) ? order.meta?.addonOf?.orderNumber : "";
+  const steps = parentNumber
+    ? [
+        `Va en la misma caja de tu pedido ${parentNumber}. No lleva guía aparte.`,
+        `Te avisamos con el pedido ${parentNumber} cuando salga.`,
+      ]
+    : withSizer
     ? [
         "Te enviamos el medidor de tallas a tu casa. Te escribimos apenas salga, con la guía para que lo sigas.",
         "Te lo pruebas con calma, en el dedo donde vas a llevar tu anillo.",
@@ -655,11 +662,13 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
   );
 }
 
-export async function sendDispatchedCustomerEmail(order: MoraOrder) {
+/** `extras`: piezas cobradas en otra venta que van en la misma caja. */
+export async function sendDispatchedCustomerEmail(order: MoraOrder, extras: OrderItem[] = []) {
   const local = isLocalLeg(order.shipments?.rings);
   const guia = local ? "" : order.shipments?.rings?.trackingNumber?.trim() || "";
   const carrier = order.shipments?.rings?.carrierLabel || order.shipping.carrierLabel;
-  const photos = await linePhotos(order.items);
+  const items = [...order.items, ...extras];
+  const photos = await linePhotos(items);
   const name = firstNameOf(order);
   const html = shell({
     preheader: "Tu pedido ya salió y va hacia ti.",
@@ -672,7 +681,7 @@ export async function sendDispatchedCustomerEmail(order: MoraOrder) {
     } Muy pronto lo tienes en tus manos.`,
     body: `${guia ? guideBox("Tu guía", guia, carrier) : ""}
       ${sectionTitle("Tu pedido")}
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(items, photos, false)}</table>
       ${shippingBlock(order)}`,
     cta: button(orderTrackingUrl(order.orderNumber), "Seguir mi pedido"),
   });

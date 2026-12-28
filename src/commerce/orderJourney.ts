@@ -1,4 +1,5 @@
 import { formatMoney } from "@/lib/catalog";
+import { ridesWithParent } from "./addonSale";
 import { isCourtesyOrder } from "./courtesy";
 import type { MoraOrder, PaymentMethod, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
@@ -222,6 +223,17 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       actionLabel: "Confirmar pago recibido",
       waiting: true,
       tone: "waiting",
+    };
+  } else if (ridesWithParent(order)) {
+    const parent = order.meta?.addonOf?.orderNumber ?? "la venta original";
+    next = {
+      title: `Va con ${parent}`,
+      body:
+        order.status === "in_transit"
+          ? "Ya va en camino en esa caja. Pasa a entregado junto con esa venta."
+          : "Empácalo en esa caja. No necesita guía propia: pasa a en camino y a entregado junto con esa venta.",
+      action: "none",
+      tone: "neutral",
     };
   } else if (sizerToSend) {
     next = sizerGuide

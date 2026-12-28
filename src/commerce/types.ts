@@ -206,6 +206,8 @@ export type RefundPreview = {
   invoiceLabel?: string;
   /** Pagó sin stock libre: la pieza nunca salió del inventario. */
   oversold: boolean;
+  /** Ventas hijas que iban en este paquete: quedan independientes, no se cancelan. */
+  releasedAddons?: string[];
 };
 
 export type OrderTotals = {
@@ -326,6 +328,13 @@ export type MoraOrder = {
     gift?: boolean;
     /** Cortesía por garantía de fábrica: este pedido repone el pedido `parentOrderId`. No es venta. */
     warranty?: { parentOrderId: string; damagedReceivedAt?: number; reason?: "size" | "defect"; returnedSku?: string };
+    /**
+     * Venta hija: artículo cobrado que se añadió a `orderId`. `withShipment`: va en su paquete,
+     * sin guía propia. `released`: la original se canceló y esta quedó independiente.
+     */
+    addonOf?: { orderId: string; orderNumber: string; withShipment?: boolean; released?: boolean };
+    /** En la venta original: ids de sus ventas hijas. */
+    addonOrderIds?: string[];
     /** En el pedido original: id del pedido de reposición por garantía. */
     warrantyOrderId?: string;
     /** En la venta original: cuándo llegó el anillo dañado de la garantía abierta. */

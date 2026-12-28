@@ -1,6 +1,13 @@
 import { FieldValue, type DocumentData, type Firestore } from "firebase-admin/firestore";
 import { after } from "next/server";
 import { COLLECTIONS, DOCS, ORDER_SEQ_START, PENDING_TTL_MS } from "@/commerce/paths";
+import {
+  ADDON_DUPLICATE_PREFIX,
+  addonFollows,
+  addonPackageItems,
+  recentAddonDuplicate,
+  ridesWithParent,
+} from "@/commerce/addonSale";
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
 import { courtesyKind } from "@/commerce/courtesy";
@@ -42,6 +49,7 @@ import {
   releaseReservation,
   reserveInTransaction,
   restoreUnits,
+  seedInventoryIfNeeded,
   warrantyStockRef,
   assertAndReserve,
   assertAvailable,
@@ -301,16 +309,31 @@ export async function createManualOrder(input: {
   channel?: Exclude<OrderChannel, "online">;
   conversationId?: string;
   attribution?: AttributionSnapshot;
+  /**
+   * Venta hija de «Añadir artículo»: siempre pagada. Id determinista y pedido + inventario en
+   * una sola transacción, así un reintento devuelve la misma venta sin repetir nada.
+   */
+  addon?: {
+    id: string;
+    parentId: string;
+    withShipment: boolean;
+    assertParent: (parent: MoraOrder) => void;
+    /** El vendedor confirmó que es otra compra igual a una recién añadida. */
+    confirmDuplicate?: boolean;
+  };
 }): Promise<MoraOrder> {
   await Promise.all([releaseExpiredCheckouts().catch(() => undefined), ensurePricing()]);
   const db = adminDb();
+  const addon = input.addon;
   const orderItems = input.items.map(lineToOrderItem);
   const demand = demandBySku(input.items);
   const paid = input.payment.paid;
   const payLink = !paid && isLinkMethod(input.payment.method);
   // Pagada: el stock sale ya. Enlace: no aparta hasta que el cliente vaya a pagar.
   // Por transferencia: se aparta hasta que paguen o venza.
-  if (paid) {
+  if (addon) {
+    await seedInventoryIfNeeded(db);
+  } else if (paid) {
     if (!input.skipStock) await consumeWithoutReservation(db, demand);
   } else if (payLink) {
     await assertAvailable(db, demand);
@@ -321,22 +344,16 @@ export async function createManualOrder(input: {
   const channel = input.channel ?? "manual";
   const totals = totalsOf(orderItems, input.shipping.envioCop, input.discountCop ?? 0);
   const now = Date.now();
-  const ref = db.collection(COLLECTIONS.orders).doc();
+  const ref = addon
+    ? db.collection(COLLECTIONS.orders).doc(addon.id)
+    : db.collection(COLLECTIONS.orders).doc();
   const reference = input.payment.reference?.trim();
   const meta: NonNullable<MoraOrder["meta"]> = {
     ...(input.invoice ? { invoiceRequested: true } : {}),
     ...(payLink ? { payLink: true, stockHeld: false } : {}),
     ...(input.promo ? { promo: input.promo } : {}),
   };
-  let orderNumber: string;
-  try {
-    orderNumber = await nextOrderNumber(db);
-  } catch (error) {
-    if (!paid && !payLink) await releaseReservation(db, demand).catch(() => undefined);
-    else if (paid && !input.skipStock) await restoreUnits(db, demand).catch(() => undefined);
-    throw error;
-  }
-  const order: MoraOrder = {
+  const build = (orderNumber: string): MoraOrder => ({
     id: ref.id,
     orderNumber,
     status: paid ? "paid" : "awaiting_payment",
@@ -372,12 +389,87 @@ export async function createManualOrder(input: {
     ...(input.conversationId ? { conversationId: input.conversationId } : {}),
     ...(Object.keys(meta).length ? { meta } : {}),
     ...(paid ? { paidAt: now } : { expiresAt: now + MANUAL_PENDING_TTL_MS }),
-  };
-  await ref.set(order);
-  await db
-    .collection(COLLECTIONS.orderNumbers)
-    .doc(orderNumber)
-    .set({ orderId: ref.id, createdAt: now });
+  });
+
+  let order: MoraOrder;
+  if (addon) {
+    const counterRef = db.doc(DOCS.orderCounter);
+    const parentRef = orderRef(db, addon.parentId);
+    const result = await db.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists) return { repeated: true, order: serializeOrder(existing.id, existing.data()!) };
+      const parentSnap = await tx.get(parentRef);
+      if (!parentSnap.exists) throw Object.assign(new Error("Pedido no encontrado."), { status: 404 });
+      const parent = serializeOrder(parentSnap.id, parentSnap.data()!);
+      addon.assertParent(parent);
+      if (!addon.confirmDuplicate) {
+        const siblings = await Promise.all(
+          (parent.meta?.addonOrderIds ?? []).map((id) => tx.get(orderRef(db, id))),
+        );
+        const twin = recentAddonDuplicate(
+          siblings.flatMap((doc) => (doc.exists ? [serializeOrder(doc.id, doc.data()!)] : [])),
+          orderItems[0],
+          totals.total,
+          now,
+        );
+        if (twin) {
+          throw Object.assign(new Error(`${ADDON_DUPLICATE_PREFIX}: ${twin.orderNumber}`), { status: 409 });
+        }
+      }
+      const counter = await tx.get(counterRef);
+      const stock = await consumeInTransaction(tx, db, demand, false);
+      if (stock.short) {
+        throw Object.assign(new Error("Sin stock suficiente para esa pieza."), { status: 409 });
+      }
+      const seq =
+        Number((counter.data() as { seq?: number } | undefined)?.seq ?? ORDER_SEQ_START) + 1;
+      const orderNumber = `MORA-${seq}`;
+      const built = build(orderNumber);
+      built.meta = {
+        ...built.meta,
+        addonOf: {
+          orderId: parent.id,
+          orderNumber: parent.orderNumber,
+          ...(addon.withShipment ? { withShipment: true } : {}),
+        },
+      };
+      stock.apply();
+      tx.set(counterRef, { seq }, { merge: true });
+      tx.set(ref, built);
+      tx.set(db.collection(COLLECTIONS.orderNumbers).doc(orderNumber), { orderId: ref.id, createdAt: now });
+      tx.update(parentRef, {
+        "meta.addonOrderIds": FieldValue.arrayUnion(ref.id),
+        updatedAt: now,
+        timeline: [
+          ...parent.timeline,
+          {
+            status: parent.status,
+            at: now,
+            by: input.createdBy,
+            note: `Artículo añadido con cobro: ${orderNumber}${addon.withShipment ? " · va en este envío" : ""}`,
+          },
+        ],
+      });
+      return { repeated: false, order: built };
+    });
+    if (result.repeated) return emitMissingInvoice(result.order);
+    order = result.order;
+  } else {
+    let orderNumber: string;
+    try {
+      orderNumber = await nextOrderNumber(db);
+    } catch (error) {
+      if (!paid && !payLink) await releaseReservation(db, demand).catch(() => undefined);
+      else if (paid && !input.skipStock) await restoreUnits(db, demand).catch(() => undefined);
+      throw error;
+    }
+    order = build(orderNumber);
+    await ref.set(order);
+    await db
+      .collection(COLLECTIONS.orderNumbers)
+      .doc(orderNumber)
+      .set({ orderId: ref.id, createdAt: now });
+  }
 
   if (!paid) {
     if (input.conversationId) {
@@ -386,7 +478,13 @@ export async function createManualOrder(input: {
     return order;
   }
 
-  const emails = await settlePaidOrder(order, input.createdBy);
+  // La hija ya quedó guardada: un fallo posterior no debe leerse como «no se creó».
+  const emails = addon
+    ? await settlePaidOrder(order, input.createdBy).catch((error) => {
+        console.error("[venta añadida] cierre", order.id, error);
+        return order.emails;
+      })
+    : await settlePaidOrder(order, input.createdBy);
   const invoice = await tryEmitPaidOrderInvoice(db, order).catch((error) => {
     console.error("[matias]", error);
     return null;
@@ -396,6 +494,16 @@ export async function createManualOrder(input: {
     emails,
     ...(invoice && order.meta?.invoiceRequested ? { invoice: invoice.snapshot } : {}),
   };
+}
+
+/**
+ * Reintento de una venta ya creada que se quedó sin factura (se cortó antes de emitirla).
+ * Una factura `failed` no se reemite: puede haber llegado a MATIAS.
+ */
+export async function emitMissingInvoice(order: MoraOrder): Promise<MoraOrder> {
+  if (order.status !== "paid" || !order.meta?.invoiceRequested || order.invoice) return order;
+  const result = await tryEmitPaidOrderInvoice(adminDb(), order);
+  return result.snapshot.status === "skipped" ? order : { ...order, invoice: result.snapshot };
 }
 
 /**
@@ -1517,6 +1625,12 @@ export async function transitionOrder(input: {
       status: 409,
     });
   }
+  if ((input.to === "sizer_transit" || input.to === "in_transit") && ridesWithParent(order)) {
+    throw Object.assign(
+      new Error(`Va con el envío de ${order.meta?.addonOf?.orderNumber}: márcalo desde esa venta.`),
+      { status: 409 },
+    );
+  }
   if (input.to === "delivered" && orderNeedsSize(order.items)) {
     throw new Error("Falta la talla. Ponla antes de marcarlo entregado.");
   }
@@ -1611,6 +1725,7 @@ export async function transitionOrder(input: {
     await ref.update({ "meta.holdUntil": FieldValue.delete() });
   }
   const next = { ...order, ...patch } as MoraOrder;
+  await followParentShipment(next, input.to, input.by);
   const emails = { ...(order.emails ?? {}) };
 
   if (input.to === "paid" && order.status === "awaiting_payment") {
@@ -1628,9 +1743,14 @@ export async function transitionOrder(input: {
   }
 
   if (input.to === "in_transit" && !emails.dispatchedSentAt) {
-    await sendDispatchedCustomerEmail(next).catch((error) =>
-      console.error("[email dispatch]", error),
-    );
+    const extras = await packageExtras(next).catch((error) => {
+      console.error("[email dispatch] piezas añadidas", error);
+      return [];
+    });
+    await sendDispatchedCustomerEmail(
+      next,
+      extras.map((row) => row.item),
+    ).catch((error) => console.error("[email dispatch]", error));
     emails.dispatchedSentAt = Date.now();
   }
 
@@ -1654,6 +1774,52 @@ export async function transitionOrder(input: {
   }
 
   return next;
+}
+
+/** Ventas hijas de «Añadir artículo» de este pedido. */
+async function addonChildren(order: MoraOrder): Promise<MoraOrder[]> {
+  const found = await Promise.all((order.meta?.addonOrderIds ?? []).map((id) => getOrder(id)));
+  return found.filter((child): child is MoraOrder => Boolean(child));
+}
+
+/** Piezas que van en la caja de este pedido aunque se cobraron en otra venta. */
+export async function packageExtras(order: MoraOrder) {
+  return addonPackageItems(order.id, await addonChildren(order));
+}
+
+/**
+ * Las hijas que van en este paquete pasan a en camino o entregado con él. Sin correos: el cliente
+ * ya recibe los de la venta original. No tumba el cambio de estado si una falla.
+ */
+export async function followParentShipment(parent: MoraOrder, to: OrderStatus, by: string) {
+  const db = adminDb();
+  for (const id of parent.meta?.addonOrderIds ?? []) {
+    await db
+      .runTransaction(async (tx) => {
+        const ref = orderRef(db, id);
+        const snap = await tx.get(ref);
+        if (!snap.exists) return;
+        const child = serializeOrder(snap.id, snap.data()!);
+        if (!addonFollows(child, parent.id, to)) return;
+        const now = Date.now();
+        tx.set(
+          ref,
+          {
+            status: to,
+            updatedAt: now,
+            ...(to === "in_transit"
+              ? { dispatchedAt: now, emails: { dispatchedSentAt: now } }
+              : { deliveredAt: now, emails: { deliveredSentAt: now } }),
+            timeline: [
+              ...child.timeline,
+              { status: to, at: now, by, note: `Con el envío de ${parent.orderNumber}` },
+            ],
+          },
+          { merge: true },
+        );
+      })
+      .catch((error) => console.error("[venta añadida] seguimiento", id, error));
+  }
 }
 
 /**

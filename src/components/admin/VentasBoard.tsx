@@ -55,6 +55,7 @@ import { GiftForm } from "./GiftForm";
 import { GiftsPanel } from "./GiftsPanel";
 import { ManualSaleForm } from "./ManualSaleForm";
 import { OrderEditDialog } from "./OrderEditDialog";
+import { addonPackageItems, ridesWithParent } from "@/commerce/addonSale";
 import { orderEditBlocker } from "@/commerce/orderEdit";
 
 type Tab = "pipeline" | "awaiting_payment" | "delivered" | "followup" | "cancelled" | "all" | "gifts";
@@ -1239,6 +1240,7 @@ export function VentasBoard() {
           linkedStatus={
             orders.find((item) => item.id === selectedFresh.meta?.warrantyOrderId)?.status ?? ""
           }
+          addons={orders.filter((item) => item.meta?.addonOf?.orderId === selectedFresh.id)}
           onWarranty={() => askWarranty(selectedFresh)}
           onWarrantyReceived={() => askWarrantyReceived(selectedFresh)}
           onOpenOrder={(id) => void openOrder(id)}
@@ -1259,6 +1261,7 @@ export function VentasBoard() {
             putOrder(order);
             void load();
           }}
+          onAddonCreated={() => void load()}
         />
       ) : null}
 
@@ -2016,6 +2019,14 @@ function RefundDialog({
               : "Es un regalo: no hay plata que devolver."}
           </p>
 
+          {preview.releasedAddons?.length ? (
+            <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+              {order.status === "in_transit"
+                ? `${preview.releasedAddons.join(", ")} ya va en esa caja: no la reenvíes. No se cancela: queda como venta independiente.`
+                : `${preview.releasedAddons.join(", ")} iba en este envío. No se cancela: queda independiente y hay que enviarlo aparte o cancelarlo desde su venta.`}
+            </p>
+          ) : null}
+
           <section className="mt-4 rounded-2xl bg-[var(--admin-field)] p-4">
             <p className="text-[13px] font-medium">Inventario</p>
             {returned.length ? (
@@ -2340,6 +2351,12 @@ function OrderCard({
                   <span>
                     {latestGuide.kind === "sizer" ? "Guía del medidor" : "Guía"} {latestGuide.number}
                   </span>
+                </>
+              ) : null}
+              {ridesWithParent(order) ? (
+                <>
+                  <span>·</span>
+                  <span className="text-amber-800">Va con {order.meta?.addonOf?.orderNumber}</span>
                 </>
               ) : null}
               {pendingSize ? (
@@ -2972,6 +2989,62 @@ function WarrantyCard({
   );
 }
 
+/** Ventas enlazadas de «Añadir artículo»: en la original, sus hijas; en la hija, la original. */
+function AddonCard({
+  order,
+  addons,
+  onOpen,
+}: {
+  order: MoraOrder;
+  addons: MoraOrder[];
+  onOpen: (id: string) => void;
+}) {
+  const parent = order.meta?.addonOf;
+  if (!parent && addons.length === 0) return null;
+  return (
+    <section className="order-warranty mt-4 rounded-2xl bg-[var(--admin-field)] p-4 text-[13px]">
+      <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">Ventas enlazadas</p>
+      {parent ? (
+        <>
+          <button type="button" onClick={() => onOpen(parent.orderId)} className="order-step-link mt-2">
+            Ver venta original {parent.orderNumber}
+          </button>
+          {parent.withShipment ? <p className="mt-2">Va con {parent.orderNumber}. No lleva guía propia.</p> : null}
+          {parent.released ? (
+            <p className="mt-2 text-[12px] text-amber-900">
+              {parent.orderNumber} se canceló: esta venta quedó independiente,{" "}
+              {order.status === "in_transit" ? "ya va en esa caja: no la reenvíes." : "revisa su envío."}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+      {addons.map((child) => (
+        <div key={child.id} className="mt-2">
+          <button type="button" onClick={() => onOpen(child.id)} className="order-step-link">
+            {child.orderNumber} · {formatMoney(child.totals.total)} · {PAYMENT_METHOD_LABEL[child.payment.method]}
+          </button>
+          <p className="text-[12px]">{child.items.map((item) => commerceLineLabel(item)).join(" · ")}</p>
+          <p className="text-[12px] text-[var(--admin-muted)]">
+            {child.status === "cancelled"
+              ? "Cancelada"
+              : child.invoice?.status === "success"
+                ? `Factura ${child.invoice.prefix ?? ""}${child.invoice.documentNumber ?? ""}`
+                : child.invoice?.status === "failed"
+                  ? `Factura sin emitir: ${child.invoice.error ?? "error"}`
+                  : "Factura pendiente"}
+            {ridesWithParent(child) ? " · va en este envío" : ""}
+          </p>
+          {child.status !== "cancelled" && child.invoice?.status === "failed" ? (
+            <p className="text-[12px] text-amber-900" role="alert">
+              Emítela a mano en MATIAS; no vuelvas a crear la venta.
+            </p>
+          ) : null}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /** Enlace de la página navideña del regalo, uno por anillo. */
 function GiftReceiptLinks({ orderId, rings }: { orderId: string; rings: GiftReceiptRing[] }) {
   const { authorizedFetch } = useAdminAuth();
@@ -3065,8 +3138,11 @@ function OrderDrawer({
   onWarranty,
   onWarrantyReceived,
   onOpenOrder,
+  addons,
 }: {
   order: MoraOrder;
+  /** Ventas hijas de «Añadir artículo». */
+  addons: MoraOrder[];
   tracking: string;
   setTracking: (value: string) => void;
   busy: string;
@@ -3109,11 +3185,14 @@ function OrderDrawer({
     ? `/superadmin/crm?desk=sales&nuevo=${encodeURIComponent(phone)}&nombre=${encodeURIComponent(customerName)}`
     : null;
   const { steps, next } = orderJourney(order);
+  const packageExtraRows = addonPackageItems(order.id, addons);
   const camino = enCaminoTarget(order);
   const pendingSize =
     orderNeedsSize(order.items) && (order.status === "paid" || order.status === "sizer_transit");
   // Sin pasar por «en camino»: entregado en mano o la transportadora no avisó.
+  const rides = ridesWithParent(order);
   const deliverByHand =
+    !rides &&
     (order.status === "paid" || order.status === "sizer_transit") &&
     !orderNeedsSize(order.items) &&
     !sizerPending(order) &&
@@ -3261,12 +3340,20 @@ function OrderDrawer({
               ? "Cerrado"
               : next.tone === "cancelled"
                 ? "Cancelado"
-                : next.waiting
+                : rides
+                  ? "Con otro envío"
+                  : next.waiting
                   ? "En espera de otro"
                   : "Te toca a ti"}
           </p>
           <h3 className="order-next-title">{next.title}</h3>
           <p className="order-next-body">{next.body}</p>
+          {packageExtraRows.length > 0 && next.tone !== "done" && next.tone !== "cancelled" ? (
+            <p className="order-next-body">
+              Incluye también:{" "}
+              {packageExtraRows.map((row) => `${commerceLineLabel(row.item)} (${row.orderNumber})`).join(" · ")}
+            </p>
+          ) : null}
 
           {next.action === "confirm_paid" ? (
             <button
@@ -3381,6 +3468,8 @@ function OrderDrawer({
             </a>
           ) : null}
         </section>
+
+        <AddonCard order={order} addons={addons} onOpen={onOpenOrder} />
 
         <WarrantyCard
           order={order}

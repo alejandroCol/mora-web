@@ -106,6 +106,11 @@ async function reserveNumber(
     if (existing?.status === "success") {
       return { kind: "skip" as const, snapshot: existing };
     }
+    // Venta añadida: se intenta una sola vez. Un fallo puede haber llegado a MATIAS y
+    // reintentar tomaría otro número (dos facturas DIAN por una venta).
+    if (existing?.status === "failed" && current?.meta?.addonOf) {
+      return { kind: "skip" as const, snapshot: existing };
+    }
     const pendingAge = Date.now() - (existing?.attemptedAt ?? 0);
     if (
       existing?.status === "pending" &&

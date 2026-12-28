@@ -1,3 +1,4 @@
+import { ridesWithParent } from "@/commerce/addonSale";
 import { courtesyLabel } from "@/commerce/courtesy";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import {
@@ -11,9 +12,9 @@ import {
   trackedKind,
 } from "@/commerce/shipments";
 import { commerceLineLabel, orderNeedsSize } from "@/commerce/sizing";
-import type { CommerceSettings, MoraOrder, ShipmentKind } from "@/commerce/types";
+import type { CommerceSettings, MoraOrder, OrderItem, ShipmentKind } from "@/commerce/types";
 import { LABEL_LOGO_DATA_URI } from "./labelLogo";
-import { attachShippingGuide, getOrder } from "./orders";
+import { attachShippingGuide, getOrder, packageExtras } from "./orders";
 import { loadCommerceSettings } from "./quoteShipping";
 
 /** Cali y Jamundí salen con domiciliario y rótulo de Mora: no hay transportadora que cotizar ni cobrar. */
@@ -28,6 +29,9 @@ export function orderTrackedLocally(order: MoraOrder) {
 function localTarget(order: MoraOrder): ShipmentKind {
   if (order.status !== "paid" && order.status !== "sizer_transit") {
     throw new Error("Solo se crea el rótulo de un pedido pagado.");
+  }
+  if (ridesWithParent(order)) {
+    throw new Error(`Va con el envío de ${order.meta?.addonOf?.orderNumber}: no lleva rótulo propio.`);
   }
   const kind = guideKindFor(order);
   if (!kind) {
@@ -97,7 +101,12 @@ function phoneLabel(raw: string) {
 }
 
 /** Rótulo de 10 × 15 cm para pegar en la caja. Blanco y negro: sale bien en impresora térmica. */
-export function renderLocalLabel(order: MoraOrder, kind: ShipmentKind, settings: CommerceSettings) {
+export function renderLocalLabel(
+  order: MoraOrder,
+  kind: ShipmentKind,
+  settings: CommerceSettings,
+  extras: OrderItem[] = [],
+) {
   const e = escapeHtml;
   const number = order.shipments?.[kind]?.trackingNumber?.trim() || order.orderNumber;
   const name = `${order.customer.firstName} ${order.customer.lastName}`.trim() || "Cliente";
@@ -107,7 +116,9 @@ export function renderLocalLabel(order: MoraOrder, kind: ShipmentKind, settings:
   const contents =
     kind === "sizer"
       ? "Medidor de tallas"
-      : order.items.map((item) => `${item.qty > 1 ? `${item.qty} × ` : ""}${commerceLineLabel(item)}`).join(" · ");
+      : [...order.items, ...extras]
+          .map((item) => `${item.qty > 1 ? `${item.qty} × ` : ""}${commerceLineLabel(item)}`)
+          .join(" · ");
   const origin = settings.origin;
   const from = [origin.name || "Mora Ring", origin.direccion, origin.ciudad].filter(Boolean).join(" · ");
   const paid = courtesyLabel(order) ?? `Pagado · ${PAYMENT_METHOD_LABEL[order.payment.method]}`;
@@ -198,5 +209,6 @@ export function renderLocalLabel(order: MoraOrder, kind: ShipmentKind, settings:
 }
 
 export async function localLabelHtml(order: MoraOrder, kind: ShipmentKind) {
-  return renderLocalLabel(order, kind, await loadCommerceSettings());
+  const [settings, extras] = await Promise.all([loadCommerceSettings(), packageExtras(order)]);
+  return renderLocalLabel(order, kind, settings, extras.map((row) => row.item));
 }

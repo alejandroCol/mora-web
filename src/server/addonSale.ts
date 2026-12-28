@@ -1,8 +1,12 @@
 import {
+  ADDON_MAX_LINES,
   ADDON_MAX_QTY,
+  addonLinesError,
   addonOrderId,
   addonPriceError,
+  addonRequestLines,
   canShipWithParent,
+  mergeAddonLines,
   needsPaymentReference,
   validAddonRequestId,
   type AddonSaleRequest,
@@ -11,7 +15,6 @@ import { subtotalOf } from "@/commerce/cartMath";
 import { isCourtesyOrder } from "@/commerce/courtesy";
 import { looksLikeEmail, MANUAL_PAY_METHODS, type ManualPayMethod } from "@/commerce/manualSale";
 import { orderEditBlocker } from "@/commerce/orderEdit";
-import { isSizePending } from "@/commerce/sizing";
 import { cartLinesError, normalizeCartLine } from "@/commerce/sku";
 import type { CartLine, MoraOrder } from "@/commerce/types";
 import { matiasIsConfigured } from "@/invoices";
@@ -27,7 +30,7 @@ function fail(message: string, status = 400): never {
 function cleanLine(raw: CartLine | undefined): CartLine {
   if (!raw || typeof raw !== "object") fail("Elige la pieza.");
   const qty = Math.round(Number(raw.qty) || 0);
-  if (qty < 1 || qty > ADDON_MAX_QTY) fail(`La cantidad va de 1 a ${ADDON_MAX_QTY}.`);
+  if (qty < 1 || qty > ADDON_MAX_QTY) fail(`La cantidad de cada pieza va de 1 a ${ADDON_MAX_QTY}.`);
   const line = normalizeCartLine({
     key: "",
     kind: raw.kind,
@@ -40,8 +43,19 @@ function cleanLine(raw: CartLine | undefined): CartLine {
   if (line.kind === "combo") fail("Solo se puede añadir un anillo o un case.");
   const invalid = cartLinesError([line]);
   if (invalid) fail(invalid);
-  if (line.kind !== "case" && (isSizePending(line) || !(line.size > 0))) fail("Elige la talla del anillo.");
+  // Sin medidor: lo añadido va con la talla ya elegida.
+  if (line.kind !== "case" && (line.sizing === "kit" || !(line.size > 0))) fail("Elige la talla del anillo.");
   return line;
+}
+
+/** Cada línea limpia y las repetidas sumadas: los topes se miran sobre el resultado. */
+function cleanLines(body: AddonSaleRequest): CartLine[] {
+  const raw = addonRequestLines(body);
+  if (raw.length > ADDON_MAX_LINES * ADDON_MAX_QTY) fail("Demasiadas piezas en una sola venta.");
+  const lines = mergeAddonLines(raw.map(cleanLine));
+  const invalid = addonLinesError(lines);
+  if (invalid) fail(invalid);
+  return lines;
 }
 
 function assertParent(parent: MoraOrder, withShipment: boolean) {
@@ -77,8 +91,8 @@ export async function createAddonSale(input: {
   const reference = String(body.reference ?? "").trim().slice(0, 120);
   if (needsPaymentReference(method) && !reference) fail("Escribe la referencia del pago.");
 
-  const line = cleanLine(body.line);
-  const catalogCop = subtotalOf([line]);
+  const lines = cleanLines(body);
+  const catalogCop = subtotalOf(lines);
   const chargedCop = Number(body.chargedCop);
   const priceError = addonPriceError(chargedCop, catalogCop);
   if (priceError) fail(priceError);
@@ -93,7 +107,7 @@ export async function createAddonSale(input: {
 
   const { departamento, ciudad, direccion, referencia } = parent.shipping;
   const order = await createManualOrder({
-    items: [line],
+    items: lines,
     customer: {
       firstName: parent.customer.firstName,
       lastName: parent.customer.lastName,

@@ -240,11 +240,14 @@ export async function consumeInTransaction(
       reserved: data?.reserved ?? 0,
     };
   });
-  const short = rows.some((row) =>
+  const missing = rows.find((row) =>
     held ? row.units < row.qty : availableUnits(row.units, row.reserved) < row.qty,
   );
+  const short = Boolean(missing);
   return {
     short,
+    /** Primera referencia que no alcanza, o "". */
+    shortSku: missing?.ref.id ?? "",
     apply() {
       for (const row of rows) {
         if (short && !held) continue;

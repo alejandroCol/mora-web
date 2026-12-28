@@ -21,7 +21,7 @@ import { UNATTACHED_GUIDE_MARK } from "@/commerce/addressChange";
 import { giftReceiptRings } from "@/commerce/giftReceipt";
 import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
 import { GIFT_MAX_PER_LINE } from "@/commerce/gifts";
-import { cartLinesError, inventorySku, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
+import { cartLinesError, inventoryLabel, inventorySku, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
 import { orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import { isLocalLeg, legFromShipping, sizerHasGuide, sizerSent } from "@/commerce/shipments";
 import { voidSizerGuide, voidsSizerGuide } from "@/commerce/shipReclass";
@@ -415,7 +415,7 @@ export async function createManualOrder(input: {
         );
         const twin = recentAddonDuplicate(
           siblings.flatMap((doc) => (doc.exists ? [serializeOrder(doc.id, doc.data()!)] : [])),
-          orderItems[0],
+          orderItems,
           totals.total,
           now,
         );
@@ -426,7 +426,9 @@ export async function createManualOrder(input: {
       const counter = await tx.get(counterRef);
       const stock = await consumeInTransaction(tx, db, demand, false);
       if (stock.short) {
-        throw Object.assign(new Error("Sin stock suficiente para esa pieza."), { status: 409 });
+        throw Object.assign(new Error(`Sin stock suficiente para ${inventoryLabel(stock.shortSku)}.`), {
+          status: 409,
+        });
       }
       const seq =
         Number((counter.data() as { seq?: number } | undefined)?.seq ?? ORDER_SEQ_START) + 1;

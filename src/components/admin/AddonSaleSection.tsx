@@ -4,16 +4,21 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   ADDON_DUPLICATE_PREFIX,
   ADDON_MAX_QTY,
+  addonLinesError,
   addonPriceError,
   canShipWithParent,
+  mergeAddonLines,
   needsPaymentReference,
+  sameQuantities,
   type AddonDelivery,
   type AddonSaleRequest,
 } from "@/commerce/addonSale";
+import { subtotalOf } from "@/commerce/cartMath";
 import { DOCUMENT_TYPES } from "@/commerce/labels";
 import { lineSwatch, lineUnitPrice } from "@/commerce/lines";
 import { looksLikeEmail, MANUAL_PAY_LABEL, MANUAL_PAY_METHODS, type ManualPayMethod } from "@/commerce/manualSale";
 import { commerceLineLabel, orderNeedsSize } from "@/commerce/sizing";
+import { stockSku } from "@/commerce/sku";
 import type { CartLine, MoraOrder } from "@/commerce/types";
 import { formatMoney } from "@/lib/catalog";
 
@@ -50,7 +55,7 @@ function invoiceText(order: MoraOrder) {
   return "La factura aún no figura emitida. Revísala en la venta.";
 }
 
-/** «Añadir artículo (con cobro)»: crea una venta hija con su factura. Se guarda aparte del resto. */
+/** «Añadir artículo (con cobro)»: crea una sola venta hija, con su factura, para una o varias piezas. Se guarda aparte del resto. */
 export function AddonSaleSection({
   order,
   authorizedFetch,
@@ -59,6 +64,7 @@ export function AddonSaleSection({
   onBusy,
   onDirty,
   onRefresh,
+  left,
   picker,
 }: {
   order: MoraOrder;
@@ -66,15 +72,23 @@ export function AddonSaleSection({
   disabled: boolean;
   stockReady: boolean;
   onBusy: (busy: boolean) => void;
-  /** Hay un artículo a medio registrar. */
+  /** Hay artículos a medio registrar. */
   onDirty: (dirty: boolean) => void;
   /** Recarga la lista y el inventario: la venta se creó, o pudo haberse creado. */
   onRefresh: () => void;
-  picker: (onPick: (line: CartLine) => void) => ReactNode;
+  /** Unidades libres de una referencia, sin contar esta lista. */
+  left: (sku: string) => number;
+  picker: (onPick: (line: CartLine) => void, left: (sku: string) => number) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [line, setLine] = useState<CartLine | null>(null);
+  const [lines, setLines] = useState<CartLine[]>([]);
+  /** El selector está abierto para sumar otra pieza (con la lista vacía se ve siempre). */
+  const [adding, setAdding] = useState(false);
   const [charged, setCharged] = useState("");
+  /** La lista cambió y el valor editado volvió al catálogo: se avisa hasta que se edite o se vacíe. */
+  const [priceReset, setPriceReset] = useState(false);
+  /** La pieza elegida no cabe en la lista (tope o límite). */
+  const [pickError, setPickError] = useState("");
   const [method, setMethod] = useState<ManualPayMethod>("transferencia");
   const [reference, setReference] = useState("");
   const canRide = canShipWithParent(order);
@@ -92,30 +106,36 @@ export function AddonSaleSection({
   const [error, setError] = useState("");
   const [created, setCreated] = useState<{ order: MoraOrder; repeated: boolean } | null>(null);
 
-  const catalogCop = line ? lineUnitPrice(line) * line.qty : 0;
+  const catalogCop = subtotalOf(lines);
   const chargedCop = Number(charged);
   const waitsSize = orderNeedsSize(order.items);
   const rideLabel = waitsSize
     ? "Sale con los anillos, después de confirmar la talla"
     : "Va con el envío de esta venta";
-  const dirty = open && line !== null;
+  const dirty = open && lines.length > 0;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
-  const missing = !line
-    ? "Elige la pieza"
-    : addonPriceError(chargedCop, catalogCop)
-      ? addonPriceError(chargedCop, catalogCop)
-      : needsPaymentReference(method) && !reference.trim()
-        ? "Falta la referencia del pago"
-        : !documentNumber.replace(/\D/g, "")
-          ? "Falta el documento"
-          : !looksLikeEmail(email)
-            ? "Falta un correo válido"
-            : "";
+  const priceError = addonPriceError(chargedCop, catalogCop);
+  const missing =
+    addonLinesError(lines) ??
+    priceError ??
+    (needsPaymentReference(method) && !reference.trim()
+      ? "Falta la referencia del pago"
+      : !documentNumber.replace(/\D/g, "")
+        ? "Falta el documento"
+        : !looksLikeEmail(email)
+          ? "Falta un correo válido"
+          : "");
+  const skuOf = (line: CartLine) => stockSku(line) ?? "";
+  const inList = (sku: string) => lines.reduce((sum, line) => sum + (skuOf(line) === sku ? line.qty : 0), 0);
+  const free = (sku: string) => Math.max(0, left(sku) - inList(sku));
 
   function reset() {
     setOpen(false);
-    setLine(null);
+    setLines([]);
+    setAdding(false);
     setCharged("");
+    setPriceReset(false);
+    setPickError("");
     setReference("");
     setConfirming(false);
     setUncertain(false);
@@ -123,25 +143,40 @@ export function AddonSaleSection({
     setError("");
   }
 
-  function pick(next: CartLine) {
-    setLine({ ...next, qty: 1 });
-    setCharged(String(lineUnitPrice(next)));
+  /** Cambiar la lista devuelve el valor cobrado a la suma de catálogo. */
+  function changeLines(next: CartLine[]) {
+    const total = subtotalOf(next);
+    const edited = lines.length > 0 && charged !== String(catalogCop);
+    setPriceReset(next.length > 0 && (priceReset || edited));
+    setPickError("");
+    setLines(next);
+    setCharged(next.length ? String(total) : "");
+    setError("");
   }
 
-  function setQty(qty: number) {
-    if (!line) return;
-    setLine({ ...line, qty });
-    setCharged(String(lineUnitPrice(line) * qty));
+  function pick(picked: CartLine) {
+    const next = mergeAddonLines([...lines, { ...picked, qty: 1 }]);
+    const invalid = addonLinesError(next);
+    if (invalid) {
+      setPickError(invalid);
+      return;
+    }
+    changeLines(next);
+    setAdding(false);
+  }
+
+  function setQty(key: string, qty: number) {
+    changeLines(lines.map((line) => (line.key === key ? { ...line, qty } : line)));
   }
 
   async function run() {
-    if (!line || running || missing) return;
+    if (running || missing) return;
     setRunning(true);
     onBusy(true);
     setError("");
     const body: AddonSaleRequest = {
       requestId,
-      line,
+      lines,
       chargedCop,
       method,
       reference: reference.trim() || undefined,
@@ -166,10 +201,25 @@ export function AddonSaleSection({
     }
     if (data.ok && data.order) {
       storeRequestId(order.id, null);
-      setCreated({ order: data.order, repeated: Boolean(data.repeated) });
       setRequestId(newRequestId());
-      reset();
-    } else if (status >= 400 && status < 500) {
+      const sent = data.order;
+      // Un reintento puede devolver una venta creada antes con otra lista (p. ej. tras recargar).
+      const matches =
+        !data.repeated ||
+        (sent.totals.total === chargedCop && sameQuantities<CartLine>(sent.items, lines, (line) => line.key));
+      if (matches) {
+        setCreated({ order: sent, repeated: Boolean(data.repeated) });
+        reset();
+      } else {
+        setUncertain(false);
+        setDuplicate("");
+        setConfirming(false);
+        setError(
+          `Ya existía la venta ${sent.orderNumber} (${sent.items.map((item) => commerceLineLabel(item)).join(" · ")} · ${formatMoney(sent.totals.total)}). Esta lista NO se registró: revísala antes de volver a enviarla.`,
+        );
+      }
+    } else if (status >= 400 && status < 500 && !(uncertain && (status === 401 || status === 403))) {
+      // Un 401/403 al reintentar no dice nada del primer envío: cae abajo, con el mismo id.
       // Rechazo claro: no se creó, el próximo intento es otra solicitud.
       const next = newRequestId();
       setRequestId(next);
@@ -199,8 +249,8 @@ export function AddonSaleSection({
         Añadir artículo (con cobro)
       </h3>
       <p className="sale-hint">
-        Un anillo o un case que el cliente pagó aparte. Queda como otra venta enlazada, con su factura. Esta venta no
-        cambia.
+        Anillos o cases que el cliente pagó aparte. Quedan juntos en otra venta enlazada, con un solo pago y una
+        factura. Esta venta no cambia.
       </p>
 
       {created ? (
@@ -233,13 +283,20 @@ export function AddonSaleSection({
         >
           + Añadir artículo con cobro
         </button>
-      ) : confirming && line ? (
+      ) : confirming && lines.length > 0 ? (
         <div className="sale-card">
+          {lines.map((line) => (
+            <p key={line.key}>
+              <strong>{commerceLineLabel({ ...line, qty: 1 })}</strong> × {line.qty} ·{" "}
+              {formatMoney(lineUnitPrice(line) * line.qty)}
+            </p>
+          ))}
           <p>
-            <strong>{commerceLineLabel(line)}</strong>
+            Catálogo {formatMoney(catalogCop)} · Descuento {formatMoney(catalogCop - chargedCop)} ·{" "}
+            <strong>Total {formatMoney(chargedCop)}</strong>
           </p>
           <p>
-            {formatMoney(chargedCop)} · {MANUAL_PAY_LABEL[method]}
+            {MANUAL_PAY_LABEL[method]}
             {reference.trim() ? ` · ${reference.trim()}` : ""}
           </p>
           <p>
@@ -262,7 +319,7 @@ export function AddonSaleSection({
           ) : null}
           {duplicate ? (
             <p className="sale-error" role="alert">
-              {duplicate}. Confirma solo si el cliente compró otro igual.
+              {duplicate}. Confirma solo si el cliente volvió a comprar lo mismo.
             </p>
           ) : null}
           <button type="button" className="admin-cta sale-cta" disabled={running} onClick={() => void run()}>
@@ -272,7 +329,7 @@ export function AddonSaleSection({
               : uncertain
                 ? "Reintentar"
                 : duplicate
-                  ? `Es otro: registrar y facturar ${formatMoney(chargedCop)}`
+                  ? `Es otra compra: registrar y facturar ${formatMoney(chargedCop)}`
                   : `Registrar y facturar ${formatMoney(chargedCop)}`}
           </button>
           {uncertain ? null : (
@@ -291,42 +348,88 @@ export function AddonSaleSection({
         </div>
       ) : (
         <>
-          {line ? (
+          {lines.length > 0 ? (
             <>
               <ul className="sale-lines">
-                <li>
-                  <span className="sale-dot" style={{ background: lineSwatch(line) }} aria-hidden />
-                  <span className="sale-line-name">
-                    {commerceLineLabel({ ...line, qty: 1 })}
-                    <small>
-                      Catálogo {formatMoney(catalogCop)}{" "}
-                      <button type="button" className="oe-link" onClick={() => setLine(null)}>
-                        Cambiar
-                      </button>
-                    </small>
-                  </span>
-                  <span className="sale-qty">
-                    <button type="button" onClick={() => setQty(line.qty - 1)} disabled={line.qty <= 1} aria-label="Quitar uno">
-                      −
-                    </button>
-                    <output>{line.qty}</output>
-                    <button
-                      type="button"
-                      onClick={() => setQty(line.qty + 1)}
-                      disabled={line.qty >= ADDON_MAX_QTY}
-                      aria-label="Añadir uno"
-                    >
-                      +
-                    </button>
-                  </span>
-                </li>
+                {lines.map((line) => {
+                  const sku = skuOf(line);
+                  return (
+                    <li key={line.key}>
+                      <span className="sale-dot" style={{ background: lineSwatch(line) }} aria-hidden />
+                      <span className="sale-line-name">
+                        {commerceLineLabel({ ...line, qty: 1 })}
+                        <small>
+                          Catálogo {formatMoney(lineUnitPrice(line) * line.qty)}{" "}
+                          <button
+                            type="button"
+                            className="oe-link"
+                            onClick={() => changeLines(lines.filter((item) => item.key !== line.key))}
+                          >
+                            Quitar
+                          </button>
+                        </small>
+                      </span>
+                      <span className="sale-qty">
+                        <button
+                          type="button"
+                          onClick={() => setQty(line.key, line.qty - 1)}
+                          disabled={line.qty <= 1}
+                          aria-label="Quitar uno"
+                        >
+                          −
+                        </button>
+                        <output>{line.qty}</output>
+                        <button
+                          type="button"
+                          onClick={() => setQty(line.key, line.qty + 1)}
+                          disabled={line.qty >= ADDON_MAX_QTY || free(sku) < 1}
+                          aria-label="Añadir uno"
+                        >
+                          +
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
+              {adding ? (
+                <>
+                  {picker(pick, free)}
+                  {pickError ? (
+                    <p className="sale-error" role="alert">
+                      {pickError}
+                    </p>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="oe-link"
+                    onClick={() => {
+                      setAdding(false);
+                      setPickError("");
+                    }}
+                  >
+                    No añadir otra
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="sale-add" onClick={() => setAdding(true)}>
+                  + Añadir otra pieza
+                </button>
+              )}
+              {priceReset ? (
+                <p className="sale-note oe-ship-warn" role="status">
+                  La lista cambió: el valor cobrado volvió al catálogo, {formatMoney(catalogCop)}.
+                </p>
+              ) : null}
               <div className="sale-card">
                 <label className="sale-field">
                   <span>Valor cobrado</span>
                   <input
                     value={charged}
-                    onChange={(event) => setCharged(event.target.value.replace(/\D/g, ""))}
+                    onChange={(event) => {
+                      setCharged(event.target.value.replace(/\D/g, ""));
+                      setPriceReset(false);
+                    }}
                     inputMode="numeric"
                     autoComplete="off"
                   />
@@ -365,7 +468,7 @@ export function AddonSaleSection({
                 </label>
               </div>
               {canRide ? (
-                <div className="sale-seg" role="tablist" aria-label="Entrega del artículo">
+                <div className="sale-seg" role="tablist" aria-label="Entrega de lo añadido">
                   {(
                     [
                       ["with_parent", rideLabel],
@@ -386,26 +489,26 @@ export function AddonSaleSection({
                 </div>
               ) : (
                 <p className="sale-hint">
-                  Esta venta ya salió o tiene guía: el artículo va con envío aparte o entrega en mano.
+                  Esta venta ya salió o tiene guía: lo añadido va con envío aparte o entrega en mano.
                 </p>
               )}
             </>
           ) : (
-            picker(pick)
+            picker(pick, free)
           )}
           {error ? (
             <p className="sale-error" role="alert">
               {error}
             </p>
           ) : null}
-          {line ? (
+          {lines.length > 0 ? (
             <button
               type="button"
               className="admin-cta sale-cta"
-              disabled={disabled || Boolean(missing) || !stockReady}
+              disabled={disabled || adding || Boolean(missing) || !stockReady}
               onClick={() => setConfirming(true)}
             >
-              {missing || "Revisar el cobro"}
+              {adding ? "Añade la pieza o cierra el selector" : missing || "Revisar el cobro"}
             </button>
           ) : null}
           <button type="button" className="oe-link" onClick={reset}>

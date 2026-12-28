@@ -731,12 +731,13 @@ export function OrderEditDialog({
                 setReload((n) => n + 1);
                 onAddonCreated();
               }}
-              picker={(onPick) => (
+              left={left}
+              picker={(onPick, free) => (
                 <PiecePicker
                   initialProduct="aero"
                   hideCombo
                   stockReady={Boolean(stock)}
-                  left={left}
+                  left={free}
                   actionLabel={(line) => `Añadir · ${commerceLineLabel({ ...line, qty: 1 })}`}
                   need={1}
                   onPick={onPick}

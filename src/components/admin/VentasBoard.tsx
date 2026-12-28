@@ -906,8 +906,8 @@ export function VentasBoard() {
 
   function askGuide(order: MoraOrder) {
     const local = isLocalDelivery(order);
-    // Garantía: antes de cotizar se define quién paga el flete.
-    if (courtesyKind(order) === "warranty" && !local) {
+    // Anillo de una garantía: antes de cotizar se define quién paga el flete. El medidor va como en una venta.
+    if (courtesyKind(order) === "warranty" && !local && enCaminoTarget(order)?.kind !== "sizer") {
       setFreightAsk(order);
       return;
     }
@@ -1470,7 +1470,7 @@ export function VentasBoard() {
             setTracking(pendingGuideFor(order));
             setHekaError("");
             void load();
-            // La guía nueva sale por el mismo camino de siempre (en garantías vuelve a preguntar el flete).
+            // La guía nueva sale por el mismo camino de siempre (en el anillo de una garantía vuelve a preguntar el flete).
             if (discarded) askGuide(order);
           }}
         />
@@ -1496,13 +1496,9 @@ export function VentasBoard() {
           <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
             {freightAsk.orderNumber} · Garantía
           </p>
-          <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">
-            {enCaminoTarget(freightAsk)?.kind === "sizer" ? "Envío del medidor" : "¿Quién paga el envío?"}
-          </h2>
+          <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">¿Quién paga el envío?</h2>
           <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
-            {enCaminoTarget(freightAsk)?.kind === "sizer"
-              ? "El envío del medidor lo paga Mora. El envío por cobrar solo aplica al anillo."
-              : "Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar."}
+            Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar.
           </p>
           <UnattachedGuides order={freightAsk} />
           <button
@@ -1516,19 +1512,17 @@ export function VentasBoard() {
           >
             Lo paga Mora
           </button>
-          {enCaminoTarget(freightAsk)?.kind === "sizer" ? null : (
-            <button
-              type="button"
-              onClick={() => {
-                const order = freightAsk;
-                setFreightAsk(null);
-                void pickCarrier(order, "customer");
-              }}
-              className="order-soft-btn order-soft-btn-outline mt-2 h-11 w-full"
-            >
-              Lo paga el cliente (por cobrar)
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              const order = freightAsk;
+              setFreightAsk(null);
+              void pickCarrier(order, "customer");
+            }}
+            className="order-soft-btn order-soft-btn-outline mt-2 h-11 w-full"
+          >
+            Lo paga el cliente (por cobrar)
+          </button>
           <button
             type="button"
             onClick={() => setFreightAsk(null)}

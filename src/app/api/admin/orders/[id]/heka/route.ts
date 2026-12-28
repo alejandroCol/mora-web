@@ -14,13 +14,14 @@ import {
   quoteOrderLocal,
 } from "@/server/localDispatch";
 import { courtesyKind } from "@/commerce/courtesy";
+import { guideKindFor } from "@/commerce/shipments";
 import { getOrder, withGuideLock } from "@/server/orders";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
  * Guías de una venta. Cali y Jamundí salen con rótulo de Mora y domiciliario; el resto, medidor y
- * anillos por Dropi si hay token y si no por Heka.
+ * anillos por Dropi si hay token y si no por Heka. El anillo de una garantía siempre va por Heka.
  */
 export async function POST(request: Request, ctx: Ctx) {
   try {
@@ -52,10 +53,13 @@ export async function POST(request: Request, ctx: Ctx) {
         return Response.json({ ok: true, order: await dispatchOrderLocal(id, staff.uid) });
       }
 
-      // Garantía: siempre por Heka. Con envío por cobrar, Heka le cobra el flete al cliente al entregar.
+      // El medidor de una garantía va como el de una venta (Dropi si hay token); su anillo, siempre por
+      // Heka. Con envío por cobrar, Heka le cobra el flete al cliente al entregar.
       const byCustomer = body.freight === "customer";
       const freight = byCustomer ? ("customer" as const) : ("mora" as const);
-      const dropi = courtesyKind(current) !== "warranty" && orderGuideGoesByDropi(current);
+      const dropi =
+        orderGuideGoesByDropi(current) &&
+        !(courtesyKind(current) === "warranty" && guideKindFor(current) === "rings");
       if (body.action === "quote") {
         const quote = dropi
           ? await quoteOrderWithDropi(id, { freight })

@@ -221,6 +221,8 @@ export async function dispatchOrderWithHeka(
         carrier: chosen.carrier,
         carrierLabel: chosen.carrierLabel,
         fuente: "heka",
+        // El anillo puede salir por Heka tras un medidor por Dropi: que no herede "dropi".
+        guideProvider: "heka",
       },
       note: `Guía ${kind === "sizer" ? "del medidor" : "de los anillos"} ${guideNumber} · ${chosen.carrierLabel}${pickup ? " · con recogida" : ""}${byCustomer ? ` · envío por cobrar al cliente (${chosen.totalPriceCop})` : ""}`,
       kind,

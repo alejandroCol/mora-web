@@ -58,7 +58,7 @@ function sizerVoidNote(order: MoraOrder) {
   // En Dropi `hekaGuideId` es el id de la orden, no un número de guía.
   const number = leg?.trackingNumber?.trim() || (dropi ? "" : leg?.hekaGuideId?.trim());
   if (isLocalLeg(leg)) return `Rótulo del medidor ${number ?? ""} descartado: ya hay talla y no salió`;
-  // Heka no guarda `guideProvider`: se reconoce por el id de su guía.
+  // Las guías viejas de Heka no guardaban `guideProvider`: se reconocen por el id de su guía.
   const provider = dropi ? "Dropi" : leg?.hekaGuideId?.trim() ? "Heka" : "la transportadora";
   const carrier = leg?.carrierLabel?.trim();
   const orderId = leg?.dropiOrderId?.trim();

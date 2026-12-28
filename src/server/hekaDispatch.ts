@@ -15,6 +15,7 @@ import {
   refreshHekaGuide,
 } from "./hekaClient";
 import {
+  attachCreatedGuide,
   attachShippingGuide,
   getOrder,
   notifyGuideReadySoon,
@@ -209,7 +210,7 @@ export async function dispatchOrderWithHeka(
     guideId = guide.id;
     guideNumber = guide.number;
     status = guide.status || "generated";
-    await attachShippingGuide({
+    await attachCreatedGuide({
       orderId,
       by,
       shipping: {
@@ -223,7 +224,7 @@ export async function dispatchOrderWithHeka(
       },
       note: `Guía ${kind === "sizer" ? "del medidor" : "de los anillos"} ${guideNumber} · ${chosen.carrierLabel}${pickup ? " · con recogida" : ""}${byCustomer ? ` · envío por cobrar al cliente (${chosen.totalPriceCop})` : ""}`,
       kind,
-    });
+    }, { status: order.status, ref: `La guía ${guideNumber} de Heka` });
     await notifyGuideReadySoon(orderId, kind);
   }
 
@@ -271,6 +272,7 @@ export async function refreshOrderHeka(orderId: string, by: string) {
     orderId,
     by,
     kind,
+    expectGuide: number,
     shipping: {
       hekaGuideId: guide.id || order.shipping.hekaGuideId,
       hekaStatus: status,

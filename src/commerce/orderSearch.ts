@@ -46,7 +46,12 @@ export function matchesOrderQuery(order: MoraOrder, query: string) {
   const name = foldSearch(`${firstName} ${lastName}`);
   if (q.split(/\s+/).every((word) => name.includes(word))) return true;
 
-  return [order.orderNumber, email, order.shipping.trackingNumber, ...orderGuides(order).map((guide) => guide.number)].some(
-    (value) => foldSearch(value ?? "").includes(q),
-  );
+  const discarded = (order.discardedGuides ?? []).flatMap((guide) => [guide.number, guide.dropiOrderId]);
+  return [
+    order.orderNumber,
+    email,
+    order.shipping.trackingNumber,
+    ...orderGuides(order).map((guide) => guide.number),
+    ...discarded,
+  ].some((value) => foldSearch(value ?? "").includes(q));
 }

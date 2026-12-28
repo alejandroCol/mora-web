@@ -1,4 +1,10 @@
-import { FieldValue, type DocumentData, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  type DocumentData,
+  type DocumentReference,
+  type DocumentSnapshot,
+  type Firestore,
+} from "firebase-admin/firestore";
 import { after } from "next/server";
 import { COLLECTIONS, DOCS, ORDER_SEQ_START, PENDING_TTL_MS } from "@/commerce/paths";
 import {
@@ -11,6 +17,7 @@ import {
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
 import { courtesyKind } from "@/commerce/courtesy";
+import { UNATTACHED_GUIDE_MARK } from "@/commerce/addressChange";
 import { giftReceiptRings } from "@/commerce/giftReceipt";
 import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
 import { GIFT_MAX_PER_LINE } from "@/commerce/gifts";
@@ -1604,42 +1611,41 @@ async function recordPurchase(order: MoraOrder) {
   }).catch(() => undefined);
 }
 
-export async function transitionOrder(input: {
+type TransitionInput = {
   orderId: string;
   to: OrderStatus;
   by: string;
   trackingNumber?: string;
   note?: string;
-}) {
-  const db = adminDb();
-  const ref = orderRef(db, input.orderId);
-  const snap = await ref.get();
+};
+
+/** Cambios de estado que mueven el envío: se leen, validan y escriben en una sola transacción. */
+const SHIPMENT_STATUSES: OrderStatus[] = ["sizer_transit", "in_transit", "delivered"];
+
+/** La venta leída, si admite ese cambio de estado. */
+function transitionSource(snap: DocumentSnapshot, input: TransitionInput) {
   if (!snap.exists) throw new Error("Pedido no encontrado.");
   const order = serializeOrder(snap.id, snap.data()!);
   if (!canTransition(order.status, input.to)) {
     throw new Error("Ese cambio de estado no está permitido.");
   }
-  // Pagado: la plata, la pieza y la factura vuelven por `cancelPaidOrder`, no por aquí.
-  if (input.to === "cancelled" && cancelNeedsRefund(order)) {
-    throw Object.assign(new Error("Este pedido ya está pagado. Cancélalo con la devolución."), {
+  if ((order.guideLock?.until ?? 0) > Date.now()) {
+    throw Object.assign(new Error("Se está creando la guía de esta venta. Espera un momento y vuelve a intentar."), {
       status: 409,
     });
   }
-  if ((input.to === "sizer_transit" || input.to === "in_transit") && ridesWithParent(order)) {
-    throw Object.assign(
-      new Error(`Va con el envío de ${order.meta?.addonOf?.orderNumber}: márcalo desde esa venta.`),
-      { status: 409 },
-    );
+  const typed = input.trackingNumber?.trim();
+  if (typed && order.discardedGuides?.some((guide) => guide.number === typed)) {
+    throw Object.assign(new Error("Esa guía se descartó al cambiar el destino. Actualiza."), { status: 409 });
   }
-  if (input.to === "delivered" && orderNeedsSize(order.items)) {
-    throw new Error("Falta la talla. Ponla antes de marcarlo entregado.");
-  }
+  return order;
+}
 
-  const now = Date.now();
+function transitionBase(order: MoraOrder, input: TransitionInput, now: number): Partial<MoraOrder> {
   const note =
     input.note ??
     (input.to === "delivered" && order.status !== "in_transit" ? "Marcado entregado a mano" : undefined);
-  const patch: Partial<MoraOrder> = {
+  return {
     status: input.to,
     updatedAt: now,
     timeline: [
@@ -1652,53 +1658,90 @@ export async function transitionOrder(input: {
       },
     ],
   };
+}
 
-  if (input.to === "sizer_transit") {
-    if (!orderHasSizer(order.items)) {
-      throw new Error("Este pedido no lleva medidor.");
-    }
-    const sizer = legFromShipping(order, "sizer", "in_transit");
-    sizer.dispatchedAt = now;
-    sizer.trackingNumber = input.trackingNumber?.trim() || sizer.trackingNumber;
-    if (!sizer.trackingNumber) {
-      throw new Error("Primero crea la guía del medidor o escribe su número.");
-    }
-    patch.shipments = { ...(order.shipments ?? {}), sizer };
-  }
-  if (input.to === "in_transit") {
-    if (orderNeedsSize(order.items)) {
-      throw new Error("Falta la talla. Ponla tú o espera a que el cliente la confirme.");
-    }
-    const rings = legFromShipping(order, "rings", "in_transit");
-    rings.dispatchedAt = now;
-    rings.trackingNumber = input.trackingNumber?.trim() || rings.trackingNumber;
-    if (!rings.trackingNumber || rings.trackingNumber === order.shipments?.sizer?.trackingNumber) {
-      throw new Error(
-        orderHasSizer(order.items)
-          ? "Primero crea la guía de los anillos o escribe su número."
-          : "Primero crea la guía o escribe su número.",
+/** `update` solo con lo que cambia: no revive campos borrados (p. ej. al editar el destino). */
+async function transitionShipment(db: Firestore, ref: DocumentReference, input: TransitionInput) {
+  return db.runTransaction(async (tx) => {
+    const order = transitionSource(await tx.get(ref), input);
+    if ((input.to === "sizer_transit" || input.to === "in_transit") && ridesWithParent(order)) {
+      throw Object.assign(
+        new Error(`Va con el envío de ${order.meta?.addonOf?.orderNumber}: márcalo desde esa venta.`),
+        { status: 409 },
       );
     }
-    patch.dispatchedAt = now;
-    patch.shipments = { ...(order.shipments ?? {}), rings };
-    patch.shipping = {
-      ...order.shipping,
-      trackingNumber: rings.trackingNumber || order.shipping.trackingNumber,
-    };
-  }
-  if (input.to === "delivered") {
-    patch.deliveredAt = now;
-    // Rótulo de Mora (Cali o Jamundí): el domiciliario lo entrega sin pasar por «en camino».
-    // El tramo de los anillos se cierra con él para que el rastreo no quede pendiente.
-    const rings = order.shipments?.rings;
-    if (rings && isLocalLeg(rings)) {
-      patch.shipments = {
-        ...(order.shipments ?? {}),
-        rings: { ...rings, status: "delivered", deliveredAt: now, dispatchedAt: rings.dispatchedAt ?? now },
-      };
-      if (!order.dispatchedAt) patch.dispatchedAt = now;
+    if (input.to === "delivered" && orderNeedsSize(order.items)) {
+      throw new Error("Falta la talla. Ponla antes de marcarlo entregado.");
     }
+
+    const now = Date.now();
+    const base = transitionBase(order, input, now);
+    const patch: Record<string, unknown> = { ...base };
+    const next: MoraOrder = { ...order, ...base };
+
+    if (input.to === "sizer_transit") {
+      if (!orderHasSizer(order.items)) {
+        throw new Error("Este pedido no lleva medidor.");
+      }
+      const sizer = legFromShipping(order, "sizer", "in_transit");
+      sizer.dispatchedAt = now;
+      sizer.trackingNumber = input.trackingNumber?.trim() || sizer.trackingNumber;
+      if (!sizer.trackingNumber) {
+        throw new Error("Primero crea la guía del medidor o escribe su número.");
+      }
+      patch["shipments.sizer"] = sizer;
+      next.shipments = { ...(order.shipments ?? {}), sizer };
+    }
+    if (input.to === "in_transit") {
+      if (orderNeedsSize(order.items)) {
+        throw new Error("Falta la talla. Ponla tú o espera a que el cliente la confirme.");
+      }
+      const rings = legFromShipping(order, "rings", "in_transit");
+      rings.dispatchedAt = now;
+      rings.trackingNumber = input.trackingNumber?.trim() || rings.trackingNumber;
+      if (!rings.trackingNumber || rings.trackingNumber === order.shipments?.sizer?.trackingNumber) {
+        throw new Error(
+          orderHasSizer(order.items)
+            ? "Primero crea la guía de los anillos o escribe su número."
+            : "Primero crea la guía o escribe su número.",
+        );
+      }
+      patch.dispatchedAt = next.dispatchedAt = now;
+      patch["shipments.rings"] = rings;
+      next.shipments = { ...(order.shipments ?? {}), rings };
+      patch["shipping.trackingNumber"] = rings.trackingNumber;
+      next.shipping = { ...order.shipping, trackingNumber: rings.trackingNumber };
+    }
+    if (input.to === "delivered") {
+      patch.deliveredAt = next.deliveredAt = now;
+      // Rótulo de Mora (Cali o Jamundí): el domiciliario lo entrega sin pasar por «en camino».
+      // El tramo de los anillos se cierra con él para que el rastreo no quede pendiente.
+      const rings = order.shipments?.rings;
+      if (rings && isLocalLeg(rings)) {
+        const closed = { ...rings, status: "delivered" as const, deliveredAt: now, dispatchedAt: rings.dispatchedAt ?? now };
+        patch["shipments.rings"] = closed;
+        next.shipments = { ...(order.shipments ?? {}), rings: closed };
+        if (!order.dispatchedAt) patch.dispatchedAt = next.dispatchedAt = now;
+      }
+    }
+
+    tx.update(ref, patch);
+    return { order, next };
+  });
+}
+
+/** Pago y cancelación: tocan inventario y cupones antes de escribir. */
+async function transitionPayment(db: Firestore, ref: DocumentReference, input: TransitionInput) {
+  const order = transitionSource(await ref.get(), input);
+  // Pagado: la plata, la pieza y la factura vuelven por `cancelPaidOrder`, no por aquí.
+  if (input.to === "cancelled" && cancelNeedsRefund(order)) {
+    throw Object.assign(new Error("Este pedido ya está pagado. Cancélalo con la devolución."), {
+      status: 409,
+    });
   }
+
+  const now = Date.now();
+  const patch = transitionBase(order, input, now);
   const leavesPending = order.status === "awaiting_payment" && input.to !== "awaiting_payment";
   if (input.to === "cancelled") {
     patch.cancelledAt = now;
@@ -1724,7 +1767,15 @@ export async function transitionOrder(input: {
   if (leavesPending && order.meta?.holdUntil) {
     await ref.update({ "meta.holdUntil": FieldValue.delete() });
   }
-  const next = { ...order, ...patch } as MoraOrder;
+  return { order, next: { ...order, ...patch } as MoraOrder };
+}
+
+export async function transitionOrder(input: TransitionInput) {
+  const db = adminDb();
+  const ref = orderRef(db, input.orderId);
+  const { order, next } = SHIPMENT_STATUSES.includes(input.to)
+    ? await transitionShipment(db, ref, input)
+    : await transitionPayment(db, ref, input);
   await followParentShipment(next, input.to, input.by);
   const emails = { ...(order.emails ?? {}) };
 
@@ -1768,9 +1819,13 @@ export async function transitionOrder(input: {
     emails.cancelledSentAt = Date.now();
   }
 
-  if (JSON.stringify(emails) !== JSON.stringify(order.emails ?? {})) {
+  // Solo las marcas nuevas: reescribir `emails` reviviría las que un cambio de destino borró.
+  const added = Object.entries(emails).filter(
+    ([key, value]) => value !== order.emails?.[key as keyof typeof emails],
+  );
+  if (added.length > 0) {
     next.emails = emails;
-    await ref.set({ emails }, { merge: true });
+    await ref.update(Object.fromEntries(added.map(([key, value]) => [`emails.${key}`, value])));
   }
 
   return next;
@@ -1833,7 +1888,7 @@ export async function notifyGuideReadySoon(orderId: string, kind: "sizer" | "rin
   await Promise.race([sending, new Promise((resolve) => setTimeout(resolve, 2500))]);
 }
 
-/** Avisa al cliente que su envío ya tiene guía. Una sola vez por tramo; no tumba la guía si falla. */
+/** Avisa al cliente que su envío ya tiene guía. Una sola vez por guía; no tumba la guía si falla. */
 export async function notifyGuideReady(orderId: string, kind: "sizer" | "rings") {
   try {
     const db = adminDb();
@@ -1844,53 +1899,151 @@ export async function notifyGuideReady(orderId: string, kind: "sizer" | "rings")
     const flag = kind === "sizer" ? "sizerGuideReadySentAt" : "guideReadySentAt";
     const dispatched = kind === "sizer" ? order.emails?.sizerDispatchedSentAt : order.emails?.dispatchedSentAt;
     if (order.emails?.[flag] || dispatched) return;
-    if (!order.shipments?.[kind]?.trackingNumber?.trim()) return;
+    const number = order.shipments?.[kind]?.trackingNumber?.trim();
+    if (!number) return;
     const sent = await sendGuideReadyCustomerEmail(order, kind);
     if (!sent.ok) return;
-    await ref.set({ emails: { ...(order.emails ?? {}), [flag]: Date.now() } }, { merge: true });
+    // Solo la marca (sin reescribir `emails`), y solo si esa guía sigue vigente.
+    await db.runTransaction(async (tx) => {
+      const current = await tx.get(ref);
+      if (!current.exists) return;
+      const fresh = serializeOrder(current.id, current.data()!);
+      if (fresh.shipments?.[kind]?.trackingNumber?.trim() !== number) return;
+      tx.update(ref, { [`emails.${flag}`]: Date.now() });
+    });
   } catch (error) {
     console.error("[email guide ready]", error);
   }
 }
 
-export async function attachShippingGuide(input: {
+/** Campos de la guía que también se copian al tramo. */
+const LEG_GUIDE_FIELDS = [
+  "trackingNumber",
+  "hekaGuideId",
+  "hekaStatus",
+  "hekaStatusLabel",
+  "guideProvider",
+  "dropiOrderId",
+  "carrier",
+  "carrierLabel",
+] as const;
+
+type GuideInput = {
   orderId: string;
   by: string;
   shipping: Partial<MoraOrder["shipping"]>;
   note?: string;
   kind?: "sizer" | "rings";
-}): Promise<MoraOrder> {
+  /** Número o id de la guía que se consultó: si ya no es la vigente, no se escribe nada. */
+  expectGuide?: string;
+};
+
+/** En transacción y escribiendo solo lo recibido: no pisa un cambio de destino hecho a la vez. */
+export async function attachShippingGuide(input: GuideInput): Promise<MoraOrder> {
   const db = adminDb();
   const ref = orderRef(db, input.orderId);
-  const snap = await ref.get();
-  if (!snap.exists) throw new Error("Pedido no encontrado.");
-  const order = serializeOrder(snap.id, snap.data()!);
-  const now = Date.now();
-  const shipping = { ...order.shipping, ...input.shipping };
-  const leg = input.kind
-    ? {
-        ...(order.shipments?.[input.kind] ?? { kind: input.kind, status: "pending" as const }),
-        kind: input.kind,
-        status: order.shipments?.[input.kind]?.status ?? ("pending" as const),
-        trackingNumber: input.shipping.trackingNumber ?? order.shipments?.[input.kind]?.trackingNumber,
-        hekaGuideId: input.shipping.hekaGuideId ?? order.shipments?.[input.kind]?.hekaGuideId,
-        hekaStatus: input.shipping.hekaStatus ?? order.shipments?.[input.kind]?.hekaStatus,
-        hekaStatusLabel: input.shipping.hekaStatusLabel ?? order.shipments?.[input.kind]?.hekaStatusLabel,
-        guideProvider: input.shipping.guideProvider ?? order.shipments?.[input.kind]?.guideProvider,
-        dropiOrderId: input.shipping.dropiOrderId ?? order.shipments?.[input.kind]?.dropiOrderId,
-        carrier: input.shipping.carrier ?? order.shipments?.[input.kind]?.carrier,
-        carrierLabel: input.shipping.carrierLabel ?? order.shipments?.[input.kind]?.carrierLabel,
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error("Pedido no encontrado.");
+    const order = serializeOrder(snap.id, snap.data()!);
+    const current = input.kind ? order.shipments?.[input.kind] : undefined;
+    if (input.expectGuide) {
+      const live = [current, order.shipping].flatMap((row) => [
+        row?.trackingNumber,
+        row?.hekaGuideId,
+        row?.dropiOrderId,
+      ]);
+      if (!live.some((value) => value?.trim() === input.expectGuide)) {
+        throw Object.assign(new Error("La guía de esta venta cambió mientras se consultaba. Actualiza."), {
+          status: 409,
+        });
       }
-    : null;
-  const shipments = leg ? { ...(order.shipments ?? {}), [input.kind!]: leg } : order.shipments;
-  const timeline = input.note
-    ? [...order.timeline, { status: order.status, at: now, by: input.by, note: input.note }]
-    : order.timeline;
-  await ref.set(
-    { shipping, ...(shipments ? { shipments } : {}), timeline, updatedAt: now },
-    { merge: true },
-  );
-  return { ...order, shipping, shipments, timeline, updatedAt: now };
+    }
+    const now = Date.now();
+    const received = Object.fromEntries(
+      Object.entries(input.shipping).filter(([, value]) => value !== undefined),
+    ) as Partial<MoraOrder["shipping"]>;
+    const patch: Record<string, unknown> = { updatedAt: now };
+    for (const [field, value] of Object.entries(received)) patch[`shipping.${field}`] = value;
+    const shipping = { ...order.shipping, ...received };
+    let shipments = order.shipments;
+    if (input.kind) {
+      const leg = {
+        ...(current ?? { status: "pending" as const }),
+        kind: input.kind,
+      };
+      patch[`shipments.${input.kind}.kind`] = input.kind;
+      patch[`shipments.${input.kind}.status`] = leg.status;
+      for (const field of LEG_GUIDE_FIELDS) {
+        const value = received[field];
+        if (value === undefined) continue;
+        patch[`shipments.${input.kind}.${field}`] = value;
+        Object.assign(leg, { [field]: value });
+      }
+      shipments = { ...(order.shipments ?? {}), [input.kind]: leg };
+    }
+    const timeline = input.note
+      ? [...order.timeline, { status: order.status, at: now, by: input.by, note: input.note }]
+      : order.timeline;
+    if (input.note) patch.timeline = timeline;
+    tx.update(ref, patch);
+    return { ...order, shipping, shipments, timeline, updatedAt: now };
+  });
+}
+
+/**
+ * Para una guía recién creada (y quizá ya cobrada): si no se puede adjuntar, deja al menos su
+ * número en el historial y repite el error.
+ */
+export async function attachCreatedGuide(input: GuideInput, orphan: { status: OrderStatus; ref: string }) {
+  try {
+    return await attachShippingGuide(input);
+  } catch (error) {
+    await orderRef(adminDb(), input.orderId)
+      .update({
+        updatedAt: Date.now(),
+        timeline: FieldValue.arrayUnion({
+          status: orphan.status,
+          at: Date.now(),
+          by: input.by,
+          note: `${orphan.ref} ${UNATTACHED_GUIDE_MARK}: revísala antes de crear otra.`,
+        }),
+      })
+      .catch((failure) => console.error("[guía sin adjuntar]", input.orderId, orphan.ref, failure));
+    console.error("[guía sin adjuntar]", input.orderId, orphan.ref, error);
+    throw new Error(`${orphan.ref} ${UNATTACHED_GUIDE_MARK}. Revísala antes de crear otra.`);
+  }
+}
+
+const GUIDE_LOCK_MS = 10 * 60_000;
+
+/** Reserva corta mientras se crea una guía: ni otra guía ni un cambio de destino a la vez. */
+export async function withGuideLock<T>(orderId: string, by: string, run: () => Promise<T>): Promise<T> {
+  const db = adminDb();
+  const ref = orderRef(db, orderId);
+  const lock = { by: `${by}:${Math.random().toString(36).slice(2, 10)}`, until: Date.now() + GUIDE_LOCK_MS };
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error("Pedido no encontrado.");
+    if ((serializeOrder(snap.id, snap.data()!).guideLock?.until ?? 0) > Date.now()) {
+      throw Object.assign(new Error("Ya se está creando la guía de esta venta. Espera un momento."), {
+        status: 409,
+      });
+    }
+    tx.update(ref, { guideLock: lock });
+  });
+  try {
+    return await run();
+  } finally {
+    await db
+      .runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) return;
+        if (serializeOrder(snap.id, snap.data()!).guideLock?.by !== lock.by) return;
+        tx.update(ref, { guideLock: FieldValue.delete() });
+      })
+      .catch((error) => console.error("[reserva de guía]", orderId, error));
+  }
 }
 
 /**

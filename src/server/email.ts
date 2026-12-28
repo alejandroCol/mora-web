@@ -2,6 +2,7 @@ import { BRAND } from "@/brand";
 import { ridesWithParent } from "@/commerce/addonSale";
 import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
 import { courtesyKind, courtesyLabel, isCourtesyOrder } from "@/commerce/courtesy";
+import { replacedAddressChanged, replacesNotifiedGuide } from "@/commerce/addressChange";
 import { isLocalLeg, localCityName } from "@/commerce/shipments";
 import { giftReceiptPath, giftReceiptRingName, giftReceiptRings } from "@/commerce/giftReceipt";
 import { orderNeedsSize, sizeCopy, tallaPath } from "@/commerce/sizing";
@@ -630,6 +631,28 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
   const city = escapeHtml(order.shipping.ciudad);
   const sizer = kind === "sizer";
   const what = sizer ? "Tu medidor" : "Tu pedido";
+  const replaces = replacesNotifiedGuide(order, kind);
+  const moved = replacedAddressChanged(order, kind);
+  if (isLocalLeg(leg)) {
+    // Rótulo de Mora que reemplaza otra guía: sale con domiciliario y no hay rastreo.
+    const local = shell({
+      preheader: `${what} sale con un domiciliario de Mora${moved ? " a tu nueva dirección" : ""}.`,
+      kicker: moved ? "Destino actualizado" : "Listo para salir",
+      title: `${what} sale con domiciliario.`,
+      intro: `${name ? `Hola, ${name}. ` : ""}${moved ? "Actualizamos tu dirección de entrega. " : ""}${
+        replaces ? "La guía que te habíamos enviado queda reemplazada y ya no aplica. " : ""
+      }${what} lo lleva un domiciliario de Mora, sin número de rastreo.`,
+      body: `${shippingBlock(order)}
+        ${sectionTitle(what)}
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>`,
+      cta: button(orderTrackingUrl(order.orderNumber), "Ver mi pedido"),
+    });
+    return sendResend(
+      order.customer.email,
+      `${what} sale con domiciliario${moved ? " a tu nueva dirección" : ""} · ${order.orderNumber} · ${EMAIL_BRAND}`,
+      local,
+    );
+  }
   const html = shell({
     preheader: sizer
       ? "Tu medidor de tallas ya tiene guía y sale muy pronto."
@@ -637,27 +660,32 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
     kicker: "Listo para salir",
     title: sizer ? "Tu medidor ya tiene guía." : "Tu anillo está listo para salir.",
     intro: `${name ? `Hola, ${name}. ` : ""}${
+      replaces ? "Esta es una guía nueva que reemplaza la que te enviamos antes. " : ""
+    }${
       sizer
         ? "Ya alistamos tu medidor de tallas"
         : "Ya empacamos tu pedido con mucho cariño"
-    } y le asignamos su guía${carrier ? ` con ${escapeHtml(carrier)}` : ""}. La transportadora lo recoge y sale hacia ${city}.`,
+    } y le asignamos su guía${carrier ? ` con ${escapeHtml(carrier)}` : ""}. La transportadora lo recoge y sale hacia ${city}${replaces ? ", a la dirección que se muestra abajo" : ""}.`,
     body: `${guia ? guideBox(sizer ? "Guía del medidor" : "Tu guía", guia, carrier) : ""}
+      ${replaces ? shippingBlock(order) : ""}
       ${sectionTitle("Lo que sigue")}
       ${nextSteps([
         `${carrier || "La transportadora"} recoge el paquete. El rastreo puede tardar unas horas en mostrar movimiento.`,
         "Te escribimos de nuevo apenas vaya en camino.",
         sizer
           ? "Cuando te llegue, te lo pruebas con calma y nos cuentas tu talla."
-          : "Lo recibes en la dirección que nos diste.",
+          : replaces
+            ? "Lo recibes en la dirección que se muestra arriba, junto a la guía."
+            : "Lo recibes en la dirección que nos diste.",
       ])}
       ${sectionTitle(what)}
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>
-      ${shippingBlock(order)}`,
+      ${replaces ? "" : shippingBlock(order)}`,
     cta: button(orderTrackingUrl(order.orderNumber), "Seguir mi pedido"),
   });
   return sendResend(
     order.customer.email,
-    `${what} está listo para salir · ${order.orderNumber}${guia ? ` · guía ${guia}` : ""} · ${EMAIL_BRAND}`,
+    `${replaces ? "Nueva guía: " : ""}${what} está listo para salir · ${order.orderNumber}${guia ? ` · guía ${guia}` : ""} · ${EMAIL_BRAND}`,
     html,
   );
 }

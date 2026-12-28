@@ -55,6 +55,15 @@ Morita (con permiso de ventas) busca con `buscar_venta` en todo el historial y m
 
 Las ventas con destino Cali o Jamundí (Valle) se despachan con rótulo de Mora y domiciliario, sin transportadora (la regla está en `src/commerce/localDelivery.ts`). El número del rótulo es el del pedido más `-CALI` o `-JAMUNDI`; el del medidor, `-MEDIDOR`. El rótulo ya no se imprime solo al abrirlo: se usa el botón «Imprimir rótulo».
 
+## Super admin: editar destino
+
+«Editar destino» cambia departamento, ciudad, dirección y referencia de una venta que no esté cancelada ni entregada (`src/commerce/addressChange.ts`, `POST /api/admin/orders/[id]/address`). Una venta añadida que va con el envío de otra se edita desde la original, que le pasa el destino. No recalcula totales ni cambia el estado.
+
+- **Guía nueva:** solo se puede descartar la actual si el paquete no ha salido, y hay que confirmarlo. A veces es obligatorio (orden de Dropi sin guía, o rótulo local con destino que ya no es local) y en algunas guías de medidor no se permite. Con el paquete en camino, la guía sigue con la dirección anterior.
+- **Anular a mano:** la guía anterior no se anula sola; hazlo en la transportadora (si era rótulo de domiciliario, bótalo).
+- **Cliente:** si ya se le había avisado, el correo de la guía nueva indica que reemplaza la anterior (y la dirección, si cambió).
+- **Historial:** las guías descartadas quedan en `discardedGuides` y el cambio en el historial de la venta.
+
 ## Super admin: añadir artículo con cobro
 
 En «Editar venta», «Añadir artículo (con cobro)» vende un anillo (con talla) o un case sin cambiar la venta original: crea otra venta pagada, enlazada con `meta.addonOf`, con su método de pago y su factura DIAN (`src/server/addonSale.ts`, `src/commerce/addonSale.ts`).

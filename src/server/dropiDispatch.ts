@@ -20,6 +20,7 @@ import {
 } from "./dropiClient";
 import { guideTarget } from "./hekaDispatch";
 import {
+  attachCreatedGuide,
   attachShippingGuide,
   getOrder,
   notifyGuideReadySoon,
@@ -56,13 +57,15 @@ function ringPieces(order: MoraOrder) {
 /**
  * Dropi no acepta dos órdenes con la misma referencia de tienda. Los medidores viejos
  * salieron con el número de pedido a secas, así que los anillos de esos pedidos llevan sufijo.
- * Un medidor nuevo tras descartar otro va numerado.
+ * Un medidor o unos anillos nuevos tras descartar otra guía van numerados.
  */
 function shopOrderId(order: MoraOrder, kind: "sizer" | "rings") {
   const voided = order.meta?.sizerGuidesVoided ?? 0;
   if (kind === "sizer") return `${order.orderNumber}-MEDIDOR${voided ? `-${voided + 1}` : ""}`;
   const hadSizer = orderHasSizer(order.items) || order.shipments?.sizer?.dropiOrderId || voided;
-  return hadSizer ? `${order.orderNumber}-ANILLOS` : order.orderNumber;
+  const base = hadSizer ? `${order.orderNumber}-ANILLOS` : order.orderNumber;
+  const again = order.meta?.ringsGuidesVoided ?? 0;
+  return again ? `${base}-${again + 1}` : base;
 }
 
 async function declaredValue(order: MoraOrder, kind: "sizer" | "rings") {
@@ -179,7 +182,7 @@ export async function dispatchOrderWithDropi(
     });
     dropiOrderId = created.id;
     carrierLabel = chosen.carrierLabel;
-    await attachShippingGuide({
+    await attachCreatedGuide({
       orderId,
       by,
       kind,
@@ -192,7 +195,7 @@ export async function dispatchOrderWithDropi(
       note: `Orden ${dropiOrderId} creada en Dropi · ${chosen.carrierLabel}${
         created.shippingAmount ? ` · flete ${Math.round(created.shippingAmount)}` : ""
       }${byCustomer ? ` · envío por cobrar al cliente (${Math.round(chosen.totalPriceCop)})` : ""}`,
-    });
+    }, { status: order.status, ref: `La orden ${dropiOrderId} de Dropi` });
   }
 
   let guided = await generateDropiGuide(dropiOrderId).catch(async (error: unknown) => {
@@ -216,7 +219,7 @@ export async function dispatchOrderWithDropi(
   }
 
   const carrier = guided.carrier.toLowerCase();
-  await attachShippingGuide({
+  await attachCreatedGuide({
     orderId,
     by,
     kind,
@@ -232,7 +235,7 @@ export async function dispatchOrderWithDropi(
     note: `Guía ${isSizer ? "del medidor" : "de los anillos"} ${guided.guide} · ${
       carrier ? dropiCarrierLabel(carrier) : carrierLabel || "Dropi"
     } · Dropi`,
-  });
+  }, { status: order.status, ref: `La guía ${guided.guide} de Dropi` });
   await notifyGuideReadySoon(orderId, kind);
 
   return (await getOrder(orderId)) ?? order;
@@ -254,6 +257,7 @@ export async function refreshOrderDropi(orderId: string, by: string) {
     orderId,
     by,
     kind,
+    expectGuide: dropiOrderId,
     shipping: {
       hekaStatus: status,
       hekaStatusLabel: dropiStatusLabel(status),

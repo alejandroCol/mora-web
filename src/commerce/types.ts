@@ -120,6 +120,23 @@ export type ShipmentLeg = {
   deliveredAt?: number;
 };
 
+/** Guía que se descartó al cambiar el destino: hay que anularla a mano. */
+export type DiscardedGuide = {
+  leg: ShipmentKind;
+  provider: GuideProvider | "manual";
+  number?: string;
+  dropiOrderId?: string;
+  carrierLabel?: string;
+  previousAddress: string;
+  /** Al descartarla también cambió la dirección. */
+  addressChanged?: boolean;
+  /** Al cliente ya se le había avisado esta guía. */
+  notified: boolean;
+  at: number;
+  by: string;
+  byName?: string;
+};
+
 export type PaymentSnapshot = {
   method: PaymentMethod;
   status: PaymentStatus;
@@ -355,8 +372,14 @@ export type MoraOrder = {
     shipCorrected?: boolean;
     /** Guías de medidor descartadas al poner la talla. Numera las órdenes nuevas en Dropi. */
     sizerGuidesVoided?: number;
+    /** Guías de anillos descartadas al cambiar el destino. Numera las órdenes y rótulos de reemplazo. */
+    ringsGuidesVoided?: number;
   };
   conversationId?: string;
+  /** Guías descartadas al cambiar el destino. */
+  discardedGuides?: DiscardedGuide[];
+  /** Reserva corta mientras se crea una guía: el destino no se puede cambiar. */
+  guideLock?: { until: number; by: string };
   followUp?: OrderFollowUp;
   /** Logística: pedido pagado marcado como alistado (etiqueta «Alistado»). */
   alistar?: OrderTagMark;

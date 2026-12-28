@@ -15,6 +15,14 @@ import type {
   RefundPreview,
   ShippingQuoteOption,
 } from "@/commerce/types";
+import {
+  addressChangeBlocker,
+  guideProviderLabel,
+  guideRefs,
+  liveGuide,
+  UNATTACHED_GUIDE_MARK,
+  unattachedGuides,
+} from "@/commerce/addressChange";
 import { courtesyKind, courtesyLabel } from "@/commerce/courtesy";
 import { giftReceiptRingName, giftReceiptRings, type GiftReceiptRing } from "@/commerce/giftReceipt";
 import { isAccessoryLine } from "@/commerce/lines";
@@ -53,6 +61,7 @@ import { GiftForm } from "./GiftForm";
 import { GiftsPanel } from "./GiftsPanel";
 import { ManualSaleForm } from "./ManualSaleForm";
 import { OrderEditDialog } from "./OrderEditDialog";
+import { AddressDialog } from "./AddressDialog";
 import { addonPackageItems, ridesWithParent } from "@/commerce/addonSale";
 import { orderCarrierLabel } from "@/commerce/orderCarrier";
 import { orderEditBlocker } from "@/commerce/orderEdit";
@@ -353,6 +362,7 @@ export function VentasBoard() {
     run: () => Promise<void>;
   } | null>(null);
   const [editing, setEditing] = useState<MoraOrder | null>(null);
+  const [addressing, setAddressing] = useState<MoraOrder | null>(null);
   const [warrantyPick, setWarrantyPick] = useState<MoraOrder | null>(null);
 
   /** La respuesta del servidor entra a la lista ya, sin esperar la recarga. */
@@ -715,7 +725,13 @@ export function VentasBoard() {
     } catch (error) {
       if (answered) {
         setGuideNote("");
-        setHekaError(error instanceof Error && error.message ? error.message : "No se pudo crear la guía.");
+        const message = error instanceof Error && error.message ? error.message : "No se pudo crear la guía.";
+        setHekaError(message);
+        // Quedó una guía suelta: se cierra la ventana para no crear otra sin pasar por el aviso.
+        if (message.includes(UNATTACHED_GUIDE_MARK)) {
+          setPicker(null);
+          await load();
+        }
         return;
       }
       setGuideNote(`La guía de ${order.orderNumber} está tardando. Reviso si ya quedó…`);
@@ -867,10 +883,15 @@ export function VentasBoard() {
       setFreightAsk(order);
       return;
     }
+    const orphans = unattachedGuides(order);
+    const warning = orphans.length
+      ? `Ojo: ${orphans.join(" y ")} ${UNATTACHED_GUIDE_MARK}. Revísala antes: crear otra puede cobrarse dos veces. `
+      : "";
     askSure(
       order,
       local ? "¿Crear el rótulo?" : "¿Crear la guía?",
-      local ? "Sale con un domiciliario de Mora." : "Se cotiza el envío. La guía se cobra al elegir la transportadora.",
+      warning +
+        (local ? "Sale con un domiciliario de Mora." : "Se cotiza el envío. La guía se cobra al elegir la transportadora."),
       local ? "Sí, crear rótulo" : "Sí, seguir",
       () => pickCarrier(order),
     );
@@ -1392,6 +1413,29 @@ export function VentasBoard() {
           onEdit={
             canRefund && !orderEditBlocker(selectedFresh) ? () => setEditing(selectedFresh) : undefined
           }
+          onAddress={
+            canRefund && !addressChangeBlocker(selectedFresh) ? () => setAddressing(selectedFresh) : undefined
+          }
+        />
+      ) : null}
+
+      {addressing ? (
+        <AddressDialog
+          key={addressing.id}
+          order={ordersById.get(addressing.id) ?? addressing}
+          addons={addonsByParent.get(addressing.id) ?? []}
+          authorizedFetch={authorizedFetch}
+          onClose={() => setAddressing(null)}
+          onStale={() => void load()}
+          onSaved={(order, discarded) => {
+            setAddressing(null);
+            putOrder(order);
+            setTracking(pendingGuideFor(order));
+            setHekaError("");
+            void load();
+            // La guía nueva sale por el mismo camino de siempre (en garantías vuelve a preguntar el flete).
+            if (discarded) askGuide(order);
+          }}
         />
       ) : null}
 
@@ -1419,6 +1463,7 @@ export function VentasBoard() {
           <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
             Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar.
           </p>
+          <UnattachedGuides order={freightAsk} />
           <button
             type="button"
             onClick={() => {
@@ -2939,6 +2984,60 @@ function GuideCard({ guide }: { guide: LegGuide }) {
   );
 }
 
+/** Guías creadas que no quedaron en la venta: hay que revisarlas antes de crear otra. */
+function UnattachedGuides({ order }: { order: MoraOrder }) {
+  return unattachedGuides(order).map((guide) => (
+    <p key={guide} role="alert" className="order-error">
+      {guide} {UNATTACHED_GUIDE_MARK}. Revísala antes de crear otra.
+    </p>
+  ));
+}
+
+/** Guías descartadas al cambiar el destino: se anulan a mano. Con guía nueva, si el correo salió. */
+function DiscardedGuidesCard({ order }: { order: MoraOrder }) {
+  const discarded = order.discardedGuides ?? [];
+  if (discarded.length === 0) return null;
+  const notices = (["rings", "sizer"] as const).flatMap((kind) => {
+    if (!discarded.some((guide) => guide.leg === kind) || !liveGuide(order, kind)?.number) return [];
+    const sent =
+      kind === "sizer"
+        ? order.emails?.sizerGuideReadySentAt || order.emails?.sizerDispatchedSentAt
+        : order.emails?.guideReadySentAt || order.emails?.dispatchedSentAt;
+    const what = kind === "sizer" ? "guía nueva del medidor" : "guía nueva";
+    return [
+      sent
+        ? `Correo al cliente con la ${what}: enviado.`
+        : `Correo al cliente con la ${what}: todavía no ha salido. Actualiza en un momento y, si sigue igual, avísale.`,
+    ];
+  });
+  return (
+    <section className="order-guide mt-3">
+      <p className="order-guide-kicker">Guías descartadas</p>
+      <p className="order-guide-hint">Verifica que estén anuladas.</p>
+      <ul className="mt-2 space-y-2 text-[13px]">
+        {discarded.map((guide) => (
+          <li key={`${guide.at}-${guide.leg}`}>
+            {guide.provider === "mora" ? "Bota el " : ""}
+            <span className="font-medium">
+              {guideRefs({ number: guide.number ?? "", dropiOrderId: guide.dropiOrderId ?? "", provider: guide.provider })}
+            </span>
+            {guide.provider === "mora" ? "" : ` en ${guideProviderLabel(guide.provider)}`}
+            {guide.carrierLabel && guide.provider !== "mora" ? ` (${guide.carrierLabel})` : ""}
+            <span className="block text-[12px] text-[var(--admin-muted)]">
+              {formatWhen(guide.at)} · iba a {guide.previousAddress}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {notices.map((notice) => (
+        <p key={notice} className="order-guide-hint">
+          {notice}
+        </p>
+      ))}
+    </section>
+  );
+}
+
 /** Mensaje «Post-entrega» por WhatsApp en un clic, y la etiqueta de que ya se hizo. */
 function FollowUpCard({
   order,
@@ -3274,6 +3373,7 @@ function OrderDrawer({
   onSize,
   onSizerDelivered,
   onEdit,
+  onAddress,
   linkedNumber,
   linkedStatus,
   onWarranty,
@@ -3309,6 +3409,8 @@ function OrderDrawer({
   onSizerDelivered: () => void;
   /** Solo super admin y con la venta pagada: cambiar piezas y añadir obsequios. */
   onEdit?: () => void;
+  /** Solo super admin: cambiar ciudad y dirección de entrega. */
+  onAddress?: () => void;
   /** Número de la venta o de la garantía enlazada, si ya está en la lista. */
   linkedNumber: string;
   linkedStatus: string;
@@ -3409,6 +3511,14 @@ function OrderDrawer({
             {order.shipping.ciudad}
             {order.shipping.departamento ? `, ${order.shipping.departamento}` : ""}
           </p>
+          {order.shipping.referencia ? (
+            <p className="text-[var(--admin-muted)]">{order.shipping.referencia}</p>
+          ) : null}
+          {onAddress ? (
+            <button type="button" disabled={Boolean(busy)} onClick={onAddress} className="order-edit-btn mt-3">
+              Editar destino
+            </button>
+          ) : null}
         </section>
 
         <div className="mt-6 flex items-center justify-between gap-3">
@@ -3639,6 +3749,10 @@ function OrderDrawer({
             ))}
           </div>
         ) : null}
+
+        <DiscardedGuidesCard order={order} />
+
+        <UnattachedGuides order={order} />
 
         {canFollowUp(order) || order.followUp ? (
           <FollowUpCard

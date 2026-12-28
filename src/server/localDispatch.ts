@@ -14,7 +14,7 @@ import {
 import { commerceLineLabel, orderNeedsSize } from "@/commerce/sizing";
 import type { CommerceSettings, MoraOrder, OrderItem, ShipmentKind } from "@/commerce/types";
 import { LABEL_LOGO_DATA_URI } from "./labelLogo";
-import { attachShippingGuide, getOrder, packageExtras } from "./orders";
+import { attachShippingGuide, getOrder, notifyGuideReadySoon, packageExtras } from "./orders";
 import { loadCommerceSettings } from "./quoteShipping";
 
 /** Cali y Jamundí salen con domiciliario y rótulo de Mora: no hay transportadora que cotizar ni cobrar. */
@@ -61,7 +61,10 @@ export async function dispatchOrderLocal(orderId: string, by: string) {
   if (!order) throw new Error("Pedido no encontrado.");
   const kind = localTarget(order);
   const suffix = localCityName(order) === "Jamundí" ? "JAMUNDI" : "CALI";
-  const number = `${order.orderNumber}-${kind === "sizer" ? "MEDIDOR" : suffix}`;
+  // Un rótulo de reemplazo va numerado para no confundirlo con el descartado.
+  const voided = (kind === "sizer" ? order.meta?.sizerGuidesVoided : order.meta?.ringsGuidesVoided) ?? 0;
+  const replaces = Boolean(order.discardedGuides?.some((guide) => guide.leg === kind));
+  const number = `${order.orderNumber}-${kind === "sizer" ? "MEDIDOR" : suffix}${voided ? `-${voided + 1}` : ""}`;
   await attachShippingGuide({
     orderId,
     by,
@@ -77,6 +80,8 @@ export async function dispatchOrderLocal(orderId: string, by: string) {
     },
     note: `Rótulo ${kind === "sizer" ? "del medidor" : "de los anillos"} ${number} · ${LOCAL_CARRIER_LABEL}`,
   });
+  // El primer rótulo no avisa; el que reemplaza una guía sí, con el destino nuevo.
+  if (replaces) await notifyGuideReadySoon(orderId, kind);
   return (await getOrder(orderId)) ?? order;
 }
 

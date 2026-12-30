@@ -72,6 +72,7 @@ import { GiftsPanel } from "./GiftsPanel";
 import { ManualSaleForm } from "./ManualSaleForm";
 import { OrderEditDialog } from "./OrderEditDialog";
 import { AddressDialog } from "./AddressDialog";
+import { ExtraGuidesCard, ExtraGuideSheet } from "./ExtraGuides";
 import {
   addonDescendants,
   addonLagsParent,
@@ -405,7 +406,9 @@ export function VentasBoard() {
   /** Guías que se están abriendo: solo bloquean su propio botón. */
   const [opening, setOpening] = useState<string[]>([]);
   /** El navegador bloqueó la pestaña de la guía: se ofrece como enlace. */
-  const [guideLink, setGuideLink] = useState<{ orderId: string; url: string } | null>(null);
+  const [guideLink, setGuideLink] = useState<{ orderId: string; url: string; extra?: string } | null>(null);
+  /** Venta a la que se le está creando una guía extra. */
+  const [extraGuiding, setExtraGuiding] = useState<MoraOrder | null>(null);
   const [picker, setPicker] = useState<{
     order: MoraOrder;
     quote: GuideQuote;
@@ -512,8 +515,13 @@ export function VentasBoard() {
     });
   }
 
-  async function viewGuide(order: MoraOrder, leg?: "sizer" | "rings") {
-    const key = `${order.id}:view:${leg ?? "rings"}`;
+  async function viewGuide(
+    order: MoraOrder,
+    leg?: "sizer" | "rings",
+    extra?: string,
+    report: (message: string) => void = setHekaError,
+  ) {
+    const key = `${order.id}:view:${extra ?? leg ?? "rings"}`;
     // La pestaña se abre ya, dentro del clic; la guía llega después.
     const win = window.open("about:blank", "_blank");
     if (win) win.opener = null;
@@ -524,7 +532,7 @@ export function VentasBoard() {
     const signal = AbortSignal.timeout(GUIDE_TIMEOUT_MS);
     try {
       const res = await authorizedFetch(
-        `/api/admin/orders/${order.id}/heka/label${leg ? `?leg=${leg}` : ""}`,
+        `/api/admin/orders/${order.id}/heka/label${extra ? `?extra=${extra}` : leg ? `?leg=${leg}` : ""}`,
         { signal },
       );
       if (!res.ok) {
@@ -537,11 +545,11 @@ export function VentasBoard() {
         win.location.replace(url);
         window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       } else {
-        setGuideLink({ orderId: order.id, url });
+        setGuideLink({ orderId: order.id, url, extra });
       }
     } catch (error) {
       win?.close();
-      setHekaError(
+      report(
         signal.aborted
           ? "La guía tardó demasiado en responder. Intenta de nuevo."
           : error instanceof Error
@@ -1524,7 +1532,24 @@ export function VentasBoard() {
           setTracking={setTracking}
           busy={busy}
           opening={opening}
-          guideUrl={guideLink?.orderId === selectedFresh.id ? guideLink.url : ""}
+          guideUrl={guideLink?.orderId === selectedFresh.id && !guideLink.extra ? guideLink.url : ""}
+          extraGuides={
+            <ExtraGuidesCard
+              order={selectedFresh}
+              authorizedFetch={authorizedFetch}
+              disabled={Boolean(busy)}
+              opening={(guideId) => opening.includes(`${selectedFresh.id}:view:${guideId}`)}
+              guideLink={guideLink?.orderId === selectedFresh.id ? guideLink : null}
+              confirm={(spec) => setSure(spec)}
+              onCreate={() => setExtraGuiding(selectedFresh)}
+              onOrder={(order) => {
+                putOrder(order);
+                void load();
+              }}
+              onStale={() => void load()}
+              onPdf={(guideId, report) => void viewGuide(selectedFresh, undefined, guideId, report)}
+            />
+          }
           hekaError={hekaError}
           followError={followError}
           onFollowUp={(action) => askFollow(selectedFresh, action)}
@@ -1593,6 +1618,20 @@ export function VentasBoard() {
             // La guía nueva sale por el mismo camino de siempre (en el anillo de una garantía vuelve a preguntar el flete).
             if (discarded) askGuide(order);
           }}
+        />
+      ) : null}
+
+      {extraGuiding ? (
+        <ExtraGuideSheet
+          key={extraGuiding.id}
+          order={ordersById.get(extraGuiding.id) ?? extraGuiding}
+          authorizedFetch={authorizedFetch}
+          onClose={() => setExtraGuiding(null)}
+          onOrder={(order) => {
+            putOrder(order);
+            void load();
+          }}
+          onStale={() => void load()}
         />
       ) : null}
 
@@ -2583,9 +2622,20 @@ function RefundDialog({
               que ya salió en ese paquete; desmárcalo si todavía no ha vuelto.
             </p>
           ) : null}
+          {preview.extraGuides?.length ? (
+            <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+              Guías extra por anular a mano: {preview.extraGuides.join(" · ")}.
+            </p>
+          ) : null}
           {preview.splitGuides?.length ? (
             <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
               Anula a mano en Heka o Dropi: {preview.splitGuides.join(" · ")}.
+            </p>
+          ) : null}
+
+          {preview.extraGuides?.length || preview.splitExtraGuides ? (
+            <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+              Si la guía extra ya salió, desmarca abajo la devolución al inventario.
             </p>
           ) : null}
 
@@ -3860,9 +3910,12 @@ function OrderDrawer({
   addons,
   ordersById,
   lagging,
+  extraGuides,
 }: {
   order: MoraOrder;
   carrier: string;
+  /** Botón y lista de guías a otra dirección. */
+  extraGuides: ReactNode;
   /** Añadiduras de «Añadir artículo», de cualquier nivel. */
   addons: MoraOrder[];
   ordersById: Map<string, MoraOrder>;
@@ -4308,6 +4361,8 @@ function OrderDrawer({
         <DiscardedGuidesCard order={order} />
 
         <UnattachedGuides order={order} />
+
+        {extraGuides}
 
         {canFollowUp(order) || order.followUp ? (
           <FollowUpCard

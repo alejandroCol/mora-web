@@ -17,6 +17,8 @@ import {
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
 import { courtesyKind } from "@/commerce/courtesy";
+import { customerExtraGuide } from "@/commerce/extraGuide";
+import { carrierTracking } from "@/commerce/tracking";
 import { UNATTACHED_GUIDE_MARK } from "@/commerce/addressChange";
 import { giftReceiptRings } from "@/commerce/giftReceipt";
 import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
@@ -1725,6 +1727,10 @@ async function transitionShipment(db: Firestore, ref: DocumentReference, input: 
       patch["shipments.rings"] = rings;
       next.shipments = { ...(order.shipments ?? {}), rings };
       patch["shipping.trackingNumber"] = rings.trackingNumber;
+      if (rings.trackingNumber !== order.shipping.trackingNumber) {
+        patch.customerGuideId = FieldValue.delete();
+        delete next.customerGuideId;
+      }
       next.shipping = { ...order.shipping, trackingNumber: rings.trackingNumber };
     }
     if (input.to === "delivered") {
@@ -1980,6 +1986,10 @@ export async function attachShippingGuide(input: GuideInput): Promise<MoraOrder>
     ) as Partial<MoraOrder["shipping"]>;
     const patch: Record<string, unknown> = { updatedAt: now };
     for (const [field, value] of Object.entries(received)) patch[`shipping.${field}`] = value;
+    // Sale otra guía original: la clienta vuelve a verla.
+    if (received.trackingNumber && received.trackingNumber !== order.shipping.trackingNumber) {
+      patch.customerGuideId = FieldValue.delete();
+    }
     const shipping = { ...order.shipping, ...received };
     let shipments = order.shipments;
     if (input.kind) {
@@ -2073,6 +2083,8 @@ export function sizerVoidWrite(order: MoraOrder, voided: ReturnType<typeof voidS
     "meta.sizerGuidesVoided": FieldValue.increment(1),
     // Sin guía que conservar, la transportadora vieja no debe seguir a la vista.
     "meta.shipCorrected": del,
+    // La guía original cambia: la clienta vuelve a verla.
+    customerGuideId: del,
   };
   const shipping = { ...order.shipping };
   for (const field of voided.shippingFields) {
@@ -2083,7 +2095,13 @@ export function sizerVoidWrite(order: MoraOrder, voided: ReturnType<typeof voidS
   delete emails.sizerGuideReadySentAt;
   const meta = { ...order.meta, sizerGuidesVoided: (order.meta?.sizerGuidesVoided ?? 0) + 1 };
   delete meta.shipCorrected;
-  const next: Partial<MoraOrder> = { shipments: voided.shipments, shipping, emails, meta };
+  const next: Partial<MoraOrder> = {
+    shipments: voided.shipments,
+    shipping,
+    emails,
+    meta,
+    customerGuideId: undefined,
+  };
   return { patch, next };
 }
 
@@ -2203,6 +2221,7 @@ export function publicOrderView(order: MoraOrder) {
   const payLink = Boolean(order.meta?.payLink) && isLinkMethod(order.payment.method);
   const canRetry = order.status === "awaiting_payment" && !expired && (failed || payLink);
   const giftRings = giftReceiptRings(order);
+  const extra = customerExtraGuide(order);
   return {
     orderNumber: order.orderNumber,
     status: order.status,
@@ -2230,12 +2249,23 @@ export function publicOrderView(order: MoraOrder) {
     })),
     ciudad: order.shipping.ciudad,
     departamento: formatoDepartamentoEtiqueta(order.shipping.departamento),
-    carrierLabel: order.shipping.carrierLabel,
-    trackingNumber: order.shipping.trackingNumber ?? null,
-    deliveryEstimate: order.shipping.deliveryEstimate ?? null,
+    // Con guía extra a la vista, la original no sale.
+    carrierLabel: extra ? undefined : order.shipping.carrierLabel,
+    trackingNumber: extra ? null : (order.shipping.trackingNumber ?? null),
+    deliveryEstimate: extra ? null : (order.shipping.deliveryEstimate ?? null),
+    /** Lista blanca: ni dirección, ni nombre, ni teléfono, ni ids de la transportadora. */
+    customerGuide: extra
+      ? {
+          number: extra.number!,
+          carrierLabel: extra.carrierLabel,
+          ciudad: extra.destination.ciudad,
+          departamento: formatoDepartamentoEtiqueta(extra.destination.departamento),
+          url: carrierTracking(extra.number!, extra.carrier, extra.carrierLabel)?.url ?? null,
+        }
+      : null,
     totals: { total: order.totals.total, shipping: order.totals.shipping },
     // Solo estado y fecha: `by` (uid del equipo) y `note` (interna) no salen de aquí.
-    timeline: order.timeline.map(({ status, at }) => ({ status, at })),
+    timeline: order.timeline.filter((event) => !event.extraGuide).map(({ status, at }) => ({ status, at })),
     createdAt: order.createdAt,
     paidAt: order.paidAt ?? null,
     dispatchedAt: order.dispatchedAt ?? null,

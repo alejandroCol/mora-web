@@ -225,6 +225,9 @@ export function rejoinBlocker(
   if ([child.shipping, child.shipments?.sizer, child.shipments?.rings].some(legHasGuide)) {
     return `${child.orderNumber} ya tiene guía.`;
   }
+  if (child.extraGuides?.some((guide) => guide.state !== "discarded")) {
+    return `${child.orderNumber} tiene guías extra: descártalas primero.`;
+  }
   if ((child.guideLock?.until ?? 0) > now) return `Se está creando la guía de ${child.orderNumber}.`;
   if (parent.status !== "paid" && parent.status !== "sizer_transit") {
     return `${parent.orderNumber} ya salió o está cancelado.`;

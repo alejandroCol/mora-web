@@ -64,6 +64,14 @@ type PublicOrder = {
   /** Paquetes aparte que salieron de este pedido. */
   splitPackages?: string[];
   giftAvailable?: boolean;
+  /** Envío a otra dirección que reemplaza en esta vista a la guía original. */
+  customerGuide?: {
+    number: string;
+    carrierLabel: string;
+    ciudad: string;
+    departamento: string;
+    url: string | null;
+  } | null;
   giftRings?: GiftReceiptRing[];
 };
 
@@ -453,6 +461,7 @@ function OrderStatusCard({
   paying?: boolean;
 }) {
   const sales = useSales();
+  const [guideCopied, setGuideCopied] = useState(false);
   const cancelled = order.status === "cancelled";
   const waitingPay = order.status === "awaiting_payment";
   const needsSize = Boolean(order.needsSize || orderNeedsSize(order.items));
@@ -485,10 +494,12 @@ function OrderStatusCard({
           <p className="mt-2 text-[1.35rem] tracking-[-0.03em] text-ink">
             {(order.courtesy || order.gift) && order.status === "paid" ? "Pedido confirmado" : ORDER_STATUS_LABEL[order.status]}
           </p>
-          <p className="mt-1 text-[13px] text-soft">
-            {order.ciudad}
-            {order.departamento ? ` · ${order.departamento}` : ""}
-          </p>
+          {order.customerGuide ? null : (
+            <p className="mt-1 text-[13px] text-soft">
+              {order.ciudad}
+              {order.departamento ? ` · ${order.departamento}` : ""}
+            </p>
+          )}
         </div>
         {order.splitFrom ? null : <p className="text-[14px] text-ink">{formatMoney(order.totals.total)}</p>}
       </div>
@@ -515,6 +526,38 @@ function OrderStatusCard({
           ))}
           . Míralo para seguir su envío.
         </p>
+      ) : null}
+
+      {order.customerGuide ? (
+        <div className="mt-6 rounded-[1.2rem] bg-white/80 px-5 py-5">
+          <p className="kicker">Nuevo envío</p>
+          <p className="mt-2 text-[1.1rem] tracking-[-0.02em] text-ink">Guía {order.customerGuide.number}</p>
+          <p className="mt-1 text-[13px] leading-6 text-soft">
+            {order.customerGuide.carrierLabel} · {order.customerGuide.ciudad}
+            {order.customerGuide.departamento ? ` · ${order.customerGuide.departamento}` : ""}
+          </p>
+          {order.customerGuide.url ? (
+            <a
+              href={order.customerGuide.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-4 flex h-11 items-center justify-center rounded-full bg-ink text-[13px] text-white"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(order.customerGuide!.number)
+                  .then(() => setGuideCopied(true))
+                  .catch(() => undefined);
+              }}
+            >
+              Rastrear envío
+            </a>
+          ) : null}
+          {guideCopied ? (
+            <p className="mt-2 text-center text-[12px] text-soft" role="status">
+              Guía copiada.
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       {waitingPay ? (

@@ -163,6 +163,8 @@ export type OrderTimelineEvent = {
   at: number;
   by?: string;
   note?: string;
+  /** Nota de una guía extra: no marca cuándo llegó el pedido a ese estado. */
+  extraGuide?: true;
 };
 
 /** Seguimiento de entrega hecho por el equipo. `manual`: se hizo por fuera (llamada, otro chat). */
@@ -231,6 +233,10 @@ export type RefundPreview = {
   splitShipped?: string[];
   /** Guías de paquetes aparte que hay que anular a mano (`número de pedido · guía`). */
   splitGuides?: string[];
+  /** Guías extra de este pedido que hay que anular a mano. */
+  extraGuides?: string[];
+  /** Algún paquete aparte tiene guía extra (va listada en `splitGuides`). */
+  splitExtraGuides?: boolean;
 };
 
 export type OrderTotals = {
@@ -306,6 +312,49 @@ export type AttributionSnapshot = {
 
 /** Unidades de una línea del original que van en un paquete aparte (ver `splitPackage.ts`). */
 export type SplitUnit = { index: number; qty: number; sku: string };
+
+/** A quién y a dónde va una guía extra. */
+export type ExtraGuideDestination = {
+  nombre: string;
+  telefono: string;
+  departamento: string;
+  ciudad: string;
+  direccion: string;
+  referencia?: string;
+};
+
+/**
+ * `creating`: se está pidiendo a la transportadora. `unverified`: no sabemos si quedó creada.
+ * `failed`: la rechazó. `pending`: creada (y cobrada) pero sin terminar. `ready`: con guía.
+ */
+export type ExtraGuideState = "creating" | "unverified" | "failed" | "pending" | "ready" | "discarded";
+
+/** Guía adicional de una venta a otra dirección (ver `extraGuide.ts`). No mueve el pedido. */
+export type ExtraGuide = {
+  id: string;
+  /** Consecutivo dentro de la venta: nunca se reutiliza. */
+  n: number;
+  /** Referencia de tienda en Dropi: `MORA-12-EXTRA-1`. */
+  ref: string;
+  createdAt: number;
+  by: string;
+  byName?: string;
+  state: ExtraGuideState;
+  destination: ExtraGuideDestination;
+  /** Copia de las piezas que se enviaron. */
+  items: OrderItem[];
+  provider: "dropi" | "heka";
+  /** Orden de Dropi o guía de Heka. */
+  providerOrderId?: string;
+  number?: string;
+  carrier: string;
+  carrierLabel: string;
+  status?: string;
+  statusLabel?: string;
+  error?: string;
+  discardedAt?: number;
+  discardedBy?: string;
+};
 
 export type MoraOrder = {
   id: string;
@@ -391,6 +440,12 @@ export type MoraOrder = {
   conversationId?: string;
   /** Guías descartadas al cambiar el destino. */
   discardedGuides?: DiscardedGuide[];
+  /** Guías extra a otra dirección. */
+  extraGuides?: ExtraGuide[];
+  /** Último consecutivo usado en `extraGuides`. */
+  extraGuideSeq?: number;
+  /** Guía extra que ve la clienta en su pedido en vez de la original. */
+  customerGuideId?: string;
   /** Reserva corta mientras se crea una guía: el destino no se puede cambiar. */
   guideLock?: { until: number; by: string };
   followUp?: OrderFollowUp;

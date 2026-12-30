@@ -38,6 +38,8 @@ type DropiEnvelope = {
   message?: string;
   error?: string;
   objects?: unknown;
+  /** Respuesta vacía o que no es JSON: no se sabe qué hizo Dropi. */
+  unreadable?: boolean;
 };
 
 function integrationKey() {
@@ -107,8 +109,9 @@ async function dropiFetch(
   try {
     data = text ? (JSON.parse(text) as DropiEnvelope) : {};
   } catch {
-    data = { isSuccess: false, message: text.slice(0, 280) };
+    data = { isSuccess: false, message: text.slice(0, 280), unreadable: true };
   }
+  if (!text) data.unreadable = true;
   if (!data.status) data.status = res.status;
   if (data.isSuccess === undefined) data.isSuccess = res.ok && Boolean(text);
   return data;
@@ -292,7 +295,10 @@ export async function createDropiOrder(body: Record<string, unknown>): Promise<D
   const data = await dropiFetch("orders/myorders", { body });
   const order = readOrder(data.objects);
   if (!data.isSuccess || !order) {
-    throw new Error(envelopeMessage(data, "Dropi no creó la orden."));
+    // `rejected`: Dropi respondió que no. Sin la marca, la orden pudo quedar creada.
+    throw Object.assign(new Error(envelopeMessage(data, "Dropi no creó la orden.")), {
+      rejected: !data.unreadable && !data.isSuccess && (data.status ?? 0) < 500,
+    });
   }
   return order;
 }

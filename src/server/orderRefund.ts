@@ -2,6 +2,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { ridesWithParent } from "@/commerce/addonSale";
 import { todayISO } from "@/commerce/finance";
 import { isCourtesyOrder } from "@/commerce/courtesy";
+import { extraGuideRef, guidesToVoid, packageShipped, voidableExtraGuides } from "@/commerce/extraGuide";
 import { PAYMENT_METHOD_LABEL } from "@/commerce/labels";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
 import { COLLECTIONS } from "@/commerce/paths";
@@ -44,19 +45,6 @@ function orderRef(id: string) {
 const SPLIT_CHILD_REFUND = (parentNumber: string) =>
   `Es un paquete aparte: cancela desde la venta ${parentNumber}.`;
 
-/** Ya salió de Mora: no se cancela solo. */
-function packageShipped(order: MoraOrder) {
-  return order.status === "in_transit" || order.status === "delivered";
-}
-
-/** Guías (u órdenes) que habría que anular a mano. */
-function guidesToVoid(order: MoraOrder) {
-  const numbers = [order.shipping, order.shipments?.rings].map(
-    (leg) => leg?.trackingNumber?.trim() || leg?.dropiOrderId?.trim() || leg?.hekaGuideId?.trim() || "",
-  );
-  return [...new Set(numbers.filter(Boolean))];
-}
-
 export async function refundPreview(orderId: string): Promise<RefundPreview> {
   const order = await getOrder(orderId);
   if (!order) throw fail("Pedido no encontrado.", 404);
@@ -91,6 +79,8 @@ export async function refundPreview(orderId: string): Promise<RefundPreview> {
     splitCancelled: siblings.filter((child) => !packageShipped(child)).map((child) => child.orderNumber),
     splitShipped: siblings.filter(packageShipped).map((child) => child.orderNumber),
     splitGuides: siblings.flatMap((child) => guidesToVoid(child).map((number) => `${child.orderNumber} · ${number}`)),
+    extraGuides: voidableExtraGuides(order).map(extraGuideRef),
+    splitExtraGuides: siblings.some((child) => voidableExtraGuides(child).length > 0),
   };
 }
 
@@ -166,6 +156,9 @@ export async function cancelPaidOrder(input: {
       refund.amountCop ? `se devuelven ${formatMoney(refund.amountCop)}` : "",
       input.restock ? "la pieza vuelve al inventario" : "la pieza no vuelve al inventario",
       reason ?? "",
+      voidableExtraGuides(current).length
+        ? `anula la guía extra ${voidableExtraGuides(current).map(extraGuideRef).join(", ")}`
+        : "",
       riding.length
         ? `${riding.map((child) => child.orderNumber).join(", ")} queda independiente: ${
             current.status === "in_transit" ? "ya va en esa caja, no la reenvíes" : "revisa su envío"

@@ -64,6 +64,29 @@ Las ventas con destino Cali o Jamundí (Valle) se despachan con rótulo de Mora 
 - **Cliente:** si ya se le había avisado, el correo de la guía nueva indica que reemplaza la anterior (y la dirección, si cambió).
 - **Historial:** las guías descartadas quedan en `discardedGuides` y el cambio en el historial de la venta.
 
+## Super admin: guía parcial (paquete aparte)
+
+Al crear la guía de los anillos de una venta con dos o más, «¿Qué va en esta guía?» permite marcar cuáles salen ahora. Lo que se desmarque queda en «Por despachar» como paquete aparte (`MORA-X-B`, `-C`…), en cero y con su propia guía (`src/commerce/splitPackage.ts`, `src/server/splitPackage.ts`).
+
+- **Cuándo:** pedido por despachar, con tallas completas y sin guía de anillos. No aplica a garantías, añadiduras que van con otro envío ni a un paquete que ya es aparte. Cases, combos y obsequios van en el primero.
+- **La venta original** no cambia sus piezas (factura, inventario, totales); mientras esté repartida no se editan piezas ni envío.
+- **Juntar:** «Volver a juntar», mientras ninguno haya salido ni tenga guía (las guías extra del aparte se descartan antes). Si la guía falla antes de llamar a la transportadora, se junta solo.
+- **Cancelar:** desde la original; también cancela los paquetes que no han salido. Las guías se anulan a mano.
+
+## Super admin: guía extra a otra dirección
+
+En el detalle de la venta, «Crear nueva guía a nueva dirección» pide destinatario, teléfono, ciudad y dirección, cotiza y crea otra guía con lo que va en la caja. No cambia estado, destino ni inventario, y no le escribe al cliente (`src/commerce/extraGuide.ts`, `src/server/extraGuide.ts`, `src/components/admin/ExtraGuides.tsx`).
+
+- **Cuándo:** venta pagada, no cancelada, con tallas completas, que no vaya con el envío de otra y sin otra guía extra a medias. Si no ha salido, sigue en «Por despachar».
+- **Transportadora:** Dropi si está configurado; si no, y en garantías, Heka. El flete lo paga Mora y la app no lo registra como gasto.
+- **Seguimiento:** «Rastrear», «Ver PDF» y «Actualizar estado» (no se actualiza sola).
+- **Errores:** «Reintentar» solo aparece cuando no hay riesgo de cobrar dos veces. «Descartar» no anula en la transportadora: hazlo a mano.
+- **Cliente:** «Cambiar guía en cliente» hace que en «Tu pedido» vea la guía extra en vez de la original (sin dirección, nombre ni teléfono); «Volver a la original» lo revierte. Los correos posteriores siguen con la original.
+- **API:** `POST /api/admin/orders/[id]/extra-guide` (permiso `sales`), `action`: `quote`, `create`, `retry`, `refresh`, `discard` o `show-to-customer`.
+- **Datos:** `extraGuides`, `extraGuideSeq` y `customerGuideId` en el pedido.
+
+No requiere variables de entorno ni índices nuevos. Pruebas: `node --test src/commerce/splitPackage.test.ts src/commerce/extraGuide.test.ts`.
+
 ## Super admin: añadir artículo con cobro
 
 En «Editar venta», «Añadir artículo (con cobro)» vende anillos (con talla) y cases sin cambiar la venta original: se arma una lista (hasta 10 referencias, 5 por línea) y crea una sola venta pagada, enlazada con `meta.addonOf`, con un método de pago, un valor cobrado (entre $1.000 y el catálogo) y una factura DIAN (`src/server/addonSale.ts`, `src/commerce/addonSale.ts`).

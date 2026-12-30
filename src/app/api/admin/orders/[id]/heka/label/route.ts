@@ -7,6 +7,15 @@ import { getOrder } from "@/server/orders";
 
 type Ctx = { params: Promise<{ id: string }> };
 
+function pdfResponse(pdf: Buffer, name: string) {
+  return new Response(new Uint8Array(pdf), {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="guia-${name}.pdf"`,
+    },
+  });
+}
+
 export async function GET(request: Request, ctx: Ctx) {
   try {
     await requirePermission(request, "sales");
@@ -15,6 +24,19 @@ export async function GET(request: Request, ctx: Ctx) {
     const order = await getOrder(id);
     if (!order) {
       return Response.json({ ok: false, error: "Esta venta no tiene guía." }, { status: 404 });
+    }
+    const extraId = new URL(request.url).searchParams.get("extra");
+    if (extraId) {
+      const extra = order.extraGuides?.find((guide) => guide.id === extraId);
+      if (!extra?.providerOrderId || !extra.number) {
+        return Response.json({ ok: false, error: "Esa guía extra no tiene PDF." }, { status: 404 });
+      }
+      return pdfResponse(
+        extra.provider === "dropi"
+          ? await fetchDropiSticker(extra.providerOrderId)
+          : await fetchHekaSticker(extra.providerOrderId),
+        extra.number,
+      );
     }
     const local = localLegOf(order, leg);
     if (local) {
@@ -36,12 +58,7 @@ export async function GET(request: Request, ctx: Ctx) {
         shipment?.guideProvider === "dropi" && shipment.hekaGuideId?.trim() === guideId,
     );
     const pdf = byDropi ? await fetchDropiSticker(guideId) : await fetchHekaSticker(guideId);
-    return new Response(new Uint8Array(pdf), {
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `inline; filename="guia-${order.shipping.trackingNumber || order.orderNumber}.pdf"`,
-      },
-    });
+    return pdfResponse(pdf, order.shipping.trackingNumber || order.orderNumber);
   } catch (error) {
     return jsonError(error);
   }

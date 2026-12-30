@@ -5547,6 +5547,7 @@ a.crm-ad-card.is-compact:hover {
   font-weight: 500;
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
+.mora-admin .order-edit-btn.is-soft { background: var(--admin-field); color: #1d1d1f; }
 .mora-admin .order-edit-btn:hover { transform: translateY(-1px); }
 .mora-admin .order-edit-btn:disabled { opacity: 0.4; transform: none; }
 

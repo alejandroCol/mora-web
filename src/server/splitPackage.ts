@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { UNATTACHED_GUIDE_MARK } from "@/commerce/addressChange";
+import { extraGuideRef } from "@/commerce/extraGuide";
 import { COLLECTIONS } from "@/commerce/paths";
 import { guideKindFor } from "@/commerce/shipments";
 import { buildSplitChild, hasRingsGuide, planSplit, rejoinBlocker, splitOrderNumbers } from "@/commerce/splitPackage";
@@ -85,9 +86,19 @@ export async function rejoinOrderPackage(input: { childId: string; by: string; a
     // Lo que haya que anular a mano no se puede perder con el hermano.
     const discarded = child.discardedGuides ?? [];
     const orphans = child.timeline.filter((event) => event.note?.includes(UNATTACHED_GUIDE_MARK));
+    // Las guías extra ya descartadas también quedan anotadas en la venta.
+    const voided = (child.extraGuides ?? [])
+      .filter((guide) => guide.providerOrderId || guide.number)
+      .map((guide) => ({
+        status: parent.status,
+        at: now,
+        by: input.by,
+        note: `${child.orderNumber}: guía extra ${extraGuideRef(guide)} descartada, confirma que quedó anulada`,
+      }));
     const timeline = [
       ...parent.timeline,
       ...orphans,
+      ...voided,
       {
         status: parent.status,
         at: now,
@@ -100,7 +111,7 @@ export async function rejoinOrderPackage(input: { childId: string; by: string; a
     tx.delete(childRef);
     // A mano el número queda quemado (Dropi no repite referencias): la próxima división toma la
     // letra siguiente. Solo el deshacer automático, antes de llamar a nadie, lo libera.
-    if (input.auto && !discarded.length && !orphans.length) {
+    if (input.auto && !discarded.length && !orphans.length && !child.extraGuides?.length) {
       tx.delete(db.collection(COLLECTIONS.orderNumbers).doc(child.orderNumber));
     }
     tx.update(parentRef, {

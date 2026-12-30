@@ -362,12 +362,19 @@ function readGuide(raw: unknown): HekaGuide | null {
 }
 
 export async function createHekaGuide(body: Record<string, unknown>): Promise<HekaGuide> {
-  const session = await login();
+  // Sin sesión la guía no se llegó a pedir: es un rechazo seguro.
+  const session = await login().catch((error: unknown) => {
+    throw Object.assign(error instanceof Error ? error : new Error("No se pudo entrar a Heka."), { rejected: true });
+  });
   const data = await hekaFetch("/api/v1/shipments/guide", {
     token: session.token,
     body,
   });
-  if (!ok(data)) throw new Error(envelopeMessage(data));
+  if (!ok(data)) {
+    // `rejected`: Heka respondió que no. Sin la marca, la guía pudo quedar creada.
+    const code = Number(data.code ?? data.statusCode);
+    throw Object.assign(new Error(envelopeMessage(data)), { rejected: code >= 400 && code < 500 });
+  }
   const response = (data.response ?? {}) as { guide?: unknown; message?: string };
   let guide = readGuide(response);
   if (!guide?.number) {

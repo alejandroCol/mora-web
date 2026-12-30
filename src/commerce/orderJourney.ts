@@ -84,7 +84,7 @@ function legDetail(leg: ShipmentLeg | undefined) {
 }
 
 function timelineAt(order: MoraOrder, status: MoraOrder["status"]) {
-  const event = [...order.timeline].reverse().find((item) => item.status === status);
+  const event = [...order.timeline].reverse().find((item) => item.status === status && !item.extraGuide);
   return event?.at;
 }
 

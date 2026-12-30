@@ -99,6 +99,8 @@ export async function changeOrderAddress(input: {
       "shipping.ciudad": address.ciudad,
       "shipping.direccion": address.direccion,
       "shipping.referencia": address.referencia || del,
+      // Cambió el destino original: la clienta deja de ver la guía extra.
+      customerGuideId: del,
       ...(plan.cityChanged && !plan.departed && shipping.deliveryEstimate !== undefined
         ? { "shipping.deliveryEstimate": del }
         : {}),
@@ -135,6 +137,7 @@ export async function changeOrderAddress(input: {
     const patch: Record<string, unknown> = { ...destination(order.shipping), timeline, updatedAt: now };
     for (const field of plan.removedShippingFields) patch[`shipping.${field}`] = del;
     const next: MoraOrder = { ...order, shipping: plan.shipping, timeline, updatedAt: now };
+    delete next.customerGuideId;
 
     if (discarded) {
       const counter = plan.leg === "sizer" ? "sizerGuidesVoided" : "ringsGuidesVoided";

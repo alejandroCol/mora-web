@@ -173,6 +173,15 @@ test("volver a juntar solo si nadie tiene guía ni salió", () => {
   assert.equal(rejoinBlocker(locked, child, 10, true), null);
 });
 
+test("volver a juntar se bloquea con guías extra sin descartar", () => {
+  const { parent, child } = split(order([ring("a", 2)]), [{ index: 0, qty: 1 }]);
+  const extra = (state: string) => ({ ...child, extraGuides: [{ id: "extra-1", state }] as MoraOrder["extraGuides"] });
+  for (const state of ["creating", "unverified", "failed", "pending", "ready"]) {
+    assert.match(rejoinBlocker(parent, extra(state), 10) ?? "", /guías extra/);
+  }
+  assert.equal(rejoinBlocker(parent, extra("discarded"), 10), null);
+});
+
 test("el hermano de un regalo sigue siendo regalo y no es venta", () => {
   const original = order([ring("a", 2)], {
     meta: { gift: true, offerCode: "Regalo" },

@@ -35,7 +35,7 @@ function phoneDigits(raw: string) {
   return digits;
 }
 
-function packageOf(order: MoraOrder, settings: Awaited<ReturnType<typeof loadCommerceSettings>>) {
+export function packageOf(order: MoraOrder, settings: Awaited<ReturnType<typeof loadCommerceSettings>>) {
   const piezas = Math.max(1, packageItems(order).reduce((sum, item) => sum + item.qty, 0));
   return {
     weightKg: Math.min(30, Math.max(0.1, settings.package.pesoKg * piezas)),

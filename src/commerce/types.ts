@@ -341,7 +341,9 @@ export type ExtraGuide = {
   byName?: string;
   state: ExtraGuideState;
   destination: ExtraGuideDestination;
-  /** Copia de las piezas que se enviaron. */
+  /** `sizer`: se reenvía el medidor. Ausente: los anillos. */
+  kind?: ShipmentKind;
+  /** Copia de las piezas que se enviaron; vacía si va el medidor. */
   items: OrderItem[];
   provider: "dropi" | "heka";
   /** Orden de Dropi o guía de Heka. */

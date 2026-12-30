@@ -7,6 +7,7 @@ import {
   customerExtraGuide,
   extraGuideBlocker,
   extraGuideDestination,
+  extraGuideKind,
   extraGuideRef,
   guidesToVoid,
   packageShipped,
@@ -29,16 +30,20 @@ const guide = (state: ExtraGuideState, extra: Partial<ExtraGuide> = {}): ExtraGu
   ...extra,
 });
 
-const ok = { pieces: 1, rides: false, needsSize: false };
+const ok = { pieces: 1, rides: false };
 
-test("solo ventas pagadas en adelante, con talla y con anillos", () => {
+test("solo ventas pagadas en adelante y con anillos", () => {
   for (const status of ["paid", "sizer_transit", "in_transit", "delivered"] as const) {
     assert.equal(extraGuideBlocker({ status }, ok), null);
   }
   for (const status of ["awaiting_payment", "cancelled"] as const) assert.ok(extraGuideBlocker({ status }, ok));
-  assert.ok(extraGuideBlocker({ status: "paid" }, { ...ok, needsSize: true }));
   assert.ok(extraGuideBlocker({ status: "paid" }, { ...ok, rides: true }));
   assert.ok(extraGuideBlocker({ status: "paid" }, { ...ok, pieces: 0 }));
+});
+
+test("sin talla se reenvía el medidor; con talla, los anillos", () => {
+  assert.equal(extraGuideKind(true), "sizer");
+  assert.equal(extraGuideKind(false), "rings");
 });
 
 test("una guía a medias bloquea otra; rechazada, lista o descartada no", () => {

@@ -1,8 +1,8 @@
-import type { ExtraGuide, ExtraGuideDestination, MoraOrder } from "./types";
+import type { ExtraGuide, ExtraGuideDestination, MoraOrder, ShipmentKind } from "./types";
 
 /**
- * Guía extra: reenviar los anillos de una venta a otra dirección, sin tocar el pedido (estado,
- * destino, inventario, ventas ni correos). Puro y sin importaciones de ejecución: lo prueba
+ * Guía extra: reenviar los anillos (o el medidor, si falta la talla) a otra dirección, sin tocar
+ * el pedido (estado, destino, inventario, ventas ni correos). Puro y sin importaciones de ejecución: lo prueba
  * `node:test` y lo usan servidor, panel y vista pública.
  */
 
@@ -40,18 +40,22 @@ export function guidesToVoid(order: Pick<MoraOrder, "shipping" | "shipments" | "
 
 const UNFINISHED: ExtraGuide["state"][] = ["creating", "unverified", "pending"];
 
+/** Qué se reenvía: sin alguna talla todavía no hay anillos que mandar, va el medidor. */
+export function extraGuideKind(needsSize: boolean): ShipmentKind {
+  return needsSize ? "sizer" : "rings";
+}
+
 /**
- * Por qué no se puede crear una guía extra, o null. `pieces`: lo que va en la caja
- * (`packageItems`). `rides`: va con el envío de otra venta. `needsSize`: falta alguna talla.
+ * Por qué no se puede crear una guía extra, o null. `pieces`: anillos que van en la caja
+ * (`packageItems`). `rides`: va con el envío de otra venta.
  */
 export function extraGuideBlocker(
   order: Pick<MoraOrder, "status" | "extraGuides">,
-  input: { pieces: number; rides: boolean; needsSize: boolean },
+  input: { pieces: number; rides: boolean },
 ): string | null {
   if (order.status === "cancelled") return "Ese pedido está cancelado.";
   if (order.status === "awaiting_payment") return "Solo se guía un pedido pagado.";
   if (input.rides) return "Va con el envío de otra venta: hazlo desde esa.";
-  if (input.needsSize) return "Falta la talla.";
   if (!input.pieces) return "No hay anillos en este pedido para enviar.";
   if (liveExtraGuides(order).some((guide) => UNFINISHED.includes(guide.state))) {
     return "Hay una guía extra sin terminar: reinténtala o descártala antes de crear otra.";

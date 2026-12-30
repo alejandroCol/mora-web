@@ -3,12 +3,18 @@
 import { useState } from "react";
 import { ColombiaFields } from "@/components/checkout/ColombiaFields";
 import { ridesWithParent } from "@/commerce/addonSale";
-import { canRetryExtraGuide, canShowToCustomer, extraGuideBlocker, guidePhone } from "@/commerce/extraGuide";
+import {
+  canRetryExtraGuide,
+  canShowToCustomer,
+  extraGuideBlocker,
+  extraGuideKind,
+  guidePhone,
+} from "@/commerce/extraGuide";
 import { isAccessoryLine } from "@/commerce/lines";
 import { commerceLineLabel, orderNeedsSize } from "@/commerce/sizing";
 import { packageItems } from "@/commerce/splitPackage";
 import { carrierTracking } from "@/commerce/tracking";
-import type { ExtraGuide, MoraOrder, ShippingQuoteOption } from "@/commerce/types";
+import type { ExtraGuide, MoraOrder, ShipmentKind, ShippingQuoteOption } from "@/commerce/types";
 import { formatMoney } from "@/lib/catalog";
 
 type Fetcher = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
@@ -17,7 +23,13 @@ type Reply = {
   ok: boolean;
   error?: string;
   order?: MoraOrder;
-  quote?: { provider: "dropi" | "heka"; options: ShippingQuoteOption[]; suggested: string; sandbox: boolean };
+  quote?: {
+    kind: ShipmentKind;
+    provider: "dropi" | "heka";
+    options: ShippingQuoteOption[];
+    suggested: string;
+    sandbox: boolean;
+  };
 };
 
 async function callExtraGuide(authorizedFetch: Fetcher, orderId: string, body: Record<string, unknown>) {
@@ -44,7 +56,7 @@ function createState(order: MoraOrder) {
     const items = packageItems(order);
     const pieces = items.filter((item) => !isAccessoryLine(item)).length;
     if (!pieces) return undefined;
-    return extraGuideBlocker(order, { pieces, rides: false, needsSize: orderNeedsSize(items) });
+    return extraGuideBlocker(order, { pieces, rides: false });
   } catch (error) {
     return error instanceof Error ? error.message : "Revisa las piezas del pedido.";
   }
@@ -125,7 +137,8 @@ export function ExtraGuidesCard({
         if (guide.state === "discarded") {
           return (
             <p key={guide.id} className="mt-2 text-[12px] text-[var(--admin-muted)]">
-              Descartada: {guide.number || guide.ref} · {destination.ciudad} · {provider}
+              Descartada: {guide.number || guide.ref}
+              {guide.kind === "sizer" ? " · Medidor de tallas" : ""} · {destination.ciudad} · {provider}
             </p>
           );
         }
@@ -139,6 +152,7 @@ export function ExtraGuidesCard({
                 {guide.statusLabel && guide.state === "ready" ? guide.statusLabel : STATE_LABEL[guide.state]}
               </span>
             </p>
+            {guide.kind === "sizer" ? <p className="mt-1">Medidor de tallas</p> : null}
             <p className="mt-1">
               {destination.ciudad}, {destination.departamento}
             </p>
@@ -320,6 +334,7 @@ export function ExtraGuideSheet({
   const complete = Boolean(nombre.trim() && telefono.trim() && departamento && ciudad && direccion.trim());
   const destination = { nombre, telefono, departamento, ciudad, direccion, referencia };
   const pieces = sheetPieces(order);
+  const kind = quote?.kind ?? extraGuideKind(orderNeedsSize(pieces));
   const unshipped = order.status === "paid" || order.status === "sizer_transit";
 
   /** Cambió un dato: la cotización ya no vale. */
@@ -338,7 +353,9 @@ export function ExtraGuideSheet({
       const data = await callExtraGuide(authorizedFetch, order.id, {
         action,
         destination,
-        ...(action === "create" ? { carrier, ...(quote?.provider === "heka" ? { pickup } : {}) } : {}),
+        ...(action === "create"
+          ? { carrier, kind: quote?.kind, ...(quote?.provider === "heka" ? { pickup } : {}) }
+          : {}),
       });
       if (data.order) onOrder(data.order);
       if (!data.ok) throw new Error(data.error);
@@ -381,9 +398,11 @@ export function ExtraGuideSheet({
               <div className="mb-3 text-[13px]">
                 <p className="sale-hint">Van en esta guía</p>
                 <ul>
-                  {pieces.map((item, index) => (
-                    <li key={index}>{commerceLineLabel(item)}</li>
-                  ))}
+                  {kind === "sizer" ? (
+                    <li>Medidor de tallas</li>
+                  ) : (
+                    pieces.map((item, index) => <li key={index}>{commerceLineLabel(item)}</li>)
+                  )}
                 </ul>
               </div>
             ) : null}

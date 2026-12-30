@@ -75,10 +75,11 @@ Al crear la guía de los anillos de una venta con dos o más, «¿Qué va en est
 
 ## Super admin: guía extra a otra dirección
 
-En el detalle de la venta, «Crear nueva guía a nueva dirección» pide destinatario, teléfono, ciudad y dirección, cotiza y crea otra guía con lo que va en la caja. No cambia estado, destino ni inventario, y no le escribe al cliente (`src/commerce/extraGuide.ts`, `src/server/extraGuide.ts`, `src/components/admin/ExtraGuides.tsx`).
+En el detalle de la venta, «Crear nueva guía a nueva dirección» pide destinatario, teléfono, ciudad y dirección, cotiza y crea otra guía con lo que va en la caja. Si falta alguna talla, la guía es del medidor («Medidor de tallas»). No cambia estado, destino ni inventario, y no le escribe al cliente (`src/commerce/extraGuide.ts`, `src/server/extraGuide.ts`, `src/components/admin/ExtraGuides.tsx`).
 
-- **Cuándo:** venta pagada, no cancelada, con tallas completas, que no vaya con el envío de otra y sin otra guía extra a medias. Si no ha salido, sigue en «Por despachar».
-- **Transportadora:** Dropi si está configurado; si no, y en garantías, Heka. El flete lo paga Mora y la app no lo registra como gasto.
+- **Cuándo:** venta pagada, no cancelada, que no vaya con el envío de otra y sin otra guía extra a medias. Si no ha salido, sigue en «Por despachar».
+- **Qué va:** los anillos de la caja; o, si falta la talla, el medidor (1 pieza, declarado $25.000). El tipo queda guardado en la guía (`kind`; sin él son anillos) y el reintento lo respeta aunque la talla ya esté confirmada.
+- **Transportadora:** Dropi si está configurado; si no, y para el anillo de una garantía, Heka. El flete lo paga Mora y la app no lo registra como gasto.
 - **Seguimiento:** «Rastrear», «Ver PDF» y «Actualizar estado» (no se actualiza sola).
 - **Errores:** «Reintentar» solo aparece cuando no hay riesgo de cobrar dos veces. «Descartar» no anula en la transportadora: hazlo a mano.
 - **Cliente:** «Cambiar guía en cliente» hace que en «Tu pedido» vea la guía extra en vez de la original (sin dirección, nombre ni teléfono); «Volver a la original» lo revierte. Los correos posteriores siguen con la original.

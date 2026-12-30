@@ -2233,7 +2233,8 @@ export function publicOrderView(order: MoraOrder) {
     expiresAt: order.expiresAt ?? null,
     needsSize: orderNeedsSize(order.items),
     hasSizer: orderHasSizer(order.items),
-    sizerTrackingNumber: order.shipments?.sizer?.trackingNumber ?? null,
+    // Con un medidor reenviado a la vista, el número viejo del medidor no se muestra.
+    sizerTrackingNumber: extra?.kind === "sizer" ? null : (order.shipments?.sizer?.trackingNumber ?? null),
     sizerStatus: order.shipments?.sizer?.status ?? null,
     items: order.items.map((item) => ({
       kind: item.kind,

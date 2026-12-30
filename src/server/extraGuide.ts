@@ -7,13 +7,20 @@ import {
   canShowToCustomer,
   extraGuideBlocker,
   extraGuideDestination,
+  extraGuideKind,
   extraGuideRef,
 } from "@/commerce/extraGuide";
 import { isAccessoryLine } from "@/commerce/lines";
 import { COLLECTIONS } from "@/commerce/paths";
 import { orderNeedsSize } from "@/commerce/sizing";
 import { declaredGoodsCop, packageItems } from "@/commerce/splitPackage";
-import type { ExtraGuide, ExtraGuideDestination, MoraOrder, ShippingQuoteOption } from "@/commerce/types";
+import type {
+  ExtraGuide,
+  ExtraGuideDestination,
+  MoraOrder,
+  ShipmentKind,
+  ShippingQuoteOption,
+} from "@/commerce/types";
 import { codigoDaneEnviaCiudad } from "@/lib/colombiaGeo";
 import { adminDb } from "@/lib/firebaseAdmin";
 import {
@@ -21,6 +28,7 @@ import {
   dropiCarrierLabel,
   dropiConfigured,
   dropiRingProductId,
+  dropiSizerProductId,
   dropiStatusLabel,
   generateDropiGuide,
   getDropiOrder,
@@ -84,16 +92,21 @@ function assertNotCancelled(order: MoraOrder) {
   if (order.status === "cancelled") fail("Ese pedido está cancelado.");
 }
 
-/** Lo que va en la caja, o el porqué no se puede crear. */
+/** Qué se envía y lo que va en la caja, o el porqué no se puede crear. */
 function piecesOf(order: MoraOrder) {
   const items = packageItems(order);
   const blocker = extraGuideBlocker(order, {
     pieces: items.filter((item) => !isAccessoryLine(item)).length,
     rides: ridesWithParent(order),
-    needsSize: orderNeedsSize(items),
   });
   if (blocker) fail(blocker);
-  return items;
+  const kind = extraGuideKind(orderNeedsSize(items));
+  return { kind, items: kind === "sizer" ? [] : items };
+}
+
+/** Las guías anotadas antes de guardar el tipo eran de anillos. */
+function kindOf(guide: ExtraGuide): ShipmentKind {
+  return guide.kind ?? "rings";
 }
 
 function destinationOf(raw: unknown) {
@@ -103,9 +116,10 @@ function destinationOf(raw: unknown) {
   return { destination, dane };
 }
 
-/** El anillo de una garantía siempre va por Heka. */
-function providerFor(order: MoraOrder): ExtraGuide["provider"] {
-  return dropiConfigured() && courtesyKind(order) !== "warranty" ? "dropi" : "heka";
+/** El anillo de una garantía siempre va por Heka; su medidor, como en una venta. */
+function providerFor(order: MoraOrder, kind: ShipmentKind): ExtraGuide["provider"] {
+  const warrantyRing = kind === "rings" && courtesyKind(order) === "warranty";
+  return dropiConfigured() && !warrantyRing ? "dropi" : "heka";
 }
 
 function ringCount(items: MoraOrder["items"]) {
@@ -115,7 +129,8 @@ function ringCount(items: MoraOrder["items"]) {
   return Math.max(1, rings);
 }
 
-function declaredFor(order: MoraOrder) {
+function declaredFor(order: MoraOrder, kind: ShipmentKind) {
+  if (kind === "sizer") return 25000;
   return Math.max(25000, Math.round(declaredGoodsCop(order)));
 }
 
@@ -123,13 +138,17 @@ function detailOf(items: MoraOrder["items"]) {
   return items.map((item) => `${item.finishTitle}${item.size ? ` talla ${item.size}` : ""}`).join(", ");
 }
 
-async function dropiOptions(order: MoraOrder, dane: string) {
-  const options = await quoteDropi({ destinationDane: dane, declaredValue: declaredFor(order), withCollection: false });
+async function dropiOptions(order: MoraOrder, kind: ShipmentKind, dane: string) {
+  const options = await quoteDropi({
+    destinationDane: dane,
+    declaredValue: declaredFor(order, kind),
+    withCollection: false,
+  });
   if (!options.length) fail("Dropi no tiene cobertura para esa ciudad.");
   return { options, suggested: options[0] };
 }
 
-async function hekaOptions(order: MoraOrder, destination: ExtraGuideDestination) {
+async function hekaOptions(order: MoraOrder, kind: ShipmentKind, destination: ExtraGuideDestination) {
   if (!(await hekaGuideConfigured())) fail("Faltan las credenciales de Heka para este entorno.");
   const settings = await loadCommerceSettings();
   const warehouses = await listHekaWarehouses();
@@ -139,8 +158,11 @@ async function hekaOptions(order: MoraOrder, destination: ExtraGuideDestination)
   const originDane =
     warehouse.dane || codigoDaneEnviaCiudad(settings.origin.departamento, settings.origin.ciudad);
   if (!originDane) fail("La bodega de Heka no tiene ciudad de origen.");
-  const pack = packageOf(order, settings);
-  const declared = declaredFor(order);
+  // El medidor es una sola pieza, sean cuantos sean los anillos.
+  const boxed =
+    kind === "sizer" ? { ...order, meta: undefined, items: [{ ...order.items[0], qty: 1 }] } : order;
+  const pack = packageOf(boxed, settings);
+  const declared = declaredFor(order, kind);
   const options = await quoteHeka({
     originDepartamento: warehouse.departamento || settings.origin.departamento,
     originCiudad: warehouse.city || settings.origin.ciudad,
@@ -167,14 +189,20 @@ function pickOption(options: ShippingQuoteOption[], suggested: ShippingQuoteOpti
 
 export async function quoteExtraGuide(orderId: string, rawDestination: unknown) {
   const order = await loadOrder(orderId);
-  piecesOf(order);
+  const { kind } = piecesOf(order);
   const { destination, dane } = destinationOf(rawDestination);
-  if (providerFor(order) === "dropi") {
-    const { options, suggested } = await dropiOptions(order, dane);
-    return { provider: "dropi" as const, options, suggested: suggested.carrier, sandbox: false };
+  if (providerFor(order, kind) === "dropi") {
+    const { options, suggested } = await dropiOptions(order, kind, dane);
+    return { kind, provider: "dropi" as const, options, suggested: suggested.carrier, sandbox: false };
   }
-  const { options, suggested } = await hekaOptions(order, destination);
-  return { provider: "heka" as const, options, suggested: suggested.carrier, sandbox: await hekaIsSandbox() };
+  const { options, suggested } = await hekaOptions(order, kind, destination);
+  return {
+    kind,
+    provider: "heka" as const,
+    options,
+    suggested: suggested.carrier,
+    sandbox: await hekaIsSandbox(),
+  };
 }
 
 /** Cambia en transacción solo la guía `guideId`, releyendo el pedido. */
@@ -245,7 +273,7 @@ async function saveCreated(
 async function reserveGuide(
   orderId: string,
   actor: Actor,
-  input: Pick<ExtraGuide, "destination" | "provider" | "carrier" | "carrierLabel">,
+  input: Pick<ExtraGuide, "destination" | "provider" | "carrier" | "carrierLabel"> & { kind: ShipmentKind },
 ) {
   const db = adminDb();
   const ref = orderRef(orderId);
@@ -253,7 +281,9 @@ async function reserveGuide(
     const snap = await tx.get(ref);
     if (!snap.exists) fail("Pedido no encontrado.", 404);
     const order = serializeOrder(snap.id, snap.data()!);
-    const items = piecesOf(order);
+    const { kind, items } = piecesOf(order);
+    // Se cotizó y preparó para un tipo: si la talla cambió entretanto, hay que volver a cotizar.
+    if (kind !== input.kind) fail("La venta cambió: vuelve a cotizar.");
     const n = (order.extraGuideSeq ?? 0) + 1;
     const now = Date.now();
     const guide: ExtraGuide = {
@@ -278,10 +308,10 @@ async function reserveGuide(
 }
 
 /** Todo lo que Dropi pide antes de crear (solo consultas). */
-async function dropiPrepare(destination: ExtraGuideDestination, dane: string) {
+async function dropiPrepare(kind: ShipmentKind, destination: ExtraGuideDestination, dane: string) {
   const [place, product] = await Promise.all([
     resolveDropiCity({ destinationDane: dane, departamento: destination.departamento, ciudad: destination.ciudad }),
-    getDropiProduct(dropiRingProductId()),
+    getDropiProduct(kind === "sizer" ? dropiSizerProductId() : dropiRingProductId()),
   ]);
   return { place, product };
 }
@@ -294,10 +324,12 @@ function dropiBody(
 ) {
   const { nombre, telefono, direccion, referencia } = guide.destination;
   const [name, ...rest] = nombre.split(" ");
-  const pieces = ringCount(guide.items);
+  const kind = kindOf(guide);
+  const isSizer = kind === "sizer";
+  const pieces = isSizer ? 1 : ringCount(guide.items);
   // Dropi rechaza la orden si el total no cubre precio del producto + flete.
   const floor = product.salePrice * pieces + chosen.totalPriceCop + 1000;
-  const unitPrice = Math.max(1, Math.ceil(Math.max(declaredFor(order), floor) / pieces));
+  const unitPrice = Math.max(1, Math.ceil(Math.max(declaredFor(order, kind), floor) / pieces));
   return {
     calculate_costs_and_shiping: true,
     state: place.state,
@@ -307,8 +339,8 @@ function dropiBody(
     dir: [direccion, referencia].filter(Boolean).join(" · "),
     phone: telefono,
     client_email: "",
-    notes: [order.orderNumber, detailOf(guide.items)].filter(Boolean).join(" · "),
-    text_to_show_order_rotulo: `Anillo Mora · ${order.orderNumber}`,
+    notes: [order.orderNumber, isSizer ? "Medidor de tallas" : detailOf(guide.items)].filter(Boolean).join(" · "),
+    text_to_show_order_rotulo: `${isSizer ? "Medidor Mora" : "Anillo Mora"} · ${order.orderNumber}`,
     payment_method_id: 1,
     rate_type: "SIN RECAUDO",
     type: "FINAL_ORDER",
@@ -398,17 +430,20 @@ async function finishHeka(orderId: string, by: string, guide: ExtraGuide) {
 export async function createExtraGuide(
   orderId: string,
   actor: Actor,
-  input: { destination?: unknown; carrier?: unknown; pickup?: unknown },
+  input: { destination?: unknown; carrier?: unknown; pickup?: unknown; kind?: unknown },
 ) {
   const order = await loadOrder(orderId);
-  piecesOf(order);
+  const { kind } = piecesOf(order);
+  // `input.kind`: lo que se le mostró a quien cotizó.
+  if (input.kind !== undefined && input.kind !== kind) fail("La venta cambió: vuelve a cotizar.");
   const { destination, dane } = destinationOf(input.destination);
 
-  if (providerFor(order) === "dropi") {
-    const { options, suggested } = await dropiOptions(order, dane);
+  if (providerFor(order, kind) === "dropi") {
+    const { options, suggested } = await dropiOptions(order, kind, dane);
     const chosen = pickOption(options, suggested, input.carrier);
-    const prepared = await dropiPrepare(destination, dane);
+    const prepared = await dropiPrepare(kind, destination, dane);
     const reserved = await reserveGuide(orderId, actor, {
+      kind,
       destination,
       provider: "dropi",
       carrier: chosen.carrier,
@@ -435,10 +470,11 @@ export async function createExtraGuide(
     return loadOrder(orderId);
   }
 
-  const heka = await hekaOptions(order, destination);
+  const heka = await hekaOptions(order, kind, destination);
   const chosen = pickOption(heka.options, heka.suggested, input.carrier);
   const pickup = typeof input.pickup === "boolean" ? input.pickup : chosen.carrier === "tcc";
   const reserved = await reserveGuide(orderId, actor, {
+    kind,
     destination,
     provider: "heka",
     carrier: chosen.carrier,
@@ -459,8 +495,8 @@ export async function createExtraGuide(
     distributor_id: chosen.carrier,
     quantity: 1,
     note: `${order.orderNumber} extra ${reserved.guide.n}`,
-    product: "Anillo Mora",
-    extra_info_product: detailOf(reserved.guide.items) || "Anillo",
+    product: kind === "sizer" ? "Medidor de tallas" : "Anillo Mora",
+    extra_info_product: kind === "sizer" ? "Medidor Mora" : detailOf(reserved.guide.items) || "Anillo",
     warehouse: heka.warehouse.id,
     version: "1",
     in_order_form: false,
@@ -519,9 +555,9 @@ export async function retryExtraGuide(orderId: string, guideId: string, actor: A
 
   if (!guide.providerOrderId) {
     const { dane } = destinationOf(guide.destination);
-    const { options, suggested } = await dropiOptions(order, dane);
+    const { options, suggested } = await dropiOptions(order, kindOf(guide), dane);
     const chosen = pickOption(options, suggested, guide.carrier);
-    const prepared = await dropiPrepare(guide.destination, dane);
+    const prepared = await dropiPrepare(kindOf(guide), guide.destination, dane);
     // Misma referencia: si la orden ya existe, Dropi no crea otra. Cualquier error deja la duda.
     guide = await createDropiExtraOrder(orderId, actor.uid, order, guide, chosen, prepared, async (error) => {
       await markNotCreated(orderId, guideId, actor.uid, error, "unverified");

@@ -50,6 +50,16 @@ import {
 import { orderJourney } from "@/commerce/orderJourney";
 import { orderGuides, type LegGuide } from "@/commerce/tracking";
 import { canFollowUp, followUpPreview } from "@/commerce/followUp";
+import {
+  isSplitPackage,
+  packageItems,
+  packageRingUnits,
+  planSplit,
+  projectPackage,
+  rejoinBlocker,
+  splitBlocker,
+  type PackageSelection,
+} from "@/commerce/splitPackage";
 import { canAlistar, canMarkEnCurso, daysSince, hasGuide, showsGuideTag } from "@/commerce/orderTags";
 import { payLinkPath } from "@/commerce/manualSale";
 import { ORDER_NOTES_MAX } from "@/commerce/orderNotes";
@@ -183,9 +193,55 @@ type AskKind = "deliver" | "cancel" | "refund";
 
 type AuthorizedFetch = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
-/** Va en camino o entregado y nadie le ha hecho seguimiento. */
+/** Va en camino o entregado y nadie le ha hecho seguimiento. El paquete aparte no es otra venta. */
 function needsFollowUp(order: MoraOrder) {
-  return canFollowUp(order) && !order.followUp;
+  return canFollowUp(order) && !order.followUp && !order.meta?.splitFrom;
+}
+
+/** El paquete aparte no tiene cobro propio: su estado no habla de plata. */
+function statusLabel(order: MoraOrder) {
+  return order.meta?.splitFrom && order.status === "paid" ? "Por despachar" : orderStatusLabel(order);
+}
+
+/** Lo que va en la caja de este pedido. Si la división no cuadra, se ve todo y el porqué. */
+function boxContents(order: MoraOrder) {
+  try {
+    return { items: packageItems(order), error: "" };
+  } catch (error) {
+    return { items: order.items, error: error instanceof Error ? error.message : "Revisa los paquetes." };
+  }
+}
+
+/** Piezas de un paquete aparte, leídas de las líneas del pedido original. */
+function splitUnitLabels(order: MoraOrder, units: { index: number; qty: number }[]) {
+  return units.flatMap(({ index, qty }) =>
+    order.items[index] ? [commerceLineLabel({ ...order.items[index], qty })] : [],
+  );
+}
+
+/** Se puede elegir qué anillos van en esta guía. */
+function canChoosePackage(order: MoraOrder) {
+  try {
+    return guideKindFor(order) === "rings" && !splitBlocker(order);
+  } catch {
+    return false;
+  }
+}
+
+/** Qué sale en esta guía y qué queda pendiente; null si va todo. */
+function splitSummary(order: MoraOrder, units?: PackageSelection[]) {
+  if (!units) return null;
+  try {
+    const pending = splitUnitLabels(order, planSplit(order, units));
+    if (!pending.length) return null;
+    return { going: packageItems(projectPackage(order, units)).map((item) => commerceLineLabel(item)), pending };
+  } catch {
+    return null;
+  }
+}
+
+function canRejoin(parent: MoraOrder, child: MoraOrder) {
+  return rejoinBlocker(parent, child, Date.now()) === null;
 }
 
 /** Crear una guía encadena varias llamadas a Heka o Dropi; más que esto ya no es una espera normal. */
@@ -350,7 +406,16 @@ export function VentasBoard() {
   const [opening, setOpening] = useState<string[]>([]);
   /** El navegador bloqueó la pestaña de la guía: se ofrece como enlace. */
   const [guideLink, setGuideLink] = useState<{ orderId: string; url: string } | null>(null);
-  const [picker, setPicker] = useState<{ order: MoraOrder; quote: GuideQuote; freight?: Freight } | null>(null);
+  const [picker, setPicker] = useState<{
+    order: MoraOrder;
+    quote: GuideQuote;
+    freight?: Freight;
+    units?: PackageSelection[];
+  } | null>(null);
+  /** Pedido con dos o más anillos: antes de cotizar se elige cuáles van. */
+  const [packageAsk, setPackageAsk] = useState<MoraOrder | null>(null);
+  /** Avisos del cambio de destino (paquetes que siguen con la dirección anterior). */
+  const [addressWarnings, setAddressWarnings] = useState<string[]>([]);
   const [freightAsk, setFreightAsk] = useState<MoraOrder | null>(null);
   /** Aviso neutro de la guía que se crea con la ventana de transportadora ya cerrada. */
   const [guideNote, setGuideNote] = useState("");
@@ -652,19 +717,21 @@ export function VentasBoard() {
   }
 
   /** Cotiza el envío y abre la elección de transportadora; la guía se crea al confirmar. */
-  async function pickCarrier(order: MoraOrder, freight?: Freight) {
+  async function pickCarrier(order: MoraOrder, freight?: Freight, units?: PackageSelection[]) {
     setBusy(`${order.id}:heka:create`);
     setHekaError("");
     try {
       const res = await authorizedFetch(`/api/admin/orders/${order.id}/heka`, {
         method: "POST",
-        body: JSON.stringify({ action: "quote", freight }),
+        body: JSON.stringify({ action: "quote", freight, units }),
       });
       const data = (await res.json()) as { ok: boolean; error?: string; quote?: GuideQuote };
       if (!data.ok || !data.quote) throw new Error(data.error);
-      setPicker({ order, quote: data.quote, freight });
+      setPicker({ order, quote: data.quote, freight, units });
+      return true;
     } catch (error) {
       setHekaError(error instanceof Error && error.message ? error.message : "No se pudo cotizar el envío.");
+      return false;
     } finally {
       setBusy("");
     }
@@ -714,23 +781,27 @@ export function VentasBoard() {
   async function createGuide(
     order: MoraOrder,
     kind: "sizer" | "rings",
-    choice: { carrier: string; pickup: boolean; freight?: Freight },
+    choice: { carrier: string; pickup: boolean; freight?: Freight; units?: PackageSelection[] },
   ) {
     const before = legGuideId(order, kind);
     pickerLeft.current = false;
     setBusy(`${order.id}:heka:create`);
     setHekaError("");
     setGuideNote("");
-    const created = (fresh: MoraOrder) => {
+    const showNote = (note: string) => {
+      setGuideNote(note);
+      window.setTimeout(() => setGuideNote((current) => (current === note ? "" : current)), 6000);
+    };
+    const created = (fresh: MoraOrder, child?: MoraOrder) => {
       setPicker(null);
+      const pending = child ? ` ${child.orderNumber} queda pendiente en Por despachar.` : "";
       if (pickerLeft.current) {
         putOrder(fresh);
-        const note = `Listo: la guía de ${order.orderNumber} quedó creada.`;
-        setGuideNote(note);
-        window.setTimeout(() => setGuideNote((current) => (current === note ? "" : current)), 6000);
+        showNote(`Listo: la guía de ${order.orderNumber} quedó creada.${pending}`);
       } else {
         setSelected(fresh);
         setTracking(pendingGuideFor(fresh));
+        if (child) showNote(`Listo: la guía de ${order.orderNumber} quedó creada.${pending}`);
       }
     };
     const controller = new AbortController();
@@ -743,10 +814,10 @@ export function VentasBoard() {
         body: JSON.stringify({ action: "create", ...choice }),
         signal: controller.signal,
       });
-      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder; child?: MoraOrder };
       answered = true;
       if (!data.ok) throw new Error(data.error);
-      if (data.order) created(data.order);
+      if (data.order) created(data.order, data.child);
       else setPicker(null);
       setGuideNote((current) => (current.startsWith("Creando") ? "" : current));
       await load();
@@ -755,10 +826,15 @@ export function VentasBoard() {
         setGuideNote("");
         const message = error instanceof Error && error.message ? error.message : "No se pudo crear la guía.";
         setHekaError(message);
-        // Quedó una guía suelta: se cierra la ventana para no crear otra sin pasar por el aviso.
-        if (message.includes(UNATTACHED_GUIDE_MARK)) {
-          setPicker(null);
-          await load();
+        // Guía suelta o paquete que no se pudo juntar: se cierra la ventana para revisar antes de repetir.
+        const separated = message.includes("quedó separado");
+        if (message.includes(UNATTACHED_GUIDE_MARK) || separated) setPicker(null);
+        // Con paquetes aparte, un error puede haber dejado el hermano creado.
+        await load();
+        if (separated) {
+          // La venta original recargada, con el error a la vista (abrirla lo limpia: se pone después).
+          await openOrder(order.id);
+          setHekaError(message);
         }
         return;
       }
@@ -774,6 +850,7 @@ export function VentasBoard() {
         setHekaError(
           `La guía de ${order.orderNumber} no respondió. Actualiza en un par de minutos antes de crearla otra vez: puede que ya haya quedado.`,
         );
+        await load();
       }
     } finally {
       window.clearTimeout(timer);
@@ -911,6 +988,11 @@ export function VentasBoard() {
       setFreightAsk(order);
       return;
     }
+    if (canChoosePackage(order)) {
+      setHekaError("");
+      setPackageAsk(order);
+      return;
+    }
     const orphans = unattachedGuides(order);
     const warning = orphans.length
       ? `Ojo: ${orphans.join(" y ")} ${UNATTACHED_GUIDE_MARK}. Revísala antes: crear otra puede cobrarse dos veces. `
@@ -921,7 +1003,9 @@ export function VentasBoard() {
       warning +
         (local ? "Sale con un domiciliario de Mora." : "Se cotiza el envío. La guía se cobra al elegir la transportadora."),
       local ? "Sí, crear rótulo" : "Sí, seguir",
-      () => pickCarrier(order),
+      async () => {
+        await pickCarrier(order);
+      },
     );
   }
 
@@ -938,10 +1022,16 @@ export function VentasBoard() {
   function askEnCamino(order: MoraOrder, typed = "") {
     const target = enCaminoTarget(order);
     if (!target) return;
+    const rings =
+      target.kind !== "sizer" && canChoosePackage(order)
+        ? packageRingUnits(order).reduce((sum, unit) => sum + unit.qty, 0)
+        : 0;
     askSure(
       order,
       `¿${target.label}?`,
-      "El pedido pasa a en camino.",
+      rings
+        ? `El pedido pasa a en camino. Los ${rings} anillos van en esta guía; para enviar solo uno usa Crear guía.`
+        : "El pedido pasa a en camino.",
       "Sí, en camino",
       () => changeStatus(order, target.to, guideNumberFor(order, target.kind, typed)),
     );
@@ -966,6 +1056,32 @@ export function VentasBoard() {
       ? `Con esta talla, ${voidSizerGuideAdvice(order)}.`
       : "El pedido sigue con esa talla.";
     askSure(order, "¿Guardar la talla?", body, "Sí, guardar", () => saveSizes(order, sizes));
+  }
+
+  function askRejoin(parent: MoraOrder, child: MoraOrder) {
+    askSure(
+      parent,
+      "¿Volver a juntar?",
+      `${child.orderNumber} se elimina y sus piezas vuelven a la caja de ${parent.orderNumber}.`,
+      "Sí, juntar",
+      async () => {
+        const res = await authorizedFetch(`/api/admin/orders/${child.id}/rejoin`, { method: "POST" });
+        const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder; removedId?: string };
+        const fresh = data.order;
+        if (!data.ok || !fresh) {
+          void load();
+          throw new Error(data.error || "No se pudo volver a juntar.");
+        }
+        setOrders((list) =>
+          list.filter((item) => item.id !== data.removedId).map((item) => (item.id === fresh.id ? fresh : item)),
+        );
+        setSelected((current) =>
+          current && (current.id === fresh.id || current.id === data.removedId) ? fresh : current,
+        );
+        setTracking(pendingGuideFor(fresh));
+        void load();
+      },
+    );
   }
 
   /** Abre otro pedido en el cajón (la garantía o su venta original). */
@@ -1444,11 +1560,14 @@ export function VentasBoard() {
           addons={addonsByParent.get(selectedFresh.id) ?? []}
           ordersById={ordersById}
           lagging={addonLagsParent(selectedFresh, ordersById.get(selectedFresh.meta?.addonOf?.orderId ?? ""))}
+          onRejoin={askRejoin}
           onWarranty={() => askWarranty(selectedFresh)}
           onWarrantyReceived={() => askWarrantyReceived(selectedFresh)}
           onOpenOrder={(id) => void openOrder(id)}
           onEdit={
-            canRefund && !orderEditBlocker(selectedFresh) ? () => setEditing(selectedFresh) : undefined
+            canRefund && !selectedFresh.meta?.splitFrom && !orderEditBlocker(selectedFresh)
+              ? () => setEditing(selectedFresh)
+              : undefined
           }
           onAddress={
             canRefund && !addressChangeBlocker(selectedFresh) ? () => setAddressing(selectedFresh) : undefined
@@ -1464,8 +1583,9 @@ export function VentasBoard() {
           authorizedFetch={authorizedFetch}
           onClose={() => setAddressing(null)}
           onStale={() => void load()}
-          onSaved={(order, discarded) => {
+          onSaved={(order, discarded, warnings) => {
             setAddressing(null);
+            setAddressWarnings(warnings);
             putOrder(order);
             setTracking(pendingGuideFor(order));
             setHekaError("");
@@ -1532,12 +1652,31 @@ export function VentasBoard() {
           </button>
         </Sheet>
       ) : null}
+      {packageAsk ? (
+        <PackageSheet
+          key={packageAsk.id}
+          order={packageAsk}
+          quoting={busy === `${packageAsk.id}:heka:create`}
+          blocked={Boolean(busy)}
+          error={hekaError}
+          onClose={() => {
+            setPackageAsk(null);
+            setHekaError("");
+          }}
+          onConfirm={(units) =>
+            void pickCarrier(packageAsk, undefined, units).then((ok) => {
+              if (ok) setPackageAsk(null);
+            })
+          }
+        />
+      ) : null}
       {picker ? (
         <CarrierPicker
           key={picker.order.id}
           order={picker.order}
           quote={picker.quote}
           freight={picker.freight}
+          units={picker.units}
           creating={busy === `${picker.order.id}:heka:create`}
           error={hekaError}
           onClose={() => {
@@ -1550,7 +1689,11 @@ export function VentasBoard() {
             setPicker(null);
           }}
           onConfirm={(choice) =>
-            void createGuide(picker.order, picker.quote.kind, { ...choice, freight: picker.freight })
+            void createGuide(picker.order, picker.quote.kind, {
+              ...choice,
+              freight: picker.freight,
+              units: picker.units,
+            })
           }
         />
       ) : null}
@@ -1614,6 +1757,20 @@ export function VentasBoard() {
         />
       ) : null}
 
+      {addressWarnings.length ? (
+        <Sheet busy={false} onClose={() => setAddressWarnings([])}>
+          <h2 className="text-[20px] font-semibold tracking-[-0.03em]">Destino guardado, pero revisa</h2>
+          {addressWarnings.map((warning) => (
+            <p key={warning} className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+              {warning}
+            </p>
+          ))}
+          <button type="button" onClick={() => setAddressWarnings([])} className="admin-cta mt-5 h-11 w-full">
+            Entendido
+          </button>
+        </Sheet>
+      ) : null}
+
       {ask?.kind === "refund" ? (
         <RefundDialog
           key={ask.order.id}
@@ -1649,18 +1806,148 @@ export function VentasBoard() {
   );
 }
 
+/** Qué anillos van en esta guía. Lo que se desmarque queda pendiente en un paquete aparte. */
+function PackageSheet({
+  order,
+  quoting,
+  blocked,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  order: MoraOrder;
+  quoting: boolean;
+  blocked: boolean;
+  error: string;
+  onClose: () => void;
+  /** Lo que va en esta guía; también con todo marcado, para que el servidor note si cambió. */
+  onConfirm: (units: PackageSelection[]) => void;
+}) {
+  // Una fila por anillo, también cuando son dos de la misma línea.
+  const rows = packageRingUnits(order).flatMap(({ index, qty }) =>
+    Array.from({ length: qty }, (_, n) => ({ key: `${index}-${n}`, index, n, qty })),
+  );
+  const [off, setOff] = useState<string[]>([]);
+  const picked = rows.filter((row) => !off.includes(row.key));
+  const rest = rows.length - picked.length;
+  const local = isLocalDelivery(order);
+  const orphans = unattachedGuides(order);
+
+  function confirm() {
+    const units = new Map<number, number>();
+    for (const row of picked) units.set(row.index, (units.get(row.index) ?? 0) + 1);
+    onConfirm([...units].map(([index, qty]) => ({ index, qty })));
+  }
+
+  return (
+    <Sheet busy={quoting} onClose={onClose}>
+      <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">{order.orderNumber} · Anillos</p>
+      <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">¿Qué va en esta guía?</h2>
+      <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
+        {rows.length === 2 ? "Puedes enviar uno o ambos." : "Marca los que salen ahora."} Lo que desmarques queda
+        pendiente en Por despachar.
+      </p>
+      <UnattachedGuides order={order} />
+      {orphans.length ? (
+        <p className="order-error">Revísala antes: crear otra puede cobrarse dos veces.</p>
+      ) : null}
+      <ul className="mt-4 space-y-2">
+        {rows.map((row) => {
+          const checked = !off.includes(row.key);
+          return (
+            <li key={row.key}>
+              <label
+                className={`flex min-h-12 items-center gap-3 rounded-2xl border px-4 py-3 text-[14px] ${
+                  checked ? "border-[#1d1d1f] bg-[var(--admin-field)]" : "border-[var(--admin-line)] bg-white"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="size-5 shrink-0"
+                  checked={checked}
+                  disabled={quoting}
+                  onChange={() =>
+                    setOff((list) => (checked ? [...list, row.key] : list.filter((key) => key !== row.key)))
+                  }
+                />
+                <span className="min-w-0 flex-1">
+                  {commerceLineLabel({ ...order.items[row.index], qty: 1 })}
+                  {row.qty > 1 ? (
+                    <span className="block text-[12px] text-[var(--admin-muted)]">
+                      Unidad {row.n + 1} de {row.qty}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-[12px] text-[var(--admin-muted)]">{checked ? "Va ahora" : "Pendiente"}</span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 text-[12px] leading-5 text-[var(--admin-muted)]">
+        Accesorios y obsequios van en esta guía.
+        {local ? " Sale con un domiciliario de Mora." : " La guía se cobra al elegir la transportadora."}
+      </p>
+      {error ? <p className="order-error">{error}</p> : null}
+      <button
+        type="button"
+        disabled={blocked || picked.length === 0}
+        onClick={confirm}
+        className="admin-cta mt-5 h-11 w-full disabled:opacity-40"
+      >
+        <Spin on={quoting} />
+        {picked.length === 0
+          ? "Marca al menos un anillo"
+          : `${local ? "Seguir con" : "Cotizar"} ${
+              !rest
+                ? rows.length === 2
+                  ? "los 2 anillos"
+                  : "todos los anillos"
+                : `${picked.length} ${picked.length === 1 ? "anillo" : "anillos"}`
+            }`}
+      </button>
+      <button
+        type="button"
+        disabled={quoting}
+        onClick={onClose}
+        className="mt-2 h-10 w-full text-[13px] text-[var(--admin-muted)] disabled:opacity-40"
+      >
+        Cancelar
+      </button>
+    </Sheet>
+  );
+}
+
+/** Recordatorio, antes de cobrar la guía, de lo que sale y lo que queda. */
+function SplitSummary({ order, units }: { order: MoraOrder; units?: PackageSelection[] }) {
+  const summary = splitSummary(order, units);
+  if (!summary) return null;
+  return (
+    <div className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+      <p>
+        <span className="font-medium">Va en esta guía:</span> {summary.going.join(" · ")}
+      </p>
+      <p className="mt-1">
+        <span className="font-medium">Queda pendiente:</span> {summary.pending.join(" · ")}
+      </p>
+    </div>
+  );
+}
+
 function CarrierPicker({
   order,
   quote,
   creating,
   error,
   freight,
+  units,
   onClose,
   onConfirm,
 }: {
   order: MoraOrder;
   quote: GuideQuote;
   freight?: Freight;
+  units?: PackageSelection[];
   creating: boolean;
   error: string;
   onClose: () => void;
@@ -1692,6 +1979,7 @@ function CarrierPicker({
           ) : null}
           <p className="text-[var(--admin-muted)]">{order.customer.phone || "Sin teléfono"}</p>
         </section>
+        <SplitSummary order={order} units={units} />
         {error ? <p className="order-error">{error}</p> : null}
         <button
           type="button"
@@ -1718,7 +2006,7 @@ function CarrierPicker({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[#1d1d1f] sm:rounded-3xl sm:pb-5"
+        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[#1d1d1f] sm:rounded-3xl sm:pb-5"
         onClick={(event) => event.stopPropagation()}
       >
         <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
@@ -1731,6 +2019,8 @@ function CarrierPicker({
           {quote.sandbox ? " · ambiente demo, no cobra" : ""}
           {dropi ? " · con Dropi, se descuenta de tu cartera" : ""}
         </p>
+
+        <SplitSummary order={order} units={units} />
 
         <ul className="mt-4 space-y-2">
           {quote.options.map((option) => {
@@ -2282,6 +2572,23 @@ function RefundDialog({
             </p>
           ) : null}
 
+          {preview.splitCancelled?.length ? (
+            <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+              También se cancela el paquete aparte {preview.splitCancelled.join(", ")}.
+            </p>
+          ) : null}
+          {preview.splitShipped?.length ? (
+            <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-900">
+              {preview.splitShipped.join(", ")} ya salió y no se cancela. Ojo: «vuelve a la venta» repone también lo
+              que ya salió en ese paquete; desmárcalo si todavía no ha vuelto.
+            </p>
+          ) : null}
+          {preview.splitGuides?.length ? (
+            <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+              Anula a mano en Heka o Dropi: {preview.splitGuides.join(" · ")}.
+            </p>
+          ) : null}
+
           <section className="mt-4 rounded-2xl bg-[var(--admin-field)] p-4">
             <p className="text-[13px] font-medium">Inventario</p>
             {returned.length ? (
@@ -2581,6 +2888,8 @@ function OrderCard({
   // La del tramo más reciente: con medidor, `order.shipping` puede traer la del medidor.
   const latestGuide = orderGuides(order).at(-1);
   const notes = order.notes?.trim();
+  const box = boxContents(order);
+  const splitFrom = order.meta?.splitFrom;
   return (
     <li className="ventas-row">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2589,6 +2898,9 @@ function OrderCard({
               {addonOf ? `Añadidura de ${addonRootNumber(order, ordersById)}` : order.orderNumber}
             </p>
             {addonOf ? <p className="text-[11px] text-[var(--admin-muted)]">{order.orderNumber}</p> : null}
+            {splitFrom ? (
+              <p className="text-[12px] font-medium text-amber-800">Paquete aparte de {splitFrom.orderNumber}</p>
+            ) : null}
             <p className="mt-1 text-[14px]">
               {order.customer.firstName} {order.customer.lastName}
             </p>
@@ -2596,17 +2908,23 @@ function OrderCard({
               {order.shipping.ciudad || "Sin ciudad"} · {ORDER_CHANNEL_LABEL[order.channel]}
             </p>
             <span className="order-card-items">
-              {order.items.slice(0, CARD_ITEM_LINES).map((item, index) => (
+              {box.items.slice(0, CARD_ITEM_LINES).map((item, index) => (
                 <span key={`${item.key}-${index}`} className="order-card-item">
                   <span>{commerceLineLabel(item)}</span>
                   {item.bonus ? <span className="order-gift-tag">Obsequio</span> : null}
                 </span>
               ))}
-              {order.items.length > CARD_ITEM_LINES ? (
+              {box.items.length > CARD_ITEM_LINES ? (
                 <span className="order-card-item order-card-item-more">
-                  +{order.items.length - CARD_ITEM_LINES} más
+                  +{box.items.length - CARD_ITEM_LINES} más
                 </span>
               ) : null}
+              {(order.meta?.splitOut ?? []).map((part) => (
+                <span key={part.childId} className="order-card-item text-amber-800">
+                  Va aparte en {part.childNumber}: {splitUnitLabels(order, part.units).join(" · ")}
+                </span>
+              ))}
+              {box.error ? <span className="order-card-item text-amber-800">{box.error}</span> : null}
             </span>
             {(addons ?? []).map((child) => {
               const own = addonOwnNotes(child);
@@ -2636,12 +2954,12 @@ function OrderCard({
             <p className="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--admin-muted)]">
               {courtesyLabel(order) ? (
                 <span className={`order-courtesy-pill is-${courtesyKind(order)}`}>{courtesyLabel(order)}</span>
-              ) : (
+              ) : splitFrom ? null : (
                 <span>{PAYMENT_METHOD_LABEL[order.payment.method]}</span>
               )}
               {when ? (
                 <>
-                  <span>·</span>
+                  {splitFrom ? null : <span>·</span>}
                   <span>{when}</span>
                 </>
               ) : null}
@@ -2682,8 +3000,8 @@ function OrderCard({
             ) : null}
         </button>
           <div className="flex flex-col items-end gap-2">
-            <p className="text-[15px] font-medium">{formatMoney(order.totals.total)}</p>
-            <p className="text-[11px] text-[var(--admin-muted)]">{orderStatusLabel(order)}</p>
+            {splitFrom ? null : <p className="text-[15px] font-medium">{formatMoney(order.totals.total)}</p>}
+            <p className="text-[11px] text-[var(--admin-muted)]">{statusLabel(order)}</p>
             {canAlistar(order) && !order.alistar ? (
               <button
                 type="button"
@@ -3240,6 +3558,7 @@ function canOpenWarranty(order: MoraOrder) {
   return (
     order.status === "delivered" &&
     !courtesyLabel(order) &&
+    !order.meta?.splitFrom &&
     order.items.some((item) => !item.bonus && !isAccessoryLine(item))
   );
 }
@@ -3317,6 +3636,60 @@ function WarrantyCard({
           Garantía
         </button>
       ) : null}
+    </section>
+  );
+}
+
+/** Los dos lados de un envío repartido, con «Volver a juntar» mientras ninguno tenga guía ni haya salido. */
+function SplitCard({
+  order,
+  ordersById,
+  busy,
+  onRejoin,
+  onOpen,
+}: {
+  order: MoraOrder;
+  ordersById: Map<string, MoraOrder>;
+  busy: string;
+  onRejoin: (parent: MoraOrder, child: MoraOrder) => void;
+  onOpen: (id: string) => void;
+}) {
+  if (!isSplitPackage(order)) return null;
+  const from = order.meta?.splitFrom;
+  const parent = from ? ordersById.get(from.orderId) : order;
+  const rejoinButton = (child: MoraOrder | undefined) =>
+    parent && child && canRejoin(parent, child) ? (
+      <button type="button" disabled={Boolean(busy)} onClick={() => onRejoin(parent, child)} className="order-soft-btn mt-2">
+        Volver a juntar
+      </button>
+    ) : null;
+  return (
+    <section className="order-warranty mt-4 rounded-2xl bg-[var(--admin-field)] p-4 text-[13px]">
+      <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
+        {from ? "Paquete aparte" : "Paquetes aparte"}
+      </p>
+      {from ? (
+        <>
+          <button type="button" onClick={() => onOpen(from.orderId)} className="order-step-link mt-2">
+            Ver pedido original {from.orderNumber}
+          </button>
+          {rejoinButton(order)}
+        </>
+      ) : (
+        (order.meta?.splitOut ?? []).map((part) => {
+          const child = ordersById.get(part.childId);
+          return (
+            <div key={part.childId} className="mt-2">
+              <button type="button" onClick={() => onOpen(part.childId)} className="order-step-link">
+                {part.childNumber}
+                {child ? ` · ${statusLabel(child)}` : ""}
+              </button>
+              <p className="text-[12px]">{splitUnitLabels(order, part.units).join(" · ")}</p>
+              {rejoinButton(child)}
+            </div>
+          );
+        })
+      )}
     </section>
   );
 }
@@ -3480,6 +3853,7 @@ function OrderDrawer({
   onAddress,
   linkedNumber,
   linkedStatus,
+  onRejoin,
   onWarranty,
   onWarrantyReceived,
   onOpenOrder,
@@ -3523,6 +3897,7 @@ function OrderDrawer({
   /** Número de la venta o de la garantía enlazada, si ya está en la lista. */
   linkedNumber: string;
   linkedStatus: string;
+  onRejoin: (parent: MoraOrder, child: MoraOrder) => void;
   onWarranty: () => void;
   onWarrantyReceived: () => void;
   onOpenOrder: (id: string) => void;
@@ -3539,6 +3914,8 @@ function OrderDrawer({
     : null;
   const { steps, next } = orderJourney(order);
   const packageExtraRows = addonPackageItems(order.id, addons);
+  const splitFrom = order.meta?.splitFrom;
+  const box = boxContents(order);
   const camino = enCaminoTarget(order);
   const pendingSize =
     orderNeedsSize(order.items) && (order.status === "paid" || order.status === "sizer_transit");
@@ -3598,7 +3975,7 @@ function OrderDrawer({
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">
             {courtesyLabel(order) ? `${courtesyLabel(order)} · ` : ""}
-            {orderStatusLabel(order)}
+            {statusLabel(order)}
           </p>
           {carrier ? <CarrierTag label={carrier} /> : null}
         </div>
@@ -3606,6 +3983,9 @@ function OrderDrawer({
         <p className="mt-1 text-[13px] text-[var(--admin-muted)]">
           {ORDER_CHANNEL_LABEL[order.channel]} · {formatWhen(order.createdAt)}
         </p>
+        {splitFrom ? (
+          <p className="mt-1 text-[13px] font-medium text-amber-800">Paquete aparte de {splitFrom.orderNumber}</p>
+        ) : null}
 
         <section className="mt-6 rounded-2xl bg-[var(--admin-field)] p-4 text-[13px]">
           <p className="font-medium">
@@ -3628,6 +4008,14 @@ function OrderDrawer({
               Editar destino
             </button>
           ) : null}
+          {splitFrom && canRefund && order.status !== "delivered" && order.status !== "cancelled" ? (
+            <p className="mt-3 text-[12px] text-[var(--admin-muted)]">
+              Para cambiar el destino, cámbialo desde la venta original{" "}
+              <button type="button" onClick={() => onOpenOrder(splitFrom.orderId)} className="order-step-link">
+                {splitFrom.orderNumber}
+              </button>
+            </p>
+          ) : null}
         </section>
 
         <div className="mt-6 flex items-center justify-between gap-3">
@@ -3637,22 +4025,39 @@ function OrderDrawer({
               <svg aria-hidden viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M10.5 2.5l3 3L6 13H3v-3l7.5-7.5z" />
               </svg>
-              Editar venta
+              {isSplitPackage(order) ? "Añadir artículo" : "Editar venta"}
             </button>
           ) : null}
         </div>
         <ul className="mt-2 space-y-2 text-sm">
           {order.items.map((item, index) => (
             <li key={`${item.key}-${index}`} className="flex justify-between gap-3">
-              <span>{commerceLineLabel(item)}</span>
+              <span>
+                {commerceLineLabel(item)}
+                {(order.meta?.splitOut ?? []).flatMap((part) =>
+                  part.units
+                    .filter((unit) => unit.index === index)
+                    .map((unit) => (
+                      <span key={part.childId} className="block text-[12px] text-amber-800">
+                        {unit.qty < item.qty ? `${unit.qty} de ${item.qty} va` : "Va"} aparte en {part.childNumber}
+                      </span>
+                    )),
+                )}
+              </span>
               {item.bonus ? (
                 <span className="order-gift-tag">Obsequio</span>
-              ) : (
+              ) : splitFrom ? null : (
                 <span>{formatMoney(item.unitPrice * item.qty)}</span>
               )}
             </li>
           ))}
         </ul>
+        {box.error ? <p className="order-error">{box.error}</p> : null}
+        {splitFrom ? (
+          <p className="mt-2 text-[12px] text-[var(--admin-muted)]">
+            Sin cobro propio: la venta está en {splitFrom.orderNumber}.
+          </p>
+        ) : null}
         {order.totals.discount ? (
           <p className="mt-2 text-right text-[12px] text-[var(--admin-muted)]">
             Descuento{order.meta?.offerCode ? ` · ${order.meta.offerCode}` : ""} −
@@ -3665,14 +4070,18 @@ function OrderDrawer({
             {formatMoney(order.totals.shipping)}
           </p>
         ) : null}
-        <p className="mt-3 text-right text-lg font-medium">{formatMoney(order.totals.total)}</p>
-        <p className="mt-1 text-right text-[12px] text-[var(--admin-muted)]">
-          {PAYMENT_METHOD_LABEL[order.payment.method]}
-          {order.payment.boldPaymentType ?? order.payment.wompiPaymentType
-            ? ` · ${order.payment.boldPaymentType ?? order.payment.wompiPaymentType}`
-            : ""}
-          {order.payment.reference ? ` · ${order.payment.reference}` : ""}
-        </p>
+        {splitFrom ? null : (
+          <>
+            <p className="mt-3 text-right text-lg font-medium">{formatMoney(order.totals.total)}</p>
+            <p className="mt-1 text-right text-[12px] text-[var(--admin-muted)]">
+              {PAYMENT_METHOD_LABEL[order.payment.method]}
+              {order.payment.boldPaymentType ?? order.payment.wompiPaymentType
+                ? ` · ${order.payment.boldPaymentType ?? order.payment.wompiPaymentType}`
+                : ""}
+              {order.payment.reference ? ` · ${order.payment.reference}` : ""}
+            </p>
+          </>
+        )}
         {invoiceLine ? (
           <p className="mt-1 text-right text-[12px] text-[var(--admin-muted)]">{invoiceLine}</p>
         ) : null}
@@ -3690,6 +4099,17 @@ function OrderDrawer({
         ) : null}
 
         <GiftReceiptLinks key={order.id} orderId={order.id} rings={giftReceiptRings(order)} />
+
+        {(order.meta?.splitOut ?? [])
+          .filter((part) => ordersById.get(part.childId)?.status === "paid")
+          .map((part) => (
+            <p key={part.childId} className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+              Queda pendiente: {splitUnitLabels(order, part.units).join(" · ")} en{" "}
+              <button type="button" onClick={() => onOpenOrder(part.childId)} className="order-step-link">
+                {part.childNumber}
+              </button>
+            </p>
+          ))}
 
         {/* Qué sigue: una tarjeta, una acción. */}
         <section className={`order-next is-${next.tone}`}>
@@ -3845,6 +4265,14 @@ function OrderDrawer({
             </a>
           ) : null}
         </section>
+
+        <SplitCard
+          order={order}
+          ordersById={ordersById}
+          busy={busy}
+          onRejoin={onRejoin}
+          onOpen={onOpenOrder}
+        />
 
         <AddonCard order={order} addons={addons} ordersById={ordersById} onOpen={onOpenOrder} />
 
@@ -4004,7 +4432,14 @@ function OrderDrawer({
             Cancelar pedido
           </button>
         ) : cancelNeedsRefund(order) ? (
-          canRefund ? (
+          splitFrom ? (
+            <p className="mt-3 text-center text-[12px] text-[var(--admin-muted)]">
+              Para cancelar, hazlo desde la venta{" "}
+              <button type="button" onClick={() => onOpenOrder(splitFrom.orderId)} className="order-step-link">
+                {splitFrom.orderNumber}
+              </button>
+            </p>
+          ) : canRefund ? (
             <button
               type="button"
               disabled={Boolean(busy)}

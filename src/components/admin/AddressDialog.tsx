@@ -46,7 +46,7 @@ export function AddressDialog({
   addons: MoraOrder[];
   authorizedFetch: Fetcher;
   onClose: () => void;
-  onSaved: (order: MoraOrder, discarded: boolean) => void;
+  onSaved: (order: MoraOrder, discarded: boolean, warnings: string[]) => void;
   /** La venta cambió en el servidor: recargar la lista. */
   onStale: () => void;
 }) {
@@ -96,7 +96,7 @@ export function AddressDialog({
         method: "POST",
         body: JSON.stringify(body),
       });
-      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder; warnings?: string[] };
       if (!data.ok || !data.order) {
         if (res.status === 409) {
           // La venta cambió: hay que volver a confirmar.
@@ -105,7 +105,7 @@ export function AddressDialog({
         }
         throw new Error(data.error);
       }
-      onSaved(data.order, willDiscard);
+      onSaved(data.order, willDiscard, data.warnings ?? []);
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "No se pudo guardar el destino.");
       setBusy(false);

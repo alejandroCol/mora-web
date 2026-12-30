@@ -41,10 +41,30 @@ function orderRef(id: string) {
   return adminDb().collection(COLLECTIONS.orders).doc(id);
 }
 
+const SPLIT_CHILD_REFUND = (parentNumber: string) =>
+  `Es un paquete aparte: cancela desde la venta ${parentNumber}.`;
+
+/** Ya salió de Mora: no se cancela solo. */
+function packageShipped(order: MoraOrder) {
+  return order.status === "in_transit" || order.status === "delivered";
+}
+
+/** Guías (u órdenes) que habría que anular a mano. */
+function guidesToVoid(order: MoraOrder) {
+  const numbers = [order.shipping, order.shipments?.rings].map(
+    (leg) => leg?.trackingNumber?.trim() || leg?.dropiOrderId?.trim() || leg?.hekaGuideId?.trim() || "",
+  );
+  return [...new Set(numbers.filter(Boolean))];
+}
+
 export async function refundPreview(orderId: string): Promise<RefundPreview> {
   const order = await getOrder(orderId);
   if (!order) throw fail("Pedido no encontrado.", 404);
+  if (order.meta?.splitFrom) throw fail(SPLIT_CHILD_REFUND(order.meta.splitFrom.orderNumber));
   if (!cancelNeedsRefund(order)) throw fail("Este pedido no está pagado.");
+  const siblings = (await Promise.all((order.meta?.splitOut ?? []).map((part) => getOrder(part.childId)))).flatMap(
+    (child) => (child && child.status !== "cancelled" ? [child] : []),
+  );
   const config = await loadRingsConfig();
   const courtesy = isCourtesyOrder(order);
   const feeRate = courtesy ? 0 : (config.paymentFees[order.payment.method] ?? 0);
@@ -68,6 +88,9 @@ export async function refundPreview(orderId: string): Promise<RefundPreview> {
           ? [child.orderNumber]
           : [],
     ),
+    splitCancelled: siblings.filter((child) => !packageShipped(child)).map((child) => child.orderNumber),
+    splitShipped: siblings.filter(packageShipped).map((child) => child.orderNumber),
+    splitGuides: siblings.flatMap((child) => guidesToVoid(child).map((number) => `${child.orderNumber} · ${number}`)),
   };
 }
 
@@ -97,6 +120,7 @@ export async function cancelPaidOrder(input: {
     if (!snap.exists) throw fail("Pedido no encontrado.", 404);
     const current = serializeOrder(snap.id, snap.data()!);
     if (current.status === "cancelled") throw fail("Ese pedido ya estaba cancelado.");
+    if (current.meta?.splitFrom) throw fail(SPLIT_CHILD_REFUND(current.meta.splitFrom.orderNumber));
     if (!cancelNeedsRefund(current)) throw fail("Este pedido no está pagado.");
     if (invoiceInFlight(current)) {
       throw fail("La factura se está emitiendo. Espera dos minutos y vuelve a intentarlo.");
@@ -114,7 +138,16 @@ export async function cancelPaidOrder(input: {
         ? [child]
         : [];
     });
+    // Paquetes aparte: los que no han salido se cancelan con este.
+    const siblingSnaps = await Promise.all(
+      (current.meta?.splitOut ?? []).map((part) => tx.get(orderRef(part.childId))),
+    );
+    const siblings = siblingSnaps.flatMap((doc) => (doc.exists ? [serializeOrder(doc.id, doc.data()!)] : []));
     const now = Date.now();
+    if ([current, ...siblings].some((row) => (row.guideLock?.until ?? 0) > now)) {
+      throw fail("Se está creando la guía de esta venta. Espera un momento y vuelve a intentar.");
+    }
+    const alive = siblings.filter((child) => child.status !== "cancelled");
     const courtesy = isCourtesyOrder(current);
     const refund: OrderRefund = {
       at: now,
@@ -138,6 +171,12 @@ export async function cancelPaidOrder(input: {
             current.status === "in_transit" ? "ya va en esa caja, no la reenvíes" : "revisa su envío"
           }`
         : "",
+      ...alive.map((child) => {
+        const guides = guidesToVoid(child).join(", ");
+        return packageShipped(child)
+          ? `paquete aparte ${child.orderNumber} ya salió: no se cancela`
+          : `paquete aparte ${child.orderNumber} cancelado${guides ? `, anula la guía ${guides}` : ""}`;
+      }),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -178,6 +217,25 @@ export async function cancelPaidOrder(input: {
             note: `${current.orderNumber} se canceló: esta venta queda independiente, ${
               child.status === "in_transit" ? "ya va en esa caja: no la reenvíes" : "revisa su envío"
             }`,
+          },
+        ],
+      });
+    }
+    for (const child of alive) {
+      if (packageShipped(child)) continue;
+      const guides = guidesToVoid(child).join(", ");
+      // Sin reembolso ni inventario propios: van en la venta original.
+      tx.update(orderRef(child.id), {
+        status: "cancelled",
+        cancelledAt: now,
+        updatedAt: now,
+        timeline: [
+          ...child.timeline,
+          {
+            status: "cancelled",
+            at: now,
+            by: input.actor.uid,
+            note: `${current.orderNumber} se canceló${guides ? `: anula la guía ${guides}` : ""}`,
           },
         ],
       });

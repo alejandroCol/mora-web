@@ -123,6 +123,9 @@ export function addressStamp(order: MoraOrder) {
 export function addressChangeBlocker(order: Pick<MoraOrder, "status" | "meta">): string | null {
   if (order.status === "cancelled") return "Ese pedido está cancelado.";
   if (order.status === "delivered") return "Ese pedido ya se entregó.";
+  if (order.meta?.splitFrom) {
+    return `Es un paquete aparte: cámbialo desde la venta original ${order.meta.splitFrom.orderNumber}.`;
+  }
   if (ridesWithParent(order)) {
     return `Va con el envío de ${order.meta?.addonOf?.orderNumber}: cambia el destino en esa venta.`;
   }

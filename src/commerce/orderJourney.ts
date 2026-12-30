@@ -1,6 +1,6 @@
 import { formatMoney } from "@/lib/catalog";
 import { ridesWithParent } from "./addonSale";
-import { isCourtesyOrder } from "./courtesy";
+import { courtesyKind } from "./courtesy";
 import type { MoraOrder, PaymentMethod, ShipmentLeg } from "./types";
 import { orderHasSizer, orderNeedsSize } from "./sizing";
 import {
@@ -120,7 +120,7 @@ export function orderJourney(order: MoraOrder): OrderJourney {
       ? "Pago"
       : !paid
         ? "Esperando el pago"
-        : isCourtesyOrder(order)
+        : courtesyKind(order) || order.meta?.splitFrom
           ? "Pedido confirmado"
           : "Pago recibido",
     state: paid ? "done" : "current",

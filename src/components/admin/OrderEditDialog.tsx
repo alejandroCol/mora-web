@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ridesWithParent } from "@/commerce/addonSale";
 import { isCourtesyOrder } from "@/commerce/courtesy";
+import { isSplitPackage } from "@/commerce/splitPackage";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
 import { COMBO_PRODUCT, comboLineKey } from "@/lib/combo";
 import {
@@ -121,6 +122,8 @@ export function OrderEditDialog({
   const [flowTarget, setFlowTarget] = useState<ShipFlowRequest["target"] | null>(null);
   const [flowSizes, setFlowSizes] = useState<Record<number, number>>({});
   const [flowTracking, setFlowTracking] = useState("");
+  /** Envío repartido en dos paquetes: el servidor no cambia piezas ni envío; solo se añaden artículos. */
+  const split = isSplitPackage(order);
 
   useEffect(() => {
     let alive = true;
@@ -372,11 +375,11 @@ export function OrderEditDialog({
   }
 
   return (
-    <div className="sale-backdrop" role="dialog" aria-modal="true" aria-label={`Editar venta ${order.orderNumber}`}>
+    <div className="sale-backdrop" role="dialog" aria-modal="true" aria-label={`${split ? "Añadir artículo a" : "Editar venta"} ${order.orderNumber}`}>
       <div className="sale-sheet">
         <header className="sale-head">
           <div>
-            <p className="oe-kicker">Editar venta</p>
+            <p className="oe-kicker">{split ? "Añadir artículo" : "Editar venta"}</p>
             <h2>{order.orderNumber}</h2>
           </div>
           <button type="button" onClick={onClose} disabled={busy || addonBusy} className="sale-close">
@@ -394,180 +397,191 @@ export function OrderEditDialog({
             </p>
           ) : null}
 
-          <section className="sale-step">
-            <h3>
-              <span aria-hidden>1</span>
-              Piezas de la venta
-            </h3>
-            <p className="sale-hint">
-              Al cambiar una pieza, la nueva sale del inventario y la anterior vuelve. El precio cobrado no cambia.
+          {split ? (
+            <p className="sale-note">
+              Este pedido se repartió en dos paquetes: no se cambian piezas, obsequios ni el envío. Si ninguno tiene
+              guía, vuelve a juntarlos desde la venta.
             </p>
-            <ul className="oe-items">
-              {order.items.map((item, index) => {
-                const swap = swaps[index];
-                const gone = removing.includes(index);
-                return (
-                  <li key={`${item.key}-${index}`} className={`oe-item ${swap ? "is-changed" : ""} ${gone ? "is-gone" : ""}`}>
-                    <div className="oe-item-row">
-                      <span className="sale-dot" style={{ background: lineSwatch(item) }} aria-hidden />
-                      <span className="oe-item-name">
-                        <span className={swap ? "oe-old" : ""}>{commerceLineLabel(item)}</span>
-                        {swap ? (
-                          <span className="oe-new">
-                            <span aria-hidden>→</span> {commerceLineLabel({ ...swap, qty: item.qty })}
-                          </span>
-                        ) : null}
-                        <small>
-                          {item.bonus ? (
-                            <span className="oe-gift-tag">Obsequio</span>
-                          ) : (
-                            formatMoney(item.unitPrice * item.qty)
-                          )}
-                          {gone ? " · vuelve al inventario" : swap ? " · se cambia al guardar" : ""}
-                        </small>
-                      </span>
-                      <span className="oe-item-actions">
-                        {swap || gone ? (
-                          <button
-                            type="button"
-                            className="oe-link"
-                            onClick={() => {
-                              setSwaps((current) => {
-                                const rest = { ...current };
-                                delete rest[index];
-                                return rest;
-                              });
-                              setRemoving((list) => list.filter((value) => value !== index));
-                            }}
-                          >
-                            Deshacer
-                          </button>
-                        ) : (
-                          <>
+          ) : null}
+
+          {split ? null : (
+            <section className="sale-step">
+              <h3>
+                <span aria-hidden>1</span>
+                Piezas de la venta
+              </h3>
+              <p className="sale-hint">
+                Al cambiar una pieza, la nueva sale del inventario y la anterior vuelve. El precio cobrado no cambia.
+              </p>
+              <ul className="oe-items">
+                {order.items.map((item, index) => {
+                  const swap = swaps[index];
+                  const gone = removing.includes(index);
+                  return (
+                    <li key={`${item.key}-${index}`} className={`oe-item ${swap ? "is-changed" : ""} ${gone ? "is-gone" : ""}`}>
+                      <div className="oe-item-row">
+                        <span className="sale-dot" style={{ background: lineSwatch(item) }} aria-hidden />
+                        <span className="oe-item-name">
+                          <span className={swap ? "oe-old" : ""}>{commerceLineLabel(item)}</span>
+                          {swap ? (
+                            <span className="oe-new">
+                              <span aria-hidden>→</span> {commerceLineLabel({ ...swap, qty: item.qty })}
+                            </span>
+                          ) : null}
+                          <small>
+                            {item.bonus ? (
+                              <span className="oe-gift-tag">Obsequio</span>
+                            ) : (
+                              formatMoney(item.unitPrice * item.qty)
+                            )}
+                            {gone ? " · vuelve al inventario" : swap ? " · se cambia al guardar" : ""}
+                          </small>
+                        </span>
+                        <span className="oe-item-actions">
+                          {swap || gone ? (
                             <button
                               type="button"
                               className="oe-link"
-                              aria-expanded={picking === index}
-                              onClick={() => setPicking(picking === index ? null : index)}
+                              onClick={() => {
+                                setSwaps((current) => {
+                                  const rest = { ...current };
+                                  delete rest[index];
+                                  return rest;
+                                });
+                                setRemoving((list) => list.filter((value) => value !== index));
+                              }}
                             >
-                              Cambiar
+                              Deshacer
                             </button>
-                            {canSwapToSizer(order, item) ? (
+                          ) : (
+                            <>
                               <button
                                 type="button"
                                 className="oe-link"
-                                onClick={() => swapPiece(index, sizerLine(item))}
+                                aria-expanded={picking === index}
+                                onClick={() => setPicking(picking === index ? null : index)}
                               >
-                                Cambiar talla por medidor
+                                Cambiar
                               </button>
-                            ) : null}
-                            {item.bonus ? (
-                              <button
-                                type="button"
-                                className="oe-link is-danger"
-                                onClick={() => {
-                                  setRemoving((list) => [...list, index]);
-                                  if (picking === index) setPicking(null);
-                                }}
-                              >
-                                Quitar
-                              </button>
-                            ) : null}
-                          </>
-                        )}
-                      </span>
-                    </div>
-                    {picking === index && !swap ? (
-                      <PiecePicker
-                        initial={item}
-                        allowPending={isSizePending(item) || canSwapToSizer(order, item)}
-                        stockReady={Boolean(stock)}
-                        left={left}
-                        actionLabel={(line) => `Cambiar por ${commerceLineLabel({ ...line, qty: 1 })}`}
-                        current={item}
-                        need={item.qty}
-                        onPick={(line) => swapPiece(index, line)}
-                      />
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-            {swapsToSizer ? (
-              <p className="sale-note oe-ship-warn" role="status">
-                Primero se envía el medidor y la talla queda pendiente: el pedido la pedirá como en una compra con
-                medidor. Lo que se cambia vuelve al inventario y el precio no cambia.
-                {ringUnits > 1 ? " Todo el pedido espera esa talla." : ""}
-                {order.alistar || order.enCurso ? " Se quitan Alistado y Sigue en curso." : ""}
-              </p>
-            ) : null}
-            {swapVoidsGuide ? (
-              <p className="sale-note oe-ship-warn" role="status">
-                Con esta talla, {voidSizerGuideAdvice(order)}.
-              </p>
-            ) : null}
-          </section>
-
-          <section className="sale-step">
-            <h3>
-              <span aria-hidden>2</span>
-              Obsequios
-            </h3>
-            <p className="sale-hint">
-              Un case, un Combo Regalo o lo que quieras regalar. Va en el paquete, sale del inventario y no suma al total.
-            </p>
-            {bonus.length > 0 ? (
-              <ul className="sale-lines">
-                {bonus.map((line) => {
-                  const more = left(skuOf(line));
-                  return (
-                    <li key={line.key}>
-                      <span className="sale-dot" style={{ background: lineSwatch(line) }} aria-hidden />
-                      <span className="sale-line-name">
-                        {commerceLineLabel({ ...line, qty: 1 })}
-                        <small>
-                          <span className="oe-gift-tag">Obsequio</span> · valor {formatMoney(lineUnitPrice(line) * line.qty)}
-                        </small>
-                      </span>
-                      <span className="sale-qty">
-                        <button type="button" onClick={() => bonusQty(line.key, -1)} aria-label="Quitar uno">
-                          −
-                        </button>
-                        <output>{line.qty}</output>
-                        <button
-                          type="button"
-                          onClick={() => bonusQty(line.key, 1)}
-                          disabled={more < 1 || line.qty >= BONUS_MAX_PER_LINE}
-                          aria-label="Añadir uno"
-                        >
-                          +
-                        </button>
-                      </span>
+                              {canSwapToSizer(order, item) ? (
+                                <button
+                                  type="button"
+                                  className="oe-link"
+                                  onClick={() => swapPiece(index, sizerLine(item))}
+                                >
+                                  Cambiar talla por medidor
+                                </button>
+                              ) : null}
+                              {item.bonus ? (
+                                <button
+                                  type="button"
+                                  className="oe-link is-danger"
+                                  onClick={() => {
+                                    setRemoving((list) => [...list, index]);
+                                    if (picking === index) setPicking(null);
+                                  }}
+                                >
+                                  Quitar
+                                </button>
+                              ) : null}
+                            </>
+                          )}
+                        </span>
+                      </div>
+                      {picking === index && !swap ? (
+                        <PiecePicker
+                          initial={item}
+                          allowPending={isSizePending(item) || canSwapToSizer(order, item)}
+                          stockReady={Boolean(stock)}
+                          left={left}
+                          actionLabel={(line) => `Cambiar por ${commerceLineLabel({ ...line, qty: 1 })}`}
+                          current={item}
+                          need={item.qty}
+                          onPick={(line) => swapPiece(index, line)}
+                        />
+                      ) : null}
                     </li>
                   );
                 })}
               </ul>
-            ) : null}
-            {picking === "bonus" ? (
-              <PiecePicker
-                initialProduct="case"
-                stockReady={Boolean(stock)}
-                left={left}
-                actionLabel={(line) => `Añadir obsequio · ${commerceLineLabel({ ...line, qty: 1 })}`}
-                need={1}
-                onPick={(line) => {
-                  addBonus(line);
-                  setPicking(null);
-                }}
-              />
-            ) : (
-              <button type="button" className="sale-add" onClick={() => setPicking("bonus")}>
-                + Añadir obsequio
-              </button>
-            )}
-          </section>
+              {swapsToSizer ? (
+                <p className="sale-note oe-ship-warn" role="status">
+                  Primero se envía el medidor y la talla queda pendiente: el pedido la pedirá como en una compra con
+                  medidor. Lo que se cambia vuelve al inventario y el precio no cambia.
+                  {ringUnits > 1 ? " Todo el pedido espera esa talla." : ""}
+                  {order.alistar || order.enCurso ? " Se quitan Alistado y Sigue en curso." : ""}
+                </p>
+              ) : null}
+              {swapVoidsGuide ? (
+                <p className="sale-note oe-ship-warn" role="status">
+                  Con esta talla, {voidSizerGuideAdvice(order)}.
+                </p>
+              ) : null}
+            </section>
+          )}
 
-          {!swapsToSizer && (canSizerFlow || canRingsFlow) ? (
+          {split ? null : (
+            <section className="sale-step">
+              <h3>
+                <span aria-hidden>2</span>
+                Obsequios
+              </h3>
+              <p className="sale-hint">
+                Un case, un Combo Regalo o lo que quieras regalar. Va en el paquete, sale del inventario y no suma al total.
+              </p>
+              {bonus.length > 0 ? (
+                <ul className="sale-lines">
+                  {bonus.map((line) => {
+                    const more = left(skuOf(line));
+                    return (
+                      <li key={line.key}>
+                        <span className="sale-dot" style={{ background: lineSwatch(line) }} aria-hidden />
+                        <span className="sale-line-name">
+                          {commerceLineLabel({ ...line, qty: 1 })}
+                          <small>
+                            <span className="oe-gift-tag">Obsequio</span> · valor {formatMoney(lineUnitPrice(line) * line.qty)}
+                          </small>
+                        </span>
+                        <span className="sale-qty">
+                          <button type="button" onClick={() => bonusQty(line.key, -1)} aria-label="Quitar uno">
+                            −
+                          </button>
+                          <output>{line.qty}</output>
+                          <button
+                            type="button"
+                            onClick={() => bonusQty(line.key, 1)}
+                            disabled={more < 1 || line.qty >= BONUS_MAX_PER_LINE}
+                            aria-label="Añadir uno"
+                          >
+                            +
+                          </button>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+              {picking === "bonus" ? (
+                <PiecePicker
+                  initialProduct="case"
+                  stockReady={Boolean(stock)}
+                  left={left}
+                  actionLabel={(line) => `Añadir obsequio · ${commerceLineLabel({ ...line, qty: 1 })}`}
+                  need={1}
+                  onPick={(line) => {
+                    addBonus(line);
+                    setPicking(null);
+                  }}
+                />
+              ) : (
+                <button type="button" className="sale-add" onClick={() => setPicking("bonus")}>
+                  + Añadir obsequio
+                </button>
+              )}
+            </section>
+          )}
+
+          {!split && !swapsToSizer && (canSizerFlow || canRingsFlow) ? (
             <section className="sale-step">
               <h3>
                 <span aria-hidden>3</span>
@@ -747,49 +761,51 @@ export function OrderEditDialog({
           ) : null}
         </div>
 
-        <footer className="sale-foot">
-          <dl className="sale-totals">
-            <div>
-              <dt>Sale del inventario</dt>
-              <dd>{outCount}</dd>
-            </div>
-            <div>
-              <dt>Vuelve al inventario</dt>
-              <dd>{backCount}</dd>
-            </div>
-            <div>
-              <dt>Total cobrado</dt>
-              <dd>{formatMoney(order.totals.total)}</dd>
-            </div>
-          </dl>
-          {bonusValue > 0 ? (
-            <p className="oe-foot-note">Obsequios por {formatMoney(bonusValue)} en valor comercial, sin cobro.</p>
-          ) : null}
-          {error ? (
-            <p className="sale-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <button
-            type="button"
-            disabled={busy || addonBusy || addonDirty || changes === 0 || !stock || !flowReady}
-            onClick={() => void save()}
-            className="admin-cta sale-cta"
-          >
-            {busy ? <span className="btn-spin" aria-hidden /> : null}
-            {busy
-              ? "Guardando…"
-              : changes === 0
-                ? "Sin cambios"
-                : !flowReady
-                  ? flowUnsized.some(({ index }) => !(flowSizes[index] > 0))
-                    ? "Falta la talla"
-                    : "Falta la guía"
-                  : addonDirty
-                    ? "Termina o descarta el artículo"
-                    : "Guardar cambios"}
-          </button>
-        </footer>
+        {split ? null : (
+          <footer className="sale-foot">
+            <dl className="sale-totals">
+              <div>
+                <dt>Sale del inventario</dt>
+                <dd>{outCount}</dd>
+              </div>
+              <div>
+                <dt>Vuelve al inventario</dt>
+                <dd>{backCount}</dd>
+              </div>
+              <div>
+                <dt>Total cobrado</dt>
+                <dd>{formatMoney(order.totals.total)}</dd>
+              </div>
+            </dl>
+            {bonusValue > 0 ? (
+              <p className="oe-foot-note">Obsequios por {formatMoney(bonusValue)} en valor comercial, sin cobro.</p>
+            ) : null}
+            {error ? (
+              <p className="sale-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              disabled={busy || addonBusy || addonDirty || changes === 0 || !stock || !flowReady}
+              onClick={() => void save()}
+              className="admin-cta sale-cta"
+            >
+              {busy ? <span className="btn-spin" aria-hidden /> : null}
+              {busy
+                ? "Guardando…"
+                : changes === 0
+                  ? "Sin cambios"
+                  : !flowReady
+                    ? flowUnsized.some(({ index }) => !(flowSizes[index] > 0))
+                      ? "Falta la talla"
+                      : "Falta la guía"
+                    : addonDirty
+                      ? "Termina o descarta el artículo"
+                      : "Guardar cambios"}
+            </button>
+          </footer>
+        )}
       </div>
     </div>
   );

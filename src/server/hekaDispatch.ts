@@ -3,6 +3,7 @@ import { codigoDaneEnviaCiudad } from "@/lib/colombiaGeo";
 import type { MoraOrder, ShipmentKind } from "@/commerce/types";
 import { orderNeedsSize } from "@/commerce/sizing";
 import { guideKindFor } from "@/commerce/shipments";
+import { declaredGoodsCop, packageItems, projectPackage } from "@/commerce/splitPackage";
 import {
   createHekaGuide,
   hekaGuideConfigured,
@@ -35,7 +36,7 @@ function phoneDigits(raw: string) {
 }
 
 function packageOf(order: MoraOrder, settings: Awaited<ReturnType<typeof loadCommerceSettings>>) {
-  const piezas = Math.max(1, order.items.reduce((sum, item) => sum + item.qty, 0));
+  const piezas = Math.max(1, packageItems(order).reduce((sum, item) => sum + item.qty, 0));
   return {
     weightKg: Math.min(30, Math.max(0.1, settings.package.pesoKg * piezas)),
     heightCm: Math.min(80, Math.round(settings.package.altoCm + Math.max(0, piezas - 1) * 2)),
@@ -96,7 +97,7 @@ async function quoteGuide(order: MoraOrder, kind: ShipmentKind) {
   const pack = packageOf(order, settings);
   // Las piezas añadidas que van en la caja de los anillos también se declaran.
   const extrasCop = kind === "rings" ? addonDeclaredCop(await packageExtras(order)) : 0;
-  const declared = kind === "sizer" ? 25000 : Math.max(25000, Math.round(order.totals.subtotal + extrasCop));
+  const declared = kind === "sizer" ? 25000 : Math.max(25000, Math.round(declaredGoodsCop(order) + extrasCop));
   const opciones = await quoteHeka({
     originDepartamento: warehouse.departamento || settings.origin.departamento,
     originCiudad: warehouse.city || settings.origin.ciudad,
@@ -120,10 +121,11 @@ async function requireHeka() {
 }
 
 /** Lo que el super admin ve antes de crear la guía: transportadoras, precio y días. */
-export async function quoteOrderWithHeka(orderId: string) {
+export async function quoteOrderWithHeka(orderId: string, opts: { units?: unknown } = {}) {
   await requireHeka();
-  const order = await getOrder(orderId);
-  if (!order) throw new Error("Pedido no encontrado.");
+  const current = await getOrder(orderId);
+  if (!current) throw new Error("Pedido no encontrado.");
+  const order = opts.units === undefined ? current : projectPackage(current, opts.units);
   const { kind } = guideTarget(order);
   const quote = await quoteGuide(order, kind);
   if (!quote.opciones.length) throw new Error("Heka no tiene cobertura para esa ciudad.");
@@ -139,7 +141,7 @@ export async function quoteOrderWithHeka(orderId: string) {
 export async function dispatchOrderWithHeka(
   orderId: string,
   by: string,
-  choice: { carrier?: string; pickup?: boolean; freight?: "mora" | "customer" } = {},
+  choice: { carrier?: string; pickup?: boolean; freight?: "mora" | "customer"; onProviderCall?: () => void } = {},
 ) {
   await requireHeka();
   const order = await getOrder(orderId);
@@ -170,10 +172,11 @@ export async function dispatchOrderWithHeka(
     }
 
     const added = kind === "rings" ? await packageExtras(order) : [];
-    const extra = [...order.items, ...added.map((row) => row.item)]
+    const extra = [...packageItems(order), ...added.map((row) => row.item)]
       .map((item) => `${item.finishTitle}${item.size ? ` talla ${item.size}` : ""}`)
       .join(", ");
     const email = order.customer.email.trim();
+    choice.onProviderCall?.();
     const guide = await createHekaGuide({
       type: 1,
       city_origin: originDane,

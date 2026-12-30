@@ -16,12 +16,16 @@ import {
 import { courtesyKind } from "@/commerce/courtesy";
 import { guideKindFor } from "@/commerce/shipments";
 import { getOrder, withGuideLock } from "@/server/orders";
+import { rejoinOrderPackage, splitOrderPackage } from "@/server/splitPackage";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
  * Guías de una venta. Cali y Jamundí salen con rótulo de Mora y domiciliario; el resto, medidor y
  * anillos por Dropi si hay token y si no por Heka. El anillo de una garantía siempre va por Heka.
+ *
+ * `units` (`[{ index, qty }]`, anillos que van en esta guía) al cotizar solo proyecta; al crear,
+ * lo que quede por fuera pasa a un paquete aparte (`child` en la respuesta).
  */
 export async function POST(request: Request, ctx: Ctx) {
   try {
@@ -32,6 +36,7 @@ export async function POST(request: Request, ctx: Ctx) {
       carrier?: string;
       pickup?: boolean;
       freight?: string;
+      units?: unknown;
     };
     const run = async () => {
       const current = await getOrder(id);
@@ -48,9 +53,41 @@ export async function POST(request: Request, ctx: Ctx) {
         return Response.json({ ok: true, order });
       }
 
+      const units = body.units;
+      /** Separa el paquete (si toca) y crea la guía; si falla antes de llamar a nadie, se deshace. */
+      const create = async (dispatch: (onProviderCall: () => void) => Promise<unknown>) => {
+        const child = units === undefined ? null : await splitOrderPackage(id, units, staff.uid);
+        let providerCalled = false;
+        try {
+          const order = await dispatch(() => {
+            providerCalled = true;
+          });
+          return Response.json({ ok: true, order, ...(child ? { child } : {}) });
+        } catch (error) {
+          if (!child) throw error;
+          if (!providerCalled) {
+            const undone = await rejoinOrderPackage({ childId: child.id, by: staff.uid, auto: true }).then(
+              () => true,
+              (failure) => {
+                console.error("[paquete aparte] no se pudo deshacer", child.id, failure);
+                return false;
+              },
+            );
+            if (undone) throw error;
+          }
+          const message = error instanceof Error ? error.message : "No se pudo crear la guía.";
+          throw Object.assign(
+            new Error(`${message} El paquete aparte ${child.orderNumber} quedó separado: actualiza y revisa.`),
+            { status: (error as { status?: number }).status },
+          );
+        }
+      };
+
       if (orderGuideGoesLocal(current)) {
-        if (body.action === "quote") return Response.json({ ok: true, quote: await quoteOrderLocal(id) });
-        return Response.json({ ok: true, order: await dispatchOrderLocal(id, staff.uid) });
+        if (body.action === "quote") {
+          return Response.json({ ok: true, quote: await quoteOrderLocal(id, { units }) });
+        }
+        return await create((onProviderCall) => dispatchOrderLocal(id, staff.uid, { onProviderCall }));
       }
 
       // El medidor de una garantía va como el de una venta (Dropi si hay token); su anillo, siempre por
@@ -62,18 +99,20 @@ export async function POST(request: Request, ctx: Ctx) {
         !(courtesyKind(current) === "warranty" && guideKindFor(current) === "rings");
       if (body.action === "quote") {
         const quote = dropi
-          ? await quoteOrderWithDropi(id, { freight })
-          : { ...(await quoteOrderWithHeka(id)), provider: "heka" as const };
+          ? await quoteOrderWithDropi(id, { freight, units })
+          : { ...(await quoteOrderWithHeka(id, { units })), provider: "heka" as const };
         return Response.json({ ok: true, quote });
       }
-      const order = dropi
-        ? await dispatchOrderWithDropi(id, staff.uid, { carrier, freight })
-        : await dispatchOrderWithHeka(id, staff.uid, {
-            carrier,
-            pickup: typeof body.pickup === "boolean" ? body.pickup : undefined,
-            freight,
-          });
-      return Response.json({ ok: true, order });
+      return await create((onProviderCall) =>
+        dropi
+          ? dispatchOrderWithDropi(id, staff.uid, { carrier, freight, onProviderCall })
+          : dispatchOrderWithHeka(id, staff.uid, {
+              carrier,
+              pickup: typeof body.pickup === "boolean" ? body.pickup : undefined,
+              freight,
+              onProviderCall,
+            }),
+      );
     };
     // Crear guía reserva la venta; el pedido se lee ya con la reserva puesta.
     const creating = body.action !== "quote" && body.action !== "refresh";

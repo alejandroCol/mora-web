@@ -2,6 +2,7 @@ import { addonDeclaredCop } from "@/commerce/addonSale";
 import { isAccessoryLine } from "@/commerce/lines";
 import { trackedKind } from "@/commerce/shipments";
 import { orderHasSizer } from "@/commerce/sizing";
+import { declaredGoodsCop, packageItems, projectPackage } from "@/commerce/splitPackage";
 import type { MoraOrder } from "@/commerce/types";
 import {
   createDropiOrder,
@@ -48,7 +49,7 @@ function requireDropi() {
 }
 
 function ringPieces(order: MoraOrder) {
-  const rings = order.items
+  const rings = packageItems(order)
     .filter((item) => !isAccessoryLine(item))
     .reduce((sum, item) => sum + Math.max(1, Math.round(item.qty)), 0);
   return Math.max(1, rings);
@@ -72,14 +73,18 @@ async function declaredValue(order: MoraOrder, kind: "sizer" | "rings") {
   if (kind === "sizer") return 25000;
   // Las piezas añadidas que van en la caja de los anillos también se declaran.
   const extrasCop = addonDeclaredCop(await packageExtras(order));
-  return Math.max(25000, Math.round(order.totals.subtotal + extrasCop));
+  return Math.max(25000, Math.round(declaredGoodsCop(order) + extrasCop));
 }
 
 /** Lo que el super admin ve antes de crear la guía: transportadoras y flete de Dropi. */
-export async function quoteOrderWithDropi(orderId: string, opts: { freight?: "mora" | "customer" } = {}) {
+export async function quoteOrderWithDropi(
+  orderId: string,
+  opts: { freight?: "mora" | "customer"; units?: unknown } = {},
+) {
   requireDropi();
-  const order = await getOrder(orderId);
-  if (!order) throw new Error("Pedido no encontrado.");
+  const current = await getOrder(orderId);
+  if (!current) throw new Error("Pedido no encontrado.");
+  const order = opts.units === undefined ? current : projectPackage(current, opts.units);
   const { kind, destinationDane } = guideTarget(order);
   const options = await quoteDropi({
     destinationDane,
@@ -109,7 +114,7 @@ export async function quoteOrderWithDropi(orderId: string, opts: { freight?: "mo
 export async function dispatchOrderWithDropi(
   orderId: string,
   by: string,
-  choice: { carrier?: string; freight?: "mora" | "customer" } = {},
+  choice: { carrier?: string; freight?: "mora" | "customer"; onProviderCall?: () => void } = {},
 ) {
   requireDropi();
   const order = await getOrder(orderId);
@@ -153,12 +158,13 @@ export async function dispatchOrderWithDropi(
       : Math.max(1, Math.ceil(Math.max(declared, floor) / pieces));
     const detail = isSizer
       ? "Medidor de tallas"
-      : [...order.items, ...(await packageExtras(order)).map((row) => row.item)]
+      : [...packageItems(order), ...(await packageExtras(order)).map((row) => row.item)]
           .map((item) => `${item.finishTitle}${item.size ? ` talla ${item.size}` : ""}`)
           .join(", ");
     const email = order.customer.email.trim();
     const referencia = order.shipping.referencia?.trim();
 
+    choice.onProviderCall?.();
     const created = await createDropiOrder({
       calculate_costs_and_shiping: true,
       state: place.state,

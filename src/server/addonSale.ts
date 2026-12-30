@@ -63,6 +63,9 @@ function cleanLines(body: AddonSaleRequest): CartLine[] {
 function assertParent(parent: MoraOrder, withShipment: boolean, packageNotShipped: boolean) {
   const blocker = orderEditBlocker(parent);
   if (blocker) fail(blocker, 409);
+  if (parent.meta?.splitFrom) {
+    fail(`Es un paquete aparte: añade el artículo en ${parent.meta.splitFrom.orderNumber}.`, 409);
+  }
   if (isCourtesyOrder(parent)) fail("No se añaden artículos cobrados a un regalo o una garantía.", 409);
   if (withShipment && !canShipWithParent(parent)) {
     fail("Ese envío ya salió. Elige «Envío aparte».", 409);

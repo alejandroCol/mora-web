@@ -20,7 +20,7 @@ registerHooks({
 });
 
 // @ts-expect-error node:test carga el .ts directo; tsc no admite esa extensión
-const { addressStamp, planAddressChange } = await import("./addressChange.ts");
+const { addressChangeBlocker, addressStamp, planAddressChange } = await import("./addressChange.ts");
 
 const ring = { key: "r", sku: "r", modelId: "aero", finishId: "x", size: 8, sizing: "self", qty: 1 };
 const kitRing = { ...ring, sizing: "kit" };
@@ -146,4 +146,11 @@ test("entregado, cancelado y venta que va con otra no se editan", () => {
 
 test("la marca cambia cuando cambia la guía", () => {
   assert.notEqual(addressStamp(order()), addressStamp(order({ shipments: { rings: heka } })));
+});
+
+test("el destino de un paquete aparte se cambia desde la venta original", () => {
+  assert.match(
+    addressChangeBlocker({ status: "paid", meta: { splitFrom: { orderId: "o1", orderNumber: "MORA-12" } } }) ?? "",
+    /cámbialo desde la venta original MORA-12/,
+  );
 });

@@ -1,4 +1,4 @@
-import { courtesyKind } from "@/commerce/courtesy";
+import { isCourtesyOrder } from "@/commerce/courtesy";
 import { isRingLine } from "@/commerce/lines";
 import { RING_SOLD_STATUSES } from "@/commerce/rings";
 import type { MoraOrder } from "@/commerce/types";
@@ -11,12 +11,12 @@ import { finishLabel, isFinishId, isModelId, products, type FinishId, type Model
 export type GiftReceiptRing = { modelId: ModelId; finishId: FinishId };
 
 type GiftReceiptOrder = Pick<MoraOrder, "status" | "items"> & {
-  meta?: { gift?: boolean; warranty?: unknown };
+  meta?: { gift?: boolean; warranty?: unknown; splitFrom?: unknown };
 };
 
 /** Un anillo por línea del pedido. Vacío = este pedido no tiene comprobante de regalo. */
 export function giftReceiptRings(order: GiftReceiptOrder): GiftReceiptRing[] {
-  if (!RING_SOLD_STATUSES.includes(order.status) || courtesyKind(order)) return [];
+  if (!RING_SOLD_STATUSES.includes(order.status) || isCourtesyOrder(order)) return [];
   return order.items.flatMap((item) => {
     if (!isRingLine(item) || !isModelId(item.modelId) || !isFinishId(item.finishId)) return [];
     return [{ modelId: item.modelId, finishId: item.finishId }];

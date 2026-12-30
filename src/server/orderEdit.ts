@@ -13,6 +13,7 @@ import { planShipFlow } from "@/commerce/shipFlow";
 import { voidSizerGuide, voidsSizerGuide } from "@/commerce/shipReclass";
 import { canSwapToSizer, sizerSent } from "@/commerce/shipments";
 import { commerceLineLabel, isSizePending, orderHasSizer } from "@/commerce/sizing";
+import { isSplitPackage } from "@/commerce/splitPackage";
 import {
   availableUnits,
   cartLineKey,
@@ -187,6 +188,12 @@ export async function editOrderItems(input: {
     const snap = await tx.get(ref);
     if (!snap.exists) fail("Pedido no encontrado.", 404);
     const order = serializeOrder(snap.id, snap.data()!);
+    if (isSplitPackage(order)) {
+      fail(
+        "Este pedido se repartió en dos paquetes: no se cambian piezas ni el envío. Si ninguno tiene guía, vuelve a juntarlos.",
+        409,
+      );
+    }
     const body = input.body;
     const shipFlow = body.shipFlow;
     if (shipFlow && ridesWithParent(order)) {

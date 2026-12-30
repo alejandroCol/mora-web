@@ -225,6 +225,12 @@ export type RefundPreview = {
   oversold: boolean;
   /** Ventas hijas que iban en este paquete: quedan independientes, no se cancelan. */
   releasedAddons?: string[];
+  /** Paquetes aparte que se cancelan con este pedido. */
+  splitCancelled?: string[];
+  /** Paquetes aparte que ya salieron: no se cancelan. */
+  splitShipped?: string[];
+  /** Guías de paquetes aparte que hay que anular a mano (`número de pedido · guía`). */
+  splitGuides?: string[];
 };
 
 export type OrderTotals = {
@@ -298,6 +304,9 @@ export type AttributionSnapshot = {
   landing?: string;
 };
 
+/** Unidades de una línea del original que van en un paquete aparte (ver `splitPackage.ts`). */
+export type SplitUnit = { index: number; qty: number; sku: string };
+
 export type MoraOrder = {
   id: string;
   orderNumber: string;
@@ -352,6 +361,10 @@ export type MoraOrder = {
     addonOf?: { orderId: string; orderNumber: string; withShipment?: boolean; released?: boolean };
     /** En la venta original: ids de sus ventas hijas. */
     addonOrderIds?: string[];
+    /** Paquete aparte: anillos de `orderId` que salen con su propia guía. No es venta. */
+    splitFrom?: { orderId: string; orderNumber: string };
+    /** En el pedido original: lo que va en paquetes aparte. `items` no cambia. */
+    splitOut?: { childId: string; childNumber: string; units: SplitUnit[] }[];
     /** En el pedido original: id del pedido de reposición por garantía. */
     warrantyOrderId?: string;
     /** En la venta original: cuándo llegó el anillo dañado de la garantía abierta. */

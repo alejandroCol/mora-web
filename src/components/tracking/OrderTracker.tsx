@@ -59,6 +59,10 @@ type PublicOrder = {
   purchaseEventId?: string | null;
   gift?: boolean;
   courtesy?: CourtesyKind | null;
+  /** Este es un paquete aparte de ese pedido. */
+  splitFrom?: string | null;
+  /** Paquetes aparte que salieron de este pedido. */
+  splitPackages?: string[];
   giftAvailable?: boolean;
   giftRings?: GiftReceiptRing[];
 };
@@ -206,7 +210,8 @@ export function OrderTracker({
   }, [initial, paymentRef, attempt]);
 
   useEffect(() => {
-    if (!order?.paidAt) return;
+    // Un paquete aparte no es otra compra.
+    if (!order?.paidAt || order.splitFrom) return;
     // Meta solo deduplica el mismo eventId durante 48 h: pasado eso, abrir el
     // seguimiento (correo de envío, equipo en el panel) contaría otra venta.
     if (Date.now() - order.paidAt > PURCHASE_TRACK_WINDOW_MS) return;
@@ -485,8 +490,32 @@ function OrderStatusCard({
             {order.departamento ? ` · ${order.departamento}` : ""}
           </p>
         </div>
-        <p className="text-[14px] text-ink">{formatMoney(order.totals.total)}</p>
+        {order.splitFrom ? null : <p className="text-[14px] text-ink">{formatMoney(order.totals.total)}</p>}
       </div>
+
+      {order.splitFrom ? (
+        <p className="mt-6 rounded-2xl bg-white/80 px-5 py-4 text-[13px] leading-6 text-soft">
+          Este paquete es parte de tu pedido{" "}
+          <Link href={orderPath(order.splitFrom)} className="text-ink underline underline-offset-4">
+            {order.splitFrom}
+          </Link>
+          . No tiene cobro aparte.
+        </p>
+      ) : null}
+      {order.splitPackages?.length ? (
+        <p className="mt-6 rounded-2xl bg-white/80 px-5 py-4 text-[13px] leading-6 text-soft">
+          Parte de tu pedido viaja en otro paquete:{" "}
+          {order.splitPackages.map((number, i) => (
+            <span key={number}>
+              {i ? ", " : ""}
+              <Link href={orderPath(number)} className="text-ink underline underline-offset-4">
+                {number}
+              </Link>
+            </span>
+          ))}
+          . Míralo para seguir su envío.
+        </p>
+      ) : null}
 
       {waitingPay ? (
         <p className="mt-8 rounded-2xl bg-white/70 px-5 py-4 text-[14px] leading-6 text-soft">
@@ -598,7 +627,9 @@ function OrderStatusCard({
           <li key={`${item.modelId}-${item.finishId}-${i}`}>
             <CartLineVisual
               line={item}
-              price={item.unitPrice != null ? formatMoney(item.unitPrice * item.qty) : undefined}
+              price={
+                item.unitPrice != null && !order.splitFrom ? formatMoney(item.unitPrice * item.qty) : undefined
+              }
             />
           </li>
         ))}

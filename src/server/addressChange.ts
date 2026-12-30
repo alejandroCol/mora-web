@@ -9,6 +9,7 @@ import {
   type AddressChangeRequest,
 } from "@/commerce/addressChange";
 import { COLLECTIONS } from "@/commerce/paths";
+import { hasRingsGuide } from "@/commerce/splitPackage";
 import type { DiscardedGuide, MoraOrder, ShippingSnapshot } from "@/commerce/types";
 import { codigoDaneEnviaCiudad } from "@/lib/colombiaGeo";
 import { adminDb } from "@/lib/firebaseAdmin";
@@ -32,7 +33,7 @@ export async function changeOrderAddress(input: {
   orderId: string;
   actor: { uid: string; name?: string };
   body: AddressChangeRequest;
-}): Promise<MoraOrder> {
+}): Promise<{ order: MoraOrder; warnings: string[] }> {
   const body = input.body ?? ({} as AddressChangeRequest);
   const address = {
     departamento: text(body.departamento, 80, "El departamento"),
@@ -74,6 +75,24 @@ export async function changeOrderAddress(input: {
       if (ridesWithParent(child) && child.meta?.addonOf?.orderId === order.id) children.push(child);
     }
 
+    // Paquetes aparte: los que no tienen guía cambian con este; de los demás se avisa.
+    const siblings: MoraOrder[] = [];
+    const warnings: string[] = [];
+    for (const part of order.meta?.splitOut ?? []) {
+      const siblingSnap = await tx.get(orders.doc(part.childId));
+      if (!siblingSnap.exists) continue;
+      const sibling = serializeOrder(siblingSnap.id, siblingSnap.data()!);
+      if (sibling.status === "cancelled" || sibling.status === "delivered") continue;
+      if ((sibling.guideLock?.until ?? 0) > now) {
+        fail(`Se está creando la guía de ${sibling.orderNumber}. Espera un momento y vuelve a intentar.`, 409);
+      }
+      if (sibling.status !== "paid" || hasRingsGuide(sibling)) {
+        warnings.push(`${sibling.orderNumber} ya tiene guía o salió: sigue con la dirección anterior. Revísalo.`);
+      } else {
+        siblings.push(sibling);
+      }
+    }
+
     const del = FieldValue.delete();
     const destination = (shipping: ShippingSnapshot) => ({
       "shipping.departamento": address.departamento,
@@ -109,7 +128,7 @@ export async function changeOrderAddress(input: {
         by: input.actor.uid,
         note: `${`Destino editado${input.actor.name ? ` por ${input.actor.name}` : ""}: ${formatAddress(
           order.shipping,
-        )} → ${formatAddress(plan.shipping)}`.replace(/\.+$/, "")}.${discardNote}`.slice(0, 600),
+        )} → ${formatAddress(plan.shipping)}`.replace(/\.+$/, "")}.${discardNote}${warnings.map((row) => ` ${row}`).join("")}`.slice(0, 600),
       },
     ];
 
@@ -149,6 +168,16 @@ export async function changeOrderAddress(input: {
         ],
       });
     }
-    return next;
+    for (const sibling of siblings) {
+      tx.update(orders.doc(sibling.id), {
+        ...destination(sibling.shipping),
+        updatedAt: now,
+        timeline: [
+          ...sibling.timeline,
+          { status: sibling.status, at: now, by: input.actor.uid, note: `Destino editado en ${order.orderNumber}` },
+        ],
+      });
+    }
+    return { order: next, warnings };
   });
 }

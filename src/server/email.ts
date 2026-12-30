@@ -2,6 +2,9 @@ import { BRAND } from "@/brand";
 import { ridesWithParent } from "@/commerce/addonSale";
 import { cartHasRing, isAccessoryLine, isCaseLine, isComboLine, lineFinishTitle, lineName } from "@/commerce/lines";
 import { courtesyKind, courtesyLabel, isCourtesyOrder } from "@/commerce/courtesy";
+import { packageItems, splitNotice } from "@/commerce/splitPackage";
+import { COLLECTIONS } from "@/commerce/paths";
+import { adminDb } from "@/lib/firebaseAdmin";
 import { replacedAddressChanged, replacesNotifiedGuide } from "@/commerce/addressChange";
 import { isLocalLeg, localCityName } from "@/commerce/shipments";
 import { giftReceiptPath, giftReceiptRingName, giftReceiptRings } from "@/commerce/giftReceipt";
@@ -556,16 +559,34 @@ export async function sendSizerDispatchedEmail(order: MoraOrder) {
   );
 }
 
+/** « El resto de tu pedido…» o «Este paquete es parte de…». Si no se puede leer, el correo sale sin él. */
+async function splitNote(order: MoraOrder) {
+  let siblings: Pick<MoraOrder, "orderNumber" | "status">[] = [];
+  try {
+    siblings = await Promise.all(
+      (order.meta?.splitOut ?? []).map(async (part) => {
+        const snap = await adminDb().collection(COLLECTIONS.orders).doc(part.childId).get();
+        return { orderNumber: part.childNumber, status: snap.data()?.status as MoraOrder["status"] };
+      }),
+    );
+  } catch (error) {
+    console.error("[email paquete aparte]", error);
+  }
+  const note = splitNotice(order, siblings);
+  return note ? ` ${escapeHtml(note)}` : "";
+}
+
 export async function sendDeliveredCustomerEmail(order: MoraOrder) {
-  const photos = await linePhotos(order.items);
+  const items = packageItems(order);
+  const photos = await linePhotos(items);
   const name = firstNameOf(order);
   const html = shell({
     preheader: "Tu pedido ya llegó. Gracias por elegir Mora Ring.",
     kicker: "Entregado",
     title: "Ya está en tus manos.",
-    intro: `${name ? `Hola, ${name}. ` : ""}Tu pedido ${escapeHtml(order.orderNumber)} llegó a ${escapeHtml(order.shipping.ciudad)}. Esperamos que te quede tan bien como lo imaginaste.`,
+    intro: `${name ? `Hola, ${name}. ` : ""}Tu pedido ${escapeHtml(order.orderNumber)} llegó a ${escapeHtml(order.shipping.ciudad)}. Esperamos que te quede tan bien como lo imaginaste.${await splitNote(order)}`,
     body: `${sectionTitle("Tu pedido")}
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(items, photos, false)}</table>
       ${sectionTitle("Si necesitas algo")}
       <p style="margin:0;font-family:${FONT};font-size:15px;line-height:1.6;color:${SOFT}">Tienes un mes de garantía por fallas de fabricación. Si algo no se siente bien, escríbenos con tu número de pedido y te ayudamos.</p>`,
     cta: button(orderTrackingUrl(order.orderNumber), "Ver mi pedido"),
@@ -630,11 +651,13 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
   const leg = order.shipments?.[kind];
   const guia = leg?.trackingNumber?.trim() || "";
   const carrier = leg?.carrierLabel || order.shipping.carrierLabel;
-  const photos = await linePhotos(order.items);
+  const items = packageItems(order);
+  const photos = await linePhotos(items);
   const name = firstNameOf(order);
   const city = escapeHtml(order.shipping.ciudad);
   const sizer = kind === "sizer";
   const what = sizer ? "Tu medidor" : "Tu pedido";
+  const split = sizer ? "" : await splitNote(order);
   const replaces = replacesNotifiedGuide(order, kind);
   const moved = replacedAddressChanged(order, kind);
   if (isLocalLeg(leg)) {
@@ -645,10 +668,10 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
       title: `${what} sale con domiciliario.`,
       intro: `${name ? `Hola, ${name}. ` : ""}${moved ? "Actualizamos tu dirección de entrega. " : ""}${
         replaces ? "La guía que te habíamos enviado queda reemplazada y ya no aplica. " : ""
-      }${what} lo lleva un domiciliario de Mora, sin número de rastreo.`,
+      }${what} lo lleva un domiciliario de Mora, sin número de rastreo.${split}`,
       body: `${shippingBlock(order)}
         ${sectionTitle(what)}
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>`,
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(items, photos, false)}</table>`,
       cta: button(orderTrackingUrl(order.orderNumber), "Ver mi pedido"),
     });
     return sendResend(
@@ -669,7 +692,7 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
       sizer
         ? "Ya alistamos tu medidor de tallas"
         : "Ya empacamos tu pedido con mucho cariño"
-    } y le asignamos su guía${carrier ? ` con ${escapeHtml(carrier)}` : ""}. La transportadora lo recoge y sale hacia ${city}${replaces ? ", a la dirección que se muestra abajo" : ""}.`,
+    } y le asignamos su guía${carrier ? ` con ${escapeHtml(carrier)}` : ""}. La transportadora lo recoge y sale hacia ${city}${replaces ? ", a la dirección que se muestra abajo" : ""}.${split}`,
     body: `${guia ? guideBox(sizer ? "Guía del medidor" : "Tu guía", guia, carrier) : ""}
       ${replaces ? shippingBlock(order) : ""}
       ${sectionTitle("Lo que sigue")}
@@ -683,7 +706,7 @@ export async function sendGuideReadyCustomerEmail(order: MoraOrder, kind: "sizer
             : "Lo recibes en la dirección que nos diste.",
       ])}
       ${sectionTitle(what)}
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(order.items, photos, false)}</table>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(items, photos, false)}</table>
       ${replaces ? "" : shippingBlock(order)}`,
     cta: button(orderTrackingUrl(order.orderNumber), "Seguir mi pedido"),
   });
@@ -699,7 +722,7 @@ export async function sendDispatchedCustomerEmail(order: MoraOrder, extras: Orde
   const local = isLocalLeg(order.shipments?.rings);
   const guia = local ? "" : order.shipments?.rings?.trackingNumber?.trim() || "";
   const carrier = order.shipments?.rings?.carrierLabel || order.shipping.carrierLabel;
-  const items = [...order.items, ...extras];
+  const items = [...packageItems(order), ...extras];
   const photos = await linePhotos(items);
   const name = firstNameOf(order);
   const html = shell({
@@ -710,7 +733,7 @@ export async function sendDispatchedCustomerEmail(order: MoraOrder, extras: Orde
       local
         ? `Tu pedido ya salió con un domiciliario de Mora y va hacia tu dirección en ${localCityName(order)}.`
         : `Tu pedido ya salió y va hacia ${escapeHtml(order.shipping.ciudad)}.`
-    } Muy pronto lo tienes en tus manos.`,
+    } Muy pronto lo tienes en tus manos.${await splitNote(order)}`,
     body: `${guia ? guideBox("Tu guía", guia, carrier) : ""}
       ${sectionTitle("Tu pedido")}
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${itemRows(items, photos, false)}</table>

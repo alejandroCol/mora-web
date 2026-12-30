@@ -835,6 +835,7 @@ function warrantyRingLines(
 
 /** Por qué esta venta no admite garantía, o null. */
 function warrantyParentIssue(order: MoraOrder): string | null {
+  if (order.meta?.splitFrom) return `Es un paquete aparte: abre la garantía en ${order.meta.splitFrom.orderNumber}.`;
   if (courtesyKind(order)) return "Un regalo o una garantía no abre otra garantía.";
   if (order.status !== "delivered") return "La garantía se abre sobre una venta entregada.";
   if (!order.items.some((item) => !item.bonus && !isAccessoryLine(item) && isModelId(item.modelId))) {
@@ -2101,6 +2102,12 @@ export async function confirmOrderSizes(input: {
   ) {
     throw new Error("Ya no se puede cambiar la talla.");
   }
+  if (
+    order.meta?.splitFrom ||
+    order.meta?.splitOut?.some((part) => part.units.some((unit) => input.sizes.some((pick) => pick.index === unit.index)))
+  ) {
+    throw new Error("Esa pieza va en un paquete aparte: la talla ya no se puede cambiar.");
+  }
 
   const now = Date.now();
   // Con la talla puesta desde el admin antes de despachar el medidor, el medidor ya no viaja.
@@ -2236,6 +2243,9 @@ export function publicOrderView(order: MoraOrder) {
     purchaseEventId: order.meta?.purchaseEventId ?? null,
     gift: order.meta?.gift === true,
     courtesy: courtesyKind(order),
+    /** Paquete aparte: de qué pedido salió, y cuáles salieron de este. Solo números de pedido. */
+    splitFrom: order.meta?.splitFrom?.orderNumber ?? null,
+    splitPackages: order.meta?.splitOut?.map((part) => part.childNumber) ?? [],
     giftAvailable: giftRings.length > 0,
     giftRings,
   };

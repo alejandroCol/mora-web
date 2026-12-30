@@ -159,7 +159,9 @@ function expired(invite: SurveyInvite, now = Date.now()) {
 }
 
 /** El pedido que más probablemente reseña: el último que no se canceló ni quedó sin pagar. */
-function pickOrder(orders: MoraOrder[]) {
+function pickOrder(all: MoraOrder[]) {
+  // Un paquete aparte no es una compra: se reseña el pedido original.
+  const orders = all.filter((order) => !order.meta?.splitFrom);
   return (
     orders.find((order) => order.status !== "cancelled" && order.status !== "awaiting_payment") ??
     orders.find((order) => order.status !== "cancelled") ??

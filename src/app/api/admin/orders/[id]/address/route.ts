@@ -19,8 +19,8 @@ export async function POST(request: Request, ctx: Ctx) {
     }
     const { id } = await ctx.params;
     const body = (await request.json().catch(() => ({}))) as AddressChangeRequest;
-    const order = await changeOrderAddress({ orderId: id, actor: staff, body });
-    return Response.json({ ok: true, order });
+    const { order, warnings } = await changeOrderAddress({ orderId: id, actor: staff, body });
+    return Response.json({ ok: true, order, ...(warnings.length ? { warnings } : {}) });
   } catch (error) {
     return jsonError(error);
   }

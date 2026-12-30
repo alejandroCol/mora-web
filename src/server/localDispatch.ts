@@ -12,6 +12,7 @@ import {
   trackedKind,
 } from "@/commerce/shipments";
 import { commerceLineLabel, orderNeedsSize } from "@/commerce/sizing";
+import { packageItems, projectPackage } from "@/commerce/splitPackage";
 import type { CommerceSettings, MoraOrder, OrderItem, ShipmentKind } from "@/commerce/types";
 import { LABEL_LOGO_DATA_URI } from "./labelLogo";
 import { attachShippingGuide, getOrder, notifyGuideReadySoon, packageExtras } from "./orders";
@@ -43,9 +44,11 @@ function localTarget(order: MoraOrder): ShipmentKind {
 }
 
 /** Lo que ve el vendedor antes de crear el rótulo: sin transportadoras ni precio. */
-export async function quoteOrderLocal(orderId: string) {
+export async function quoteOrderLocal(orderId: string, opts: { units?: unknown } = {}) {
   const order = await getOrder(orderId);
   if (!order) throw new Error("Pedido no encontrado.");
+  // Solo valida la selección: aquí no hay nada que cotizar.
+  if (opts.units !== undefined) projectPackage(order, opts.units);
   return {
     kind: localTarget(order),
     options: [],
@@ -56,7 +59,7 @@ export async function quoteOrderLocal(orderId: string) {
   };
 }
 
-export async function dispatchOrderLocal(orderId: string, by: string) {
+export async function dispatchOrderLocal(orderId: string, by: string, opts: { onProviderCall?: () => void } = {}) {
   const order = await getOrder(orderId);
   if (!order) throw new Error("Pedido no encontrado.");
   const kind = localTarget(order);
@@ -65,6 +68,7 @@ export async function dispatchOrderLocal(orderId: string, by: string) {
   const voided = (kind === "sizer" ? order.meta?.sizerGuidesVoided : order.meta?.ringsGuidesVoided) ?? 0;
   const replaces = Boolean(order.discardedGuides?.some((guide) => guide.leg === kind));
   const number = `${order.orderNumber}-${kind === "sizer" ? "MEDIDOR" : suffix}${voided ? `-${voided + 1}` : ""}`;
+  opts.onProviderCall?.();
   await attachShippingGuide({
     orderId,
     by,
@@ -121,7 +125,7 @@ export function renderLocalLabel(
   const contents =
     kind === "sizer"
       ? "Medidor de tallas"
-      : [...order.items, ...extras]
+      : [...packageItems(order), ...extras]
           .map((item) => `${item.qty > 1 ? `${item.qty} × ` : ""}${commerceLineLabel(item)}`)
           .join(" · ");
   const origin = settings.origin;

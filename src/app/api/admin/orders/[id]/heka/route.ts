@@ -24,7 +24,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /**
  * Guías de una venta. Cali y Jamundí salen con rótulo de Mora y domiciliario; el resto, medidor y
- * anillos por Dropi si hay token y si no por Heka. El anillo de una garantía siempre va por Heka.
+ * anillos por Dropi si hay token y si no por Heka. El anillo de una garantía con envío por cobrar
+ * va por Heka, salvo que ya tenga orden en Dropi.
  * Si Dropi responde sin precio, se cotiza en Heka (`fallbackReason`) y se crea con `provider: "heka"`.
  *
  * `units` (`[{ index, qty }]`, anillos que van en esta guía) al cotizar solo proyecta; al crear,
@@ -103,13 +104,18 @@ export async function POST(request: Request, ctx: Ctx) {
         return await create((onProviderCall) => dispatchOrderLocal(id, staff.uid, { onProviderCall }));
       }
 
-      // El medidor de una garantía va como el de una venta (Dropi si hay token); su anillo, siempre por
-      // Heka. Con envío por cobrar, Heka le cobra el flete al cliente al entregar.
+      // Una garantía que paga Mora va como una venta (Dropi si hay token). Su anillo con envío por
+      // cobrar va por Heka, que le cobra al cliente solo el flete; si ya hay orden en Dropi se sigue
+      // allá para no crear una segunda guía.
       const byCustomer = body.freight === "customer";
       const freight = byCustomer ? ("customer" as const) : ("mora" as const);
-      const dropi =
-        orderGuideGoesByDropi(current) &&
-        !(courtesyKind(current) === "warranty" && guideKindFor(current) === "rings");
+      const kind = guideKindFor(current);
+      const collectedByHeka =
+        byCustomer &&
+        courtesyKind(current) === "warranty" &&
+        kind === "rings" &&
+        !current.shipments?.rings?.dropiOrderId?.trim();
+      const dropi = orderGuideGoesByDropi(current) && !collectedByHeka;
       if (body.provider !== undefined && body.provider !== "heka") {
         throw Object.assign(new Error("Proveedor de guía no válido."), { status: 400 });
       }
@@ -117,7 +123,6 @@ export async function POST(request: Request, ctx: Ctx) {
       const fallback = body.action !== "quote" && dropi && body.provider === "heka";
       const provider = dropi && !fallback ? "dropi" : "heka";
       const block = () => hekaFallbackBlock(current, kind);
-      const kind = guideKindFor(current);
       /** Transportadora de una guía de este tramo que no se sabe si quedó creada. */
       const doubt = kind ? current.meta?.guideUncertain?.[kind]?.provider : undefined;
       const doubtName = doubt === "dropi" ? "Dropi" : doubt === "heka" ? "Heka" : "Dropi o Heka";

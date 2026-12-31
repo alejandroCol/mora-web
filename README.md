@@ -57,7 +57,7 @@ Las ventas con destino Cali o Jamundí (Valle) se despachan con rótulo de Mora 
 
 ## Super admin: respaldo de guías por Heka
 
-Si a una guía le toca Dropi y este responde sin precio para la ciudad (medidor o anillos), el panel cotiza en Heka, muestra el motivo de Dropi y crea la guía por Heka, que se cobra en Heka (`src/commerce/guideFallback.ts`, `POST /api/admin/orders/[id]/heka`: la cotización trae `fallbackReason` y al crear se envía `provider: "heka"`). Otros errores de Dropi no activan el respaldo. No aplica a la guía extra ni al flete que se cotiza al crear una venta manual.
+Si a una guía le toca Dropi y este responde sin precio para la ciudad (medidor o anillos), el panel cotiza en Heka, muestra el motivo de Dropi y crea la guía por Heka, que se cobra en Heka (`src/commerce/guideFallback.ts`, `POST /api/admin/orders/[id]/heka`: la cotización trae `fallbackReason` y al crear se envía `provider: "heka"`). Otros errores de Dropi no activan el respaldo. También aplica al anillo de una garantía que paga Mora; el de envío por cobrar va por Heka para que el cliente pague solo el flete (salvo que ya tenga orden en Dropi). No aplica a la guía extra ni al flete que se cotiza al crear una venta manual.
 
 No hay respaldo si:
 
@@ -94,7 +94,7 @@ En el detalle de la venta, «Crear nueva guía a nueva dirección» pide destina
 
 - **Cuándo:** venta pagada, no cancelada, que no vaya con el envío de otra y sin otra guía extra a medias. Si no ha salido, sigue en «Por despachar».
 - **Qué va:** los anillos de la caja; o, si falta la talla, el medidor (1 pieza, declarado $25.000). El tipo queda guardado en la guía (`kind`; sin él son anillos) y el reintento lo respeta aunque la talla ya esté confirmada.
-- **Transportadora:** Dropi si está configurado; si no, y para el anillo de una garantía, Heka. El flete lo paga Mora y la app no lo registra como gasto.
+- **Transportadora:** Dropi si está configurado (también en garantías); si no, Heka. El flete lo paga Mora y la app no lo registra como gasto.
 - **Seguimiento:** «Rastrear», «Ver PDF» y «Actualizar estado» (no se actualiza sola).
 - **Errores:** «Reintentar» solo aparece cuando no hay riesgo de cobrar dos veces. «Descartar» no anula en la transportadora: hazlo a mano.
 - **Cliente:** «Cambiar guía en cliente» hace que en «Tu pedido» vea la guía extra en vez de la original (sin dirección, nombre ni teléfono); «Volver a la original» lo revierte. Los correos posteriores siguen con la original.

@@ -1,7 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { ridesWithParent } from "@/commerce/addonSale";
 import { UNATTACHED_GUIDE_MARK } from "@/commerce/addressChange";
-import { courtesyKind } from "@/commerce/courtesy";
 import {
   canRetryExtraGuide,
   canShowToCustomer,
@@ -116,10 +115,9 @@ function destinationOf(raw: unknown) {
   return { destination, dane };
 }
 
-/** El anillo de una garantía siempre va por Heka; su medidor, como en una venta. */
-function providerFor(order: MoraOrder, kind: ShipmentKind): ExtraGuide["provider"] {
-  const warrantyRing = kind === "rings" && courtesyKind(order) === "warranty";
-  return dropiConfigured() && !warrantyRing ? "dropi" : "heka";
+/** La guía extra la paga Mora, también en garantías: Dropi si hay token y si no Heka. */
+function providerFor(): ExtraGuide["provider"] {
+  return dropiConfigured() ? "dropi" : "heka";
 }
 
 function ringCount(items: MoraOrder["items"]) {
@@ -191,7 +189,7 @@ export async function quoteExtraGuide(orderId: string, rawDestination: unknown) 
   const order = await loadOrder(orderId);
   const { kind } = piecesOf(order);
   const { destination, dane } = destinationOf(rawDestination);
-  if (providerFor(order, kind) === "dropi") {
+  if (providerFor() === "dropi") {
     const { options, suggested } = await dropiOptions(order, kind, dane);
     return { kind, provider: "dropi" as const, options, suggested: suggested.carrier, sandbox: false };
   }
@@ -438,7 +436,7 @@ export async function createExtraGuide(
   if (input.kind !== undefined && input.kind !== kind) fail("La venta cambió: vuelve a cotizar.");
   const { destination, dane } = destinationOf(input.destination);
 
-  if (providerFor(order, kind) === "dropi") {
+  if (providerFor() === "dropi") {
     const { options, suggested } = await dropiOptions(order, kind, dane);
     const chosen = pickOption(options, suggested, input.carrier);
     const prepared = await dropiPrepare(kind, destination, dane);

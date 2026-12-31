@@ -1696,7 +1696,8 @@ export function VentasBoard() {
           </p>
           <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">¿Quién paga el envío?</h2>
           <p className="mt-2 text-[14px] leading-6 text-[var(--admin-muted)]">
-            Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar.
+            <span className="block">Mora: sale con Dropi y se descuenta de tu cartera.</span>
+            <span className="block">El cliente: sale por cobrar con Heka y paga solo el flete al recibir.</span>
           </p>
           <UnattachedGuides order={freightAsk} />
           {guideHasBackorder(freightAsk) ? <BackorderNotice /> : null}
@@ -2159,7 +2160,9 @@ function CarrierPicker({
 
         {byCustomer ? (
           <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
-            Envío por cobrar: lo paga el cliente al recibir y Heka se lo cobra. Paga solo el flete, {chosen ? formatMoney(chosen.totalPriceCop) : ""}.
+            {dropi
+              ? "Esta garantía ya tiene una orden en Dropi: sigue allá con la forma de pago con la que se creó. Revisa en Dropi si va con recaudo."
+              : `Envío por cobrar: lo paga el cliente al recibir y Heka se lo cobra. Paga solo el flete, ${chosen ? formatMoney(chosen.totalPriceCop) : ""}.`}
           </p>
         ) : null}
 
@@ -2207,7 +2210,9 @@ function CarrierPicker({
           {creating
             ? "Creando la guía…"
             : chosen
-              ? `${byCustomer ? "Crear guía por cobrar" : "Crear guía"} · ${formatMoney(chosen.totalPriceCop + (byCustomer ? (quote.collectExtraCop ?? 0) : 0))}`
+              ? dropi && byCustomer
+                ? "Retomar la guía en Dropi"
+                : `${byCustomer ? "Crear guía por cobrar" : "Crear guía"} · ${formatMoney(chosen.totalPriceCop)}`
               : "Elige una transportadora"}
         </button>
         {/* Cerrar no corta la creación: sigue en el servidor y el botón de crear queda bloqueado. */}

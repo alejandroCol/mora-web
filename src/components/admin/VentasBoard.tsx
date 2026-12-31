@@ -66,6 +66,7 @@ import { ORDER_NOTES_MAX } from "@/commerce/orderNotes";
 import { formatMoney, isModelId, products, type ModelId } from "@/lib/catalog";
 import { copyDeferred } from "@/lib/copyDeferred";
 import { useAdminAuth } from "./AdminAuth";
+import { BACKORDER_LABEL, canManageBackorders, hasBackorder, NO_STOCK_CODE, noStockQuestion } from "@/commerce/backorder";
 import type { GiftRecord } from "@/commerce/gifts";
 import { GiftForm } from "./GiftForm";
 import { GiftsPanel } from "./GiftsPanel";
@@ -211,6 +212,17 @@ function boxContents(order: MoraOrder) {
   } catch (error) {
     return { items: order.items, error: error instanceof Error ? error.message : "Revisa los paquetes." };
   }
+}
+
+const BACKORDER_WARNING = "Ojo: lleva una talla reservada (sin stock). ";
+
+/** La guía de anillos que se va a crear incluye una talla reservada. */
+function guideHasBackorder(order: MoraOrder, units?: PackageSelection[]) {
+  return hasBackorder(units ? units.flatMap(({ index }) => order.items[index] ?? []) : boxContents(order).items);
+}
+
+function BackorderNotice() {
+  return <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">{BACKORDER_WARNING}</p>;
 }
 
 /** Piezas de un paquete aparte, leídas de las líneas del pedido original. */
@@ -434,6 +446,12 @@ export function VentasBoard() {
     confirmLabel: string;
     danger?: boolean;
     run: () => Promise<void>;
+  } | null>(null);
+  /** Founder: la talla pedida no tiene stock y puede dejarla reservada. */
+  const [reserveAsk, setReserveAsk] = useState<{
+    order: MoraOrder;
+    sizes: { index: number; size: number }[];
+    title: string;
   } | null>(null);
   const [editing, setEditing] = useState<MoraOrder | null>(null);
   const [addressing, setAddressing] = useState<MoraOrder | null>(null);
@@ -936,15 +954,19 @@ export function VentasBoard() {
     }
   }
 
-  async function saveSizes(order: MoraOrder, sizes: { index: number; size: number }[]) {
+  async function saveSizes(order: MoraOrder, sizes: { index: number; size: number }[], allowBackorder = false) {
     setBusy(`${order.id}:size`);
     setHekaError("");
     try {
       const res = await authorizedFetch(`/api/admin/orders/${order.id}/size`, {
         method: "POST",
-        body: JSON.stringify({ sizes }),
+        body: JSON.stringify({ sizes, ...(allowBackorder ? { allowBackorder } : {}) }),
       });
-      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      const data = (await res.json()) as { ok: boolean; error?: string; code?: string; order?: MoraOrder };
+      if (!data.ok && data.code === NO_STOCK_CODE && !allowBackorder && me && canManageBackorders(me.role)) {
+        setReserveAsk({ order, sizes, title: noStockQuestion(data.error, sizes[0]?.size ?? 0) });
+        return;
+      }
       if (!data.ok) throw new Error(data.error);
       setSelected(data.order ?? null);
       setTracking(data.order ? pendingGuideFor(data.order) : "");
@@ -1009,6 +1031,7 @@ export function VentasBoard() {
       order,
       local ? "¿Crear el rótulo?" : "¿Crear la guía?",
       warning +
+        (guideKindFor(order) === "rings" && guideHasBackorder(order) ? BACKORDER_WARNING : "") +
         (local ? "Sale con un domiciliario de Mora." : "Se cotiza el envío. La guía se cobra al elegir la transportadora."),
       local ? "Sí, crear rótulo" : "Sí, seguir",
       async () => {
@@ -1037,9 +1060,10 @@ export function VentasBoard() {
     askSure(
       order,
       `¿${target.label}?`,
-      rings
-        ? `El pedido pasa a en camino. Los ${rings} anillos van en esta guía; para enviar solo uno usa Crear guía.`
-        : "El pedido pasa a en camino.",
+      (target.kind !== "sizer" && guideHasBackorder(order) ? BACKORDER_WARNING : "") +
+        (rings
+          ? `El pedido pasa a en camino. Los ${rings} anillos van en esta guía; para enviar solo uno usa Crear guía.`
+          : "El pedido pasa a en camino."),
       "Sí, en camino",
       () => changeStatus(order, target.to, guideNumberFor(order, target.kind, typed)),
     );
@@ -1660,6 +1684,7 @@ export function VentasBoard() {
             Si lo paga el cliente, la guía sale con el envío por cobrar: la transportadora se lo cobra al entregar.
           </p>
           <UnattachedGuides order={freightAsk} />
+          {guideHasBackorder(freightAsk) ? <BackorderNotice /> : null}
           <button
             type="button"
             onClick={() => {
@@ -1796,6 +1821,17 @@ export function VentasBoard() {
         />
       ) : null}
 
+      {reserveAsk ? (
+        <ConfirmDialog
+          kicker={reserveAsk.order.orderNumber}
+          title={reserveAsk.title}
+          body="La venta queda con esa talla sin descontar inventario. Cuando entren unidades, la cubres desde Inventario."
+          confirmLabel="Sí, dejar reservada"
+          onClose={() => setReserveAsk(null)}
+          onConfirm={() => saveSizes(reserveAsk.order, reserveAsk.sizes, true)}
+        />
+      ) : null}
+
       {addressWarnings.length ? (
         <Sheet busy={false} onClose={() => setAddressWarnings([])}>
           <h2 className="text-[20px] font-semibold tracking-[-0.03em]">Destino guardado, pero revisa</h2>
@@ -1887,6 +1923,7 @@ function PackageSheet({
         pendiente en Por despachar.
       </p>
       <UnattachedGuides order={order} />
+      {picked.some((row) => order.items[row.index]?.backorder) ? <BackorderNotice /> : null}
       {orphans.length ? (
         <p className="order-error">Revísala antes: crear otra puede cobrarse dos veces.</p>
       ) : null}
@@ -2019,6 +2056,7 @@ function CarrierPicker({
           <p className="text-[var(--admin-muted)]">{order.customer.phone || "Sin teléfono"}</p>
         </section>
         <SplitSummary order={order} units={units} />
+        {quote.kind === "rings" && guideHasBackorder(order, units) ? <BackorderNotice /> : null}
         {error ? <p className="order-error">{error}</p> : null}
         <button
           type="button"
@@ -2058,6 +2096,7 @@ function CarrierPicker({
           {quote.sandbox ? " · ambiente demo, no cobra" : ""}
           {dropi ? " · con Dropi, se descuenta de tu cartera" : ""}
         </p>
+        {quote.kind === "rings" && guideHasBackorder(order, units) ? <BackorderNotice /> : null}
 
         <SplitSummary order={order} units={units} />
 
@@ -2547,6 +2586,9 @@ function RefundDialog({
   }, [authorizedFetch, order.id]);
 
   const returned = order.items.filter((item) => item.sku);
+  // Lo reservado nunca salió del inventario: no se ofrece devolverlo.
+  const reservedUnits = preview?.reservedUnits ?? 0;
+  const restockUnits = preview?.restockUnits ?? returned.length;
   const amount = preview?.amountCop ?? 0;
   const loss = (amount > 0 ? fee : 0) + shipping;
   const delivered = order.status === "delivered";
@@ -2562,7 +2604,7 @@ function RefundDialog({
         method: "POST",
         body: JSON.stringify({
           action: "cancel",
-          restock: returned.length > 0 && restock,
+          restock: restockUnits > 0 && restock,
           feeCop: amount > 0 ? fee : 0,
           shippingCop: shipping,
           reason: reason.trim() || undefined,
@@ -2641,7 +2683,7 @@ function RefundDialog({
 
           <section className="mt-4 rounded-2xl bg-[var(--admin-field)] p-4">
             <p className="text-[13px] font-medium">Inventario</p>
-            {returned.length ? (
+            {returned.length && restockUnits > 0 ? (
               <label className="mt-2 flex items-start gap-3 text-[13px]">
                 <input
                   type="checkbox"
@@ -2651,17 +2693,24 @@ function RefundDialog({
                   onChange={(event) => setRestock(event.target.checked)}
                 />
                 <span>
-                  {returned.map((item) => commerceLineLabel(item)).join(" · ")} vuelve a la venta
+                  {returned
+                    .filter((item) => !item.backorder)
+                    .map((item) => commerceLineLabel(item))
+                    .join(" · ")}{" "}
+                  vuelve a la venta
                   <span className="mt-0.5 block text-[12px] leading-5 text-[var(--admin-muted)]">
                     {preview.oversold
                       ? "Se pagó sin stock libre: la pieza nunca salió del inventario. Déjalo sin marcar."
                       : "Desmárcalo si llegó dañada o todavía no ha vuelto. La subes en Inventario cuando llegue."}
+                    {reservedUnits ? " La talla reservada no había salido del inventario: no vuelve." : ""}
                   </span>
                 </span>
               </label>
             ) : (
               <p className="mt-1 text-[12px] leading-5 text-[var(--admin-muted)]">
-                Todavía no tenía talla: no salió ninguna pieza del inventario.
+                {reservedUnits
+                  ? "Talla reservada: no había salido del inventario, así que no vuelve nada. La reserva se quita."
+                  : "Todavía no tenía talla: no salió ninguna pieza del inventario."}
               </p>
             )}
           </section>
@@ -2818,7 +2867,11 @@ function RefundCard({
           </li>
         ) : null}
         <li className="text-[var(--admin-muted)]">
-          {refund.restocked ? "La pieza volvió al inventario." : "La pieza no volvió al inventario."}
+          {refund.reservedOnly
+            ? "Talla reservada: no había salido del inventario."
+            : refund.restocked
+              ? "La pieza volvió al inventario."
+              : "La pieza no volvió al inventario."}
         </li>
       </ul>
       <p className="order-follow-body">
@@ -3035,6 +3088,9 @@ function OrderCard({
               ) : null}
             </p>
             <p className="mt-2 flex flex-wrap gap-1.5">
+              {hasBackorder(box.items) ? (
+                <span className="order-logistics-tag is-backorder">{BACKORDER_LABEL}</span>
+              ) : null}
               {carrier ? <CarrierTag label={carrier} /> : null}
               {order.alistar ? <LogisticsTag kind="alistar" /> : null}
               {guideTag ? <LogisticsTag kind="guide" /> : null}
@@ -4087,6 +4143,9 @@ function OrderDrawer({
             <li key={`${item.key}-${index}`} className="flex justify-between gap-3">
               <span>
                 {commerceLineLabel(item)}
+                {item.backorder ? (
+                  <span className="block text-[12px] font-medium text-amber-800">{BACKORDER_LABEL}</span>
+                ) : null}
                 {(order.meta?.splitOut ?? []).flatMap((part) =>
                   part.units
                     .filter((unit) => unit.index === index)

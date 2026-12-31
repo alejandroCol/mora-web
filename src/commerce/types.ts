@@ -56,7 +56,40 @@ export type OrderItem = CartLine & {
   sizedAt?: number;
   /** Obsequio añadido a la venta: sale del inventario, va en el paquete, no suma al total. */
   bonus?: boolean;
+  /**
+   * Talla reservada (founder): tiene talla y sku pero NO ha descontado inventario. Ver
+   * `commerce/backorder.ts`. En un paquete aparte es solo informativa.
+   */
+  backorder?: { at: number; by: string };
 };
+
+/** Línea con talla reservada, para el cuadro de inventario. */
+export type BackorderRow = {
+  orderId: string;
+  orderNumber: string;
+  customer: string;
+  status: OrderStatus;
+  itemIndex: number;
+  sku: string;
+  label: string;
+  size: number;
+  qty: number;
+  at: number;
+  by: string;
+};
+
+export type BackorderCoverage = {
+  sku: string;
+  label: string;
+  /** Unidades libres (sin apartados). */
+  free: number;
+  reservedUnits: number;
+  /** Cuántas se pueden cubrir ya, contando solo líneas completas. */
+  coverableUnits: number;
+  coverableOrderNumbers: string[];
+};
+
+export type BackorderSummary = { rows: BackorderRow[]; bySku: BackorderCoverage[] };
 
 export type CustomerSnapshot = {
   firstName: string;
@@ -204,6 +237,8 @@ export type OrderRefund = {
   shippingCop: number;
   /** La pieza volvió a la venta. */
   restocked: boolean;
+  /** Todo lo que iba era talla reservada: no había salido del inventario. */
+  reservedOnly?: boolean;
   expenseIds: string[];
   /** Nota crédito ante la DIAN que anula la factura. Solo si hubo factura. */
   creditNote?: InvoiceSnapshot;
@@ -225,6 +260,10 @@ export type RefundPreview = {
   invoiceLabel?: string;
   /** Pagó sin stock libre: la pieza nunca salió del inventario. */
   oversold: boolean;
+  /** Unidades con talla reservada: nunca salieron del inventario, no vuelven. */
+  reservedUnits?: number;
+  /** Unidades que sí vuelven al inventario si se marca devolver. */
+  restockUnits?: number;
   /** Ventas hijas que iban en este paquete: quedan independientes, no se cancelan. */
   releasedAddons?: string[];
   /** Paquetes aparte que se cancelan con este pedido. */
@@ -434,6 +473,8 @@ export type MoraOrder = {
      * la transportadora de `shipping` en «por despachar» mientras los anillos no tengan guía.
      */
     shipCorrected?: boolean;
+    /** Tiene alguna línea con talla reservada (`item.backorder`). Ausente si no. */
+    backorder?: boolean;
     /** Guías de medidor descartadas al poner la talla. Numera las órdenes nuevas en Dropi. */
     sizerGuidesVoided?: number;
     /** Guías de anillos descartadas al cambiar el destino. Numera las órdenes y rótulos de reemplazo. */

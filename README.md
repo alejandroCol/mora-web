@@ -88,6 +88,20 @@ En el detalle de la venta, «Crear nueva guía a nueva dirección» pide destina
 
 No requiere variables de entorno ni índices nuevos. Pruebas: `node --test src/commerce/splitPackage.test.ts src/commerce/extraGuide.test.ts`.
 
+## Super admin: tallas reservadas sin stock (solo founder)
+
+El founder puede poner una talla sin stock desde el detalle de la venta o en «Editar venta»: el panel pregunta si queda reservada. La línea guarda talla y SKU (`item.backorder`) pero no descuenta inventario; la venta lleva la etiqueta «Talla reservada (sin stock)» y la confirmación de guía lo avisa, sin bloquearla (`src/commerce/backorder.ts`, `src/server/backorders.ts`).
+
+- **Cuándo:** pedido pagado y por despachar (`paid` o `sizer_transit`). No aplica a obsequios, venta manual nueva, checkout ni `/talla`.
+- **Inventario:** el cuadro «Tallas reservadas» agrupa por referencia, con número de venta (enlace), clienta, talla y cantidad. Lo ve quien tenga acceso a Inventario.
+- **Cubrir:** al guardar unidades de una referencia con reservas, se le pregunta al founder si las usa; también puede hacerlo después con «Cubrir». Cubre de la más antigua a la más nueva, solo líneas completas, descuenta las unidades, quita la marca y lo anota en el historial. Incluye ventas en camino o entregadas.
+- **Cancelar, cambiar talla, editar o dividir:** una línea reservada no devuelve nada al inventario. Al cancelarla o cambiarle la talla, la reserva desaparece.
+- **Ojo:** si se cancela una venta ya despachada con la reserva sin cubrir, esa unidad no se descuenta; ajusta el inventario a mano.
+- **API:** `POST /api/admin/inventory/backorders` con `{ sku }` (solo founder). Las rutas `size` e `items` del pedido aceptan `allowBackorder` (solo founder, 403 si no); sin stock responden `code: "no_stock"` cuando se puede reservar.
+- **Datos:** `items[].backorder` (`at`, `by`) y `meta.backorder` en el pedido.
+
+No requiere variables de entorno ni índices nuevos. Pruebas: `node --test src/commerce/backorder.test.ts`.
+
 ## Super admin: añadir artículo con cobro
 
 En «Editar venta», «Añadir artículo (con cobro)» vende anillos (con talla) y cases sin cambiar la venta original: se arma una lista (hasta 10 referencias, 5 por línea) y crea una sola venta pagada, enlazada con `meta.addonOf`, con un método de pago, un valor cobrado (entre $1.000 y el catálogo) y una factura DIAN (`src/server/addonSale.ts`, `src/commerce/addonSale.ts`).

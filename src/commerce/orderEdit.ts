@@ -21,6 +21,8 @@ export type OrderEditRequest = {
    * Ver `planShipFlow`. Si viene junto con `swaps`, los cambios de pieza van primero.
    */
   shipFlow?: ShipFlowRequest;
+  /** Solo founder: si no hay stock, la talla queda reservada (ver `commerce/backorder.ts`). */
+  allowBackorder?: boolean;
 };
 
 export type ShipFlowTarget = "sizer_transit" | "sizer_delivered" | "paid" | "in_transit" | "delivered";

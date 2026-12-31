@@ -1,5 +1,12 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { addonRollsBack, ridesWithParent } from "@/commerce/addonSale";
+import {
+  allocateStock,
+  hasBackorder,
+  NO_STOCK_CODE,
+  stockedItems,
+  withoutBackorder,
+} from "@/commerce/backorder";
 import { isAccessoryLine } from "@/commerce/lines";
 import {
   BONUS_MAX_PER_LINE,
@@ -114,7 +121,7 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
     if (toSizer) unsized = true;
     const qty = Math.max(1, Math.round(current.qty));
     add(take, next.sku, qty);
-    add(back, current.sku, qty);
+    for (const stocked of stockedItems([current])) add(back, stocked.sku, qty);
     items[index] = {
       ...next,
       qty,
@@ -133,7 +140,7 @@ export function planOrderEdit(order: MoraOrder, body: OrderEditRequest) {
     if (!current.bonus) fail("Solo se pueden quitar obsequios. Para la pieza vendida usa «Cambiar».");
     if (swapped.has(index)) fail("No cambies y quites el mismo obsequio a la vez.");
     removing.add(index);
-    add(back, current.sku, Math.max(1, Math.round(current.qty)));
+    for (const stocked of stockedItems([current])) add(back, stocked.sku, Math.max(1, Math.round(stocked.qty)));
     notes.push(`sin obsequio ${commerceLineLabel(current)}`);
   }
   const kept = items.filter((_, index) => !removing.has(index));
@@ -178,6 +185,8 @@ export async function editOrderItems(input: {
   orderId: string;
   actor: Actor;
   body: OrderEditRequest;
+  /** La ruta solo lo pasa para el founder. */
+  allowBackorder?: boolean;
 }): Promise<MoraOrder> {
   await ensurePricing();
   const db = adminDb();
@@ -272,15 +281,42 @@ export async function editOrderItems(input: {
 
     const refs = [...plan.net.keys()].map((sku) => inventoryRef(db, sku));
     const stock = await Promise.all(refs.map((item) => tx.get(item)));
-    stock.forEach((doc, index) => {
-      const sku = refs[index].id;
-      const need = plan.net.get(sku) ?? 0;
-      if (need <= 0) return;
-      const data = doc.data() as InventoryDoc | undefined;
-      if (availableUnits(data?.units ?? 0, data?.reserved ?? 0) < need) {
-        fail(`Sin stock suficiente para ${inventoryLabel(sku)}.`, 409);
+    const free = new Map(
+      stock.map((doc, index) => {
+        const data = doc.data() as InventoryDoc | undefined;
+        return [refs[index].id, availableUnits(data?.units ?? 0, data?.reserved ?? 0)] as const;
+      }),
+    );
+    // Líneas que estrenan referencia y se pueden reservar. Las que sobreviven conservan su orden.
+    const originals = order.items.filter((_, index) => !removed.includes(index));
+    const candidates = plan.items.flatMap((item, index) =>
+      index < originals.length && !item.bonus && !isAccessoryLine(item) && item.sku && item.sku !== originals[index].sku
+        ? [index]
+        : [],
+    );
+    const allocation = allocateStock(plan.items, candidates, plan.net, free);
+    if (allocation.short) {
+      // Solo pedidos pagados que siguen por despachar.
+      const paid = (status: MoraOrder["status"]) => status === "paid" || status === "sizer_transit";
+      const reservable = allocation.resolvable && paid(order.status) && paid(flow?.status ?? order.status);
+      if (!reservable || !input.allowBackorder) {
+        throw Object.assign(new Error(`Sin stock suficiente para ${inventoryLabel(allocation.short)}.`), {
+          status: 409,
+          ...(reservable ? { code: NO_STOCK_CODE } : {}),
+        });
       }
+    }
+    // Cambiar de referencia quita la marca vieja; la que no cupo estrena la suya.
+    const changed = new Set(candidates);
+    plan.items = plan.items.map((item, index) => {
+      if (!changed.has(index)) return item;
+      return allocation.reserved.includes(index)
+        ? { ...item, backorder: { at: now, by: input.actor.uid } }
+        : withoutBackorder(item);
     });
+    plan.net = allocation.net;
+    if (allocation.reserved.length) plan.note += " · talla reservada (sin stock)";
+    const backorder = hasBackorder(plan.items);
 
     for (const [sku, qty] of plan.net) {
       tx.set(
@@ -315,6 +351,7 @@ export async function editOrderItems(input: {
       items: plan.items,
       timeline,
       updatedAt: now,
+      ...(backorder ? { "meta.backorder": true } : order.meta?.backorder ? { "meta.backorder": del } : {}),
       ...(dropMarks && order.alistar ? { alistar: del } : {}),
       ...(dropEnCurso && order.enCurso ? { enCurso: del } : {}),
     };
@@ -353,6 +390,12 @@ export async function editOrderItems(input: {
     const next: MoraOrder = { ...order, ...voidWrite?.next, items: plan.items, timeline, updatedAt: now };
     if (dropMarks) delete next.alistar;
     if (dropEnCurso) delete next.enCurso;
+    const nextMeta = () => {
+      const meta = { ...next.meta };
+      if (backorder) meta.backorder = true;
+      else delete meta.backorder;
+      return meta;
+    };
     if (flow) {
       next.status = flow.status;
       next.shipments = flow.shipments;
@@ -360,7 +403,7 @@ export async function editOrderItems(input: {
       for (const [field, value] of Object.entries(flow.shipping)) {
         if (value !== undefined) (next.shipping as Record<string, unknown>)[field] = value;
       }
-      if (flow.shipCorrected) next.meta = { ...order.meta, shipCorrected: true };
+      if (flow.shipCorrected) next.meta = { ...next.meta, shipCorrected: true };
       if (flow.dispatchedAt === null) delete next.dispatchedAt;
       else next.dispatchedAt = flow.dispatchedAt;
       if (flow.deliveredAt === null) delete next.deliveredAt;
@@ -370,6 +413,7 @@ export async function editOrderItems(input: {
         for (const key of flow.clearEmails) delete next.emails[key];
       }
     }
+    if (backorder || order.meta?.backorder) next.meta = nextMeta();
     return next;
   });
   // Corregir el envío puede dejar el pedido en camino o entregado: las hijas van con él.

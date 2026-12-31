@@ -1,4 +1,5 @@
 import type { DocumentData } from "firebase-admin/firestore";
+import { NO_STOCK_CODE } from "@/commerce/backorder";
 import { COLLECTIONS } from "@/commerce/paths";
 import {
   canAssignRole,
@@ -400,5 +401,7 @@ export function jsonError(error: unknown) {
     typeof error === "object" && error && "status" in error
       ? Number((error as { status?: number }).status) || 400
       : 400;
-  return Response.json({ ok: false, error: message }, { status });
+  // Único código que la UI distingue: ofrece reservar la talla.
+  const code = typeof error === "object" && error && "code" in error && error.code === NO_STOCK_CODE ? NO_STOCK_CODE : null;
+  return Response.json({ ok: false, error: message, ...(code ? { code } : {}) }, { status });
 }

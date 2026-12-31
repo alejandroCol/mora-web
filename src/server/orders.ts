@@ -14,6 +14,7 @@ import {
   recentAddonDuplicate,
   ridesWithParent,
 } from "@/commerce/addonSale";
+import { allocateStock, hasBackorder, NO_STOCK_CODE, withoutBackorder } from "@/commerce/backorder";
 import { demandBySku, totalsOf } from "@/commerce/cartMath";
 import type { OrderPromo } from "@/commerce/promos";
 import { courtesyKind } from "@/commerce/courtesy";
@@ -23,7 +24,14 @@ import { UNATTACHED_GUIDE_MARK } from "@/commerce/addressChange";
 import { giftReceiptRings } from "@/commerce/giftReceipt";
 import { cancelNeedsRefund, canTransition } from "@/commerce/orderMachine";
 import { GIFT_MAX_PER_LINE } from "@/commerce/gifts";
-import { cartLinesError, inventoryLabel, inventorySku, lineToOrderItem, normalizeCartLine } from "@/commerce/sku";
+import {
+  availableUnits,
+  cartLinesError,
+  inventoryLabel,
+  inventorySku,
+  lineToOrderItem,
+  normalizeCartLine,
+} from "@/commerce/sku";
 import { orderHasSizer, orderNeedsSize } from "@/commerce/sizing";
 import { isLocalLeg, legFromShipping, sizerHasGuide, sizerSent } from "@/commerce/shipments";
 import { voidSizerGuide, voidsSizerGuide } from "@/commerce/shipReclass";
@@ -38,6 +46,7 @@ import type {
   AttributionSnapshot,
   CartLine,
   CustomerSnapshot,
+  InventoryDoc,
   MoraOrder,
   OrderChannel,
   OrderStatus,
@@ -54,6 +63,7 @@ import {
   consumeReservation,
   consumeWithoutReservation,
   demandFromItems,
+  inventoryRef,
   releaseInTransaction,
   releaseReservation,
   reserveInTransaction,
@@ -2105,14 +2115,17 @@ export function sizerVoidWrite(order: MoraOrder, voided: ReturnType<typeof voidS
   return { patch, next };
 }
 
-export async function confirmOrderSizes(input: {
+type SizeInput = {
   orderNumber: string;
   sizes: { index: number; size: number }[];
   /** Admin que pone la talla en lugar del cliente; queda en el historial. */
   by?: string;
-}): Promise<MoraOrder> {
-  const order = await getOrderByNumber(input.orderNumber);
-  if (!order) throw new Error("No encontramos ese pedido.");
+  /** La ruta admin solo lo pasa para el founder: sin stock, la talla queda reservada. */
+  allowBackorder?: boolean;
+};
+
+/** Valida y arma las líneas con su talla. Puro: no lee ni escribe. */
+function planOrderSizes(order: MoraOrder, input: SizeInput, now: number) {
   if (
     order.status === "cancelled" ||
     order.status === "in_transit" ||
@@ -2127,11 +2140,12 @@ export async function confirmOrderSizes(input: {
     throw new Error("Esa pieza va en un paquete aparte: la talla ya no se puede cambiar.");
   }
 
-  const now = Date.now();
   // Con la talla puesta desde el admin antes de despachar el medidor, el medidor ya no viaja.
   const skipSizer = Boolean(input.by) && !sizerSent(order) && !sizerHasGuide(order);
   const take = new Map<string, number>();
   const back = new Map<string, number>();
+  /** Líneas que estrenan referencia. */
+  const changed: number[] = [];
   const items = order.items.map((item, index) => {
     const pick = input.sizes.find((entry) => entry.index === index);
     if (!pick) return item;
@@ -2144,13 +2158,17 @@ export async function confirmOrderSizes(input: {
       throw new Error("Esa talla ya estaba elegida.");
     }
     const nextSku = inventorySku(item.modelId as "aero" | "titan", item.finishId as FinishId, pick.size);
+    let base = item;
     if (item.sku !== nextSku) {
       const qty = Math.max(1, Math.round(item.qty));
       take.set(nextSku, (take.get(nextSku) ?? 0) + qty);
-      if (item.sku) back.set(item.sku, (back.get(item.sku) ?? 0) + qty);
+      // Lo reservado nunca salió del inventario: no vuelve.
+      if (item.sku && !item.backorder) back.set(item.sku, (back.get(item.sku) ?? 0) + qty);
+      base = withoutBackorder(item);
+      changed.push(index);
     }
     return {
-      ...item,
+      ...base,
       size: pick.size,
       sku: nextSku,
       sizedAt: now,
@@ -2161,7 +2179,17 @@ export async function confirmOrderSizes(input: {
   if (!items.some((item, index) => item.size !== order.items[index].size)) {
     throw new Error("Elige una talla.");
   }
+  return { items, take, back, changed, skipSizer };
+}
 
+/** El pedido con las tallas puestas: qué se escribe y cómo queda. */
+function sizedOrder(
+  order: MoraOrder,
+  input: SizeInput,
+  plan: Pick<ReturnType<typeof planOrderSizes>, "items" | "skipSizer">,
+  now: number,
+) {
+  const { items, skipSizer } = plan;
   // Solo cuando la talla la pone el admin: si el medidor tenía guía y no salió, esa guía se descarta.
   // La talla del cliente en /talla no toca guías.
   const sizedNow = items.some(
@@ -2171,17 +2199,8 @@ export async function confirmOrderSizes(input: {
     input.by && voidsSizerGuide(order, items, sizedNow) ? voidSizerGuide(order, items) : null;
   const nextItems = voided?.items ?? items;
 
-  const db = adminDb();
   const paid = order.status === "paid" || order.status === "sizer_transit";
-  if (order.status === "awaiting_payment" && holdsStock(order)) {
-    if (take.size) await assertAndReserve(db, take);
-    if (back.size) await releaseReservation(db, back);
-  } else if (paid) {
-    if (take.size) await consumeWithoutReservation(db, take);
-    if (back.size) await restoreUnits(db, back);
-  }
-
-  const ref = orderRef(db, order.id);
+  const reserved = items.some((item, index) => item.backorder && item.backorder !== order.items[index].backorder);
   const timeline = input.by
     ? [
         ...order.timeline,
@@ -2192,23 +2211,109 @@ export async function confirmOrderSizes(input: {
           note: `Talla ${items
             .filter((item, index) => item.size !== order.items[index].size)
             .map((item) => item.size)
-            .join(", ")} puesta desde el admin${skipSizer || voided ? ", sin medidor" : ""}${
-            voided ? `. ${voided.note}` : ""
-          }`,
+            .join(", ")} puesta desde el admin${reserved ? ", reservada (sin stock)" : ""}${
+            skipSizer || voided ? ", sin medidor" : ""
+          }${voided ? `. ${voided.note}` : ""}`,
         },
       ]
     : order.timeline;
   // Con la talla, los anillos se alistan desde cero: las etiquetas del tramo anterior ya no aplican.
   const resetTags = paid ? { alistar: FieldValue.delete(), enCurso: FieldValue.delete() } : {};
   const voidWrite = voided ? sizerVoidWrite(order, voided) : null;
+  const backorder = hasBackorder(nextItems);
+  const patch: Record<string, unknown> = {
+    items: nextItems,
+    timeline,
+    updatedAt: now,
+    ...resetTags,
+    ...voidWrite?.patch,
+    ...(backorder
+      ? { "meta.backorder": true }
+      : order.meta?.backorder
+        ? { "meta.backorder": FieldValue.delete() }
+        : {}),
+  };
 
-  await ref.update({ items: nextItems, timeline, updatedAt: now, ...resetTags, ...voidWrite?.patch });
   const next: MoraOrder = { ...order, ...voidWrite?.next, items: nextItems, timeline, updatedAt: now };
+  if (backorder || order.meta?.backorder) {
+    next.meta = { ...next.meta };
+    if (backorder) next.meta.backorder = true;
+    else delete next.meta.backorder;
+  }
   if (paid) {
     delete next.alistar;
     delete next.enCurso;
   }
-  return next;
+  return { patch, next };
+}
+
+export async function confirmOrderSizes(input: SizeInput): Promise<MoraOrder> {
+  const found = await getOrderByNumber(input.orderNumber);
+  if (!found) throw new Error("No encontramos ese pedido.");
+  const now = Date.now();
+  const db = adminDb();
+  const ref = orderRef(db, found.id);
+
+  // Sin pagar: el inventario solo está apartado.
+  if (found.status === "awaiting_payment") {
+    const plan = planOrderSizes(found, input, now);
+    const { patch, next } = sizedOrder(found, input, plan, now);
+    if (holdsStock(found)) {
+      if (plan.take.size) await assertAndReserve(db, plan.take);
+      if (plan.back.size) await releaseReservation(db, plan.back);
+    }
+    await ref.update(patch);
+    return next;
+  }
+
+  // Pagado: pedido e inventario se leen y se escriben en la misma transacción.
+  await seedInventoryIfNeeded(db);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error("No encontramos ese pedido.");
+    const order = serializeOrder(snap.id, snap.data()!);
+    const plan = planOrderSizes(order, input, now);
+    const paid = order.status === "paid" || order.status === "sizer_transit";
+
+    const net = new Map<string, number>();
+    for (const [sku, qty] of plan.take) net.set(sku, (net.get(sku) ?? 0) + qty);
+    for (const [sku, qty] of plan.back) net.set(sku, (net.get(sku) ?? 0) - qty);
+    let items = plan.items;
+    let moves = new Map<string, number>();
+    if (paid) {
+      const skus = [...net.keys()];
+      const stock = await Promise.all(skus.map((sku) => tx.get(inventoryRef(db, sku))));
+      const free = new Map(
+        stock.map((doc, index) => {
+          const data = doc.data() as InventoryDoc | undefined;
+          return [skus[index], availableUnits(data?.units ?? 0, data?.reserved ?? 0)] as const;
+        }),
+      );
+      const candidates = plan.changed.filter((index) => !items[index].bonus);
+      const allocation = allocateStock(items, candidates, net, free);
+      if (allocation.short) {
+        const reservable = Boolean(input.by) && !order.meta?.oversold && allocation.resolvable;
+        if (!reservable || !input.allowBackorder) {
+          throw Object.assign(new Error(`Sin stock suficiente para ${inventoryLabel(allocation.short)}.`), {
+            status: 409,
+            ...(reservable ? { code: NO_STOCK_CODE } : {}),
+          });
+        }
+        items = items.map((item, index) =>
+          allocation.reserved.includes(index) ? { ...item, backorder: { at: now, by: input.by! } } : item,
+        );
+      }
+      moves = allocation.net;
+    }
+
+    const { patch, next } = sizedOrder(order, input, { items, skipSizer: plan.skipSizer }, now);
+    for (const [sku, qty] of moves) {
+      if (!qty) continue;
+      tx.set(inventoryRef(db, sku), { sku, units: FieldValue.increment(-qty), updatedAt: now }, { merge: true });
+    }
+    tx.update(ref, patch);
+    return next;
+  });
 }
 
 export function publicOrderView(order: MoraOrder) {

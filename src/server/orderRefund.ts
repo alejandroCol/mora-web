@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { ridesWithParent } from "@/commerce/addonSale";
+import { hasBackorder, stockedItems, withoutBackorder } from "@/commerce/backorder";
 import { todayISO } from "@/commerce/finance";
 import { isCourtesyOrder } from "@/commerce/courtesy";
 import { extraGuideRef, guidesToVoid, packageShipped, voidableExtraGuides } from "@/commerce/extraGuide";
@@ -70,6 +71,8 @@ export async function refundPreview(orderId: string): Promise<RefundPreview> {
           : "none",
     ...(order.invoice?.documentNumber ? { invoiceLabel: invoiceLabel(order.invoice) } : {}),
     oversold: order.meta?.oversold === true,
+    reservedUnits: order.items.reduce((sum, item) => sum + (item.backorder ? item.qty : 0), 0),
+    restockUnits: stockedItems(order.items).reduce((sum, item) => sum + (item.sku ? item.qty : 0), 0),
     releasedAddons: (await Promise.all((order.meta?.addonOrderIds ?? []).map((id) => getOrder(id)))).flatMap(
       (child) =>
         child && child.status !== "cancelled" && child.status !== "delivered" && ridesWithParent(child)
@@ -138,6 +141,11 @@ export async function cancelPaidOrder(input: {
       throw fail("Se está creando la guía de esta venta. Espera un momento y vuelve a intentar.");
     }
     const alive = siblings.filter((child) => child.status !== "cancelled");
+    // Lo reservado nunca salió del inventario: no vuelve, y la reserva desaparece con la venta.
+    const demand = demandFromItems(stockedItems(current.items));
+    const reserved = hasBackorder(current.items);
+    const restocked = input.restock && (demand.size > 0 || !reserved);
+    const items = current.items.map(withoutBackorder);
     const courtesy = isCourtesyOrder(current);
     const refund: OrderRefund = {
       at: now,
@@ -148,13 +156,18 @@ export async function cancelPaidOrder(input: {
       amountCop: courtesy ? 0 : current.totals.total,
       feeCop: courtesy ? 0 : feeCop,
       shippingCop,
-      restocked: input.restock,
+      restocked,
+      ...(reserved && !demand.size ? { reservedOnly: true } : {}),
       expenseIds: [],
     };
     const note = [
       current.status === "delivered" ? "Devolución" : "Cancelado con devolución",
       refund.amountCop ? `se devuelven ${formatMoney(refund.amountCop)}` : "",
-      input.restock ? "la pieza vuelve al inventario" : "la pieza no vuelve al inventario",
+      reserved && !demand.size
+        ? "talla reservada: no había salido del inventario"
+        : input.restock
+          ? `la pieza vuelve al inventario${reserved ? " (la reservada no había salido)" : ""}`
+          : "la pieza no vuelve al inventario",
       reason ?? "",
       voidableExtraGuides(current).length
         ? `anula la guía extra ${voidableExtraGuides(current).map(extraGuideRef).join(", ")}`
@@ -179,9 +192,21 @@ export async function cancelPaidOrder(input: {
     ];
     tx.set(
       ref,
-      { status: "cancelled", cancelledAt: now, updatedAt: now, refund, timeline },
+      {
+        status: "cancelled",
+        cancelledAt: now,
+        updatedAt: now,
+        refund,
+        timeline,
+        ...(reserved ? { items, meta: { backorder: FieldValue.delete() } } : {}),
+      },
       { merge: true },
     );
+    // El paquete que ya salió no se cancela, pero la reserva del original deja de existir.
+    for (const child of siblings) {
+      if (!hasBackorder(child.items)) continue;
+      tx.update(orderRef(child.id), { items: child.items.map(withoutBackorder), updatedAt: now });
+    }
     if (warrantyParentRef && warrantyParentSnap?.exists) {
       const parent = serializeOrder(warrantyParentSnap.id, warrantyParentSnap.data()!);
       if (parent.meta?.warrantyOrderId === current.id) {
@@ -234,7 +259,7 @@ export async function cancelPaidOrder(input: {
       });
     }
     if (input.restock) {
-      for (const [sku, qty] of demandFromItems(current.items)) {
+      for (const [sku, qty] of demand) {
         if (qty <= 0) continue;
         tx.set(
           inventoryRef(db, sku),
@@ -243,7 +268,17 @@ export async function cancelPaidOrder(input: {
         );
       }
     }
-    return { ...current, status: "cancelled", cancelledAt: now, updatedAt: now, refund, timeline } as MoraOrder;
+    const meta = { ...current.meta };
+    delete meta.backorder;
+    return {
+      ...current,
+      ...(reserved ? { items, meta } : {}),
+      status: "cancelled",
+      cancelledAt: now,
+      updatedAt: now,
+      refund,
+      timeline,
+    } as MoraOrder;
   });
 
   const refund = order.refund!;

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ridesWithParent } from "@/commerce/addonSale";
+import { BACKORDER_LABEL, canManageBackorders, NO_STOCK_CODE, noStockQuestion } from "@/commerce/backorder";
 import { isCourtesyOrder } from "@/commerce/courtesy";
 import { isSplitPackage } from "@/commerce/splitPackage";
 import { CASE_COLOR_LIST, CASE_PRODUCT, caseLineKey, type CaseColorId } from "@/lib/cases";
@@ -31,6 +32,7 @@ import {
   type ModelId,
 } from "@/lib/catalog";
 import { AddonSaleSection } from "./AddonSaleSection";
+import { useAdminAuth } from "./AdminAuth";
 
 type ProductPick = ModelId | "case" | "combo";
 type Fetcher = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
@@ -117,6 +119,9 @@ export function OrderEditDialog({
   /** El formulario de «Añadir artículo» está abierto con datos: guardar cerraría y se perdería. */
   const [addonDirty, setAddonDirty] = useState(false);
   const [error, setError] = useState("");
+  const { me } = useAdminAuth();
+  /** Founder: el servidor respondió sin stock. `key` es el borrador preguntado. */
+  const [reserveAsk, setReserveAsk] = useState<{ key: string; title: string } | null>(null);
   /** Corregir el envío: qué se envió en realidad, hacia dónde queda el pedido, tallas y guía. */
   const [flow, setFlow] = useState<ShipFlowRequest["to"] | null>(null);
   const [flowTarget, setFlowTarget] = useState<ShipFlowRequest["target"] | null>(null);
@@ -271,11 +276,12 @@ export function OrderEditDialog({
       const item = order.items[Number(raw)];
       if (!item) continue;
       bump(skuOf(line), item.qty);
-      bump(item.sku, -item.qty);
+      // Lo reservado nunca salió del inventario: no vuelve.
+      if (!item.backorder) bump(item.sku, -item.qty);
     }
     for (const index of removing) {
       const item = order.items[index];
-      if (item) bump(item.sku, -item.qty);
+      if (item && !item.backorder) bump(item.sku, -item.qty);
     }
     for (const line of bonus) bump(skuOf(line), line.qty);
     // «Ese paquete lleva el anillo»: cada talla elegida sale del inventario.
@@ -297,7 +303,19 @@ export function OrderEditDialog({
     return Math.max(0, (stock[sku] ?? 0) - (pending[sku] ?? 0));
   }
 
-  const outCount = Object.values(pending).reduce((sum, qty) => sum + Math.max(0, qty), 0);
+  /** El founder puede elegir tallas sin stock en un pedido pagado que sigue por despachar. */
+  const canReserve =
+    Boolean(me && canManageBackorders(me.role)) &&
+    (order.status === "paid" || order.status === "sizer_transit") &&
+    !order.meta?.oversold &&
+    effectiveTarget !== "in_transit" &&
+    effectiveTarget !== "delivered";
+  const wantedCount = Object.values(pending).reduce((sum, qty) => sum + Math.max(0, qty), 0);
+  /** Lo que no hay en stock no sale: quedaría reservado. */
+  const shortCount = canReserve
+    ? Object.entries(pending).reduce((sum, [sku, qty]) => sum + Math.max(0, qty - (stock?.[sku] ?? 0)), 0)
+    : 0;
+  const outCount = wantedCount - shortCount;
   const backCount = Object.values(pending).reduce((sum, qty) => sum + Math.max(0, -qty), 0);
   const changes = Object.keys(swaps).length + removing.length + bonus.length + (flow ? 1 : 0);
   const bonusValue = bonus.reduce((sum, line) => sum + lineUnitPrice(line) * line.qty, 0);
@@ -336,11 +354,8 @@ export function OrderEditDialog({
     setError("");
   }
 
-  async function save() {
-    if (busy || changes === 0 || !flowReady) return;
-    setBusy(true);
-    setError("");
-    const body: OrderEditRequest = {
+  function editBody(): OrderEditRequest {
+    return {
       swaps: Object.entries(swaps).map(([index, line]) => ({ index: Number(index), line })),
       addBonus: bonus,
       removeBonus: removing,
@@ -357,12 +372,33 @@ export function OrderEditDialog({
           }
         : {}),
     };
+  }
+
+  /** La talla que no alcanza, por si el mensaje del servidor no la trae. */
+  function shortSize() {
+    const lines = [...Object.values(swaps), ...flowUnsized.map(({ item, index }) => ({ ...item, size: flowSizes[index] }))];
+    return lines.find((line) => line.size > 0 && left(skuOf(line)) === 0)?.size ?? lines[0]?.size ?? 0;
+  }
+
+  const draftKey = JSON.stringify(editBody());
+
+  async function save(allowBackorder = false) {
+    if (busy || changes === 0 || !flowReady) return;
+    setBusy(true);
+    setError("");
+    setReserveAsk(null);
+    const body: OrderEditRequest = { ...editBody(), ...(allowBackorder ? { allowBackorder } : {}) };
     try {
       const res = await authorizedFetch(`/api/admin/orders/${order.id}/items`, {
         method: "POST",
         body: JSON.stringify(body),
       });
-      const data = (await res.json()) as { ok: boolean; error?: string; order?: MoraOrder };
+      const data = (await res.json()) as { ok: boolean; error?: string; code?: string; order?: MoraOrder };
+      if (!data.ok && data.code === NO_STOCK_CODE && !allowBackorder && canReserve) {
+        setReserveAsk({ key: draftKey, title: noStockQuestion(data.error, shortSize()) });
+        setReload((n) => n + 1);
+        return;
+      }
       if (!data.ok || !data.order) throw new Error(data.error || "No se pudo guardar la venta.");
       onSaved(data.order);
     } catch (err) {
@@ -436,6 +472,7 @@ export function OrderEditDialog({
                             )}
                             {gone ? " · vuelve al inventario" : swap ? " · se cambia al guardar" : ""}
                           </small>
+                          {item.backorder ? <small className="text-amber-800">{BACKORDER_LABEL}</small> : null}
                         </span>
                         <span className="oe-item-actions">
                           {swap || gone ? (
@@ -493,6 +530,7 @@ export function OrderEditDialog({
                           initial={item}
                           allowPending={isSizePending(item) || canSwapToSizer(order, item)}
                           stockReady={Boolean(stock)}
+                          canReserve={canReserve && !item.bonus && !isAccessoryLine(item)}
                           left={left}
                           actionLabel={(line) => `Cambiar por ${commerceLineLabel({ ...line, qty: 1 })}`}
                           current={item}
@@ -507,7 +545,11 @@ export function OrderEditDialog({
               {swapsToSizer ? (
                 <p className="sale-note oe-ship-warn" role="status">
                   Primero se envía el medidor y la talla queda pendiente: el pedido la pedirá como en una compra con
-                  medidor. Lo que se cambia vuelve al inventario y el precio no cambia.
+                  medidor.{" "}
+                  {order.items.some((item, index) => swaps[index] && item.backorder)
+                    ? "La talla reservada no vuelve al inventario (no había salido)"
+                    : "Lo que se cambia vuelve al inventario"}{" "}
+                  y el precio no cambia.
                   {ringUnits > 1 ? " Todo el pedido espera esa talla." : ""}
                   {order.alistar || order.enCurso ? " Se quitan Alistado y Sigue en curso." : ""}
                 </p>
@@ -680,18 +722,19 @@ export function OrderEditDialog({
                           {(product?.sizes ?? []).map((size) => {
                             const sku = skuOf({ ...item, size, sizing: "self" });
                             const free = left(sku) + (picked === size ? item.qty : 0);
+                            const reservable = canReserve && !item.bonus;
                             return (
                               <button
                                 key={size}
                                 type="button"
-                                disabled={free < item.qty}
+                                disabled={free < item.qty && !reservable}
                                 onClick={() => setFlowSizes((current) => ({ ...current, [index]: size }))}
                                 className={`sale-size ${picked === size ? "is-on" : ""}`}
                                 aria-pressed={picked === size}
                                 title={stock && free < item.qty ? "Agotada" : undefined}
                               >
                                 {size}
-                                {stock && free < item.qty ? <small>agotada</small> : null}
+                                {stock && free < item.qty ? <small>{reservable ? "sin stock" : "agotada"}</small> : null}
                               </button>
                             );
                           })}
@@ -780,10 +823,34 @@ export function OrderEditDialog({
             {bonusValue > 0 ? (
               <p className="oe-foot-note">Obsequios por {formatMoney(bonusValue)} en valor comercial, sin cobro.</p>
             ) : null}
+            {shortCount > 0 ? (
+              <p className="oe-foot-note">
+                {shortCount === 1 ? "Una talla no tiene stock" : `${shortCount} tallas no tienen stock`}: al guardar te
+                preguntamos si queda reservada.
+              </p>
+            ) : null}
             {error ? (
               <p className="sale-error" role="alert">
                 {error}
               </p>
+            ) : null}
+            {reserveAsk && reserveAsk.key === draftKey ? (
+              <div className="rounded-2xl bg-amber-50 p-4 text-amber-900" role="alertdialog" aria-label={reserveAsk.title}>
+                <p className="text-[14px] font-medium">{reserveAsk.title}</p>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => void save(true)} className="admin-cta h-11 flex-1">
+                    Sí, dejar reservada
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setReserveAsk(null)}
+                    className="h-11 rounded-full bg-white px-5 text-[13px] text-[#1d1d1f]"
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
             ) : null}
             <button
               type="button"
@@ -821,6 +888,7 @@ function PiecePicker({
   actionLabel,
   current,
   need,
+  canReserve = false,
   onPick,
 }: {
   initial?: OrderItem;
@@ -835,6 +903,8 @@ function PiecePicker({
   /** La pieza que ya tiene: no se ofrece como cambio. */
   current?: OrderItem;
   need: number;
+  /** Founder: las tallas sin stock se pueden elegir y quedan reservadas. */
+  canReserve?: boolean;
   onPick: (line: CartLine) => void;
 }) {
   const start: ProductPick =
@@ -884,7 +954,9 @@ function PiecePicker({
             };
   const draftSku = draft ? skuOf(draft) : "";
   const same = Boolean(draft && current && samePiece(current, { ...draft, sku: draftSku }));
-  const enough = draft ? (draftSku ? left(draftSku) >= need : true) : false;
+  const short = Boolean(draft && draftSku && left(draftSku) < need);
+  const reservable = canReserve && draft?.kind === "ring";
+  const enough = Boolean(draft) && (!short || reservable);
 
   return (
     <div className="oe-picker">
@@ -977,7 +1049,7 @@ function PiecePicker({
                 <button
                   key={item}
                   type="button"
-                  disabled={free < need}
+                  disabled={free < need && !canReserve}
                   onClick={() => setSize(item)}
                   className={`sale-size ${size === item ? "is-on" : ""}`}
                   aria-pressed={size === item}
@@ -985,7 +1057,7 @@ function PiecePicker({
                 >
                   {item}
                   {free >= need && free <= LOW_STOCK ? <small>quedan {free}</small> : null}
-                  {stockReady && free < need ? <small>agotada</small> : null}
+                  {stockReady && free < need ? <small>{canReserve ? "sin stock" : "agotada"}</small> : null}
                 </button>
               );
             })}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   CASE_NAME_MAX,
@@ -13,9 +14,10 @@ import {
   type Pricing,
   type PricingKey,
 } from "@/commerce/pricing";
+import { canManageBackorders } from "@/commerce/backorder";
 import { availableUnits, caseSku, comboSku, inventoryLabel, inventorySku } from "@/commerce/sku";
 import { SCARCITY_MAX, leftLabel, type ScarcityNote } from "@/commerce/scarcity";
-import type { InventoryDoc, WarrantyStockDoc } from "@/commerce/types";
+import type { BackorderCoverage, BackorderSummary, InventoryDoc, WarrantyStockDoc } from "@/commerce/types";
 import { CASE_COLOR_LIST, type CaseColorId } from "@/lib/cases";
 import { COMBO_PIECES, COMBO_PRODUCT } from "@/lib/combo";
 import { catalog, finishLabel, formatMoney, productTitle, resolveFinish, type RingProduct } from "@/lib/catalog";
@@ -27,7 +29,9 @@ type InventoryResponse = {
   error?: string;
   inventory?: InventoryDoc[];
   warranty?: WarrantyStockDoc[];
+  backorders?: BackorderSummary;
 };
+type CoverResponse = InventoryResponse & { covered?: number; orderNumbers?: string[] };
 type ScarcityResponse = { ok?: boolean; error?: string; notes?: Record<string, ScarcityNote> };
 
 function ago(at: number) {
@@ -48,7 +52,11 @@ function groupDigits(raw: string) {
 }
 
 export function InventoryView() {
-  const { authorizedFetch } = useAdminAuth();
+  const { authorizedFetch, me } = useAdminAuth();
+  const canCover = me ? canManageBackorders(me.role) : false;
+  const [backorders, setBackorders] = useState<BackorderSummary | null>(null);
+  /** Unidades recién guardadas que alcanzan para reservas: se pregunta si se usan. */
+  const [coverAsk, setCoverAsk] = useState<BackorderCoverage | null>(null);
   const [rows, setRows] = useState<InventoryDoc[]>([]);
   const [warrantyRows, setWarrantyRows] = useState<WarrantyStockDoc[]>([]);
   const [notes, setNotes] = useState<Record<string, ScarcityNote>>({});
@@ -80,6 +88,7 @@ export function InventoryView() {
     }
     setRows(data.inventory ?? []);
     setWarrantyRows(data.warranty ?? []);
+    setBackorders(data.backorders ?? null);
   }, [authorizedFetch]);
 
   const loadPricing = useCallback(async () => {
@@ -123,7 +132,38 @@ export function InventoryView() {
     }
     if (data.inventory) setRows(data.inventory);
     else await loadInventory();
+    if (data.backorders) setBackorders(data.backorders);
+    const coverage = data.backorders?.bySku.find((entry) => entry.sku === sku);
+    if (canCover && coverage && coverage.coverableUnits > 0) setCoverAsk(coverage);
     setSaving(null);
+  }
+
+  async function cover(sku: string) {
+    setSaving(`cover:${sku}`);
+    setError("");
+    try {
+      const res = await authorizedFetch("/api/admin/inventory/backorders", {
+        method: "POST",
+        body: JSON.stringify({ sku }),
+      });
+      const data = (await res.json()) as CoverResponse;
+      if (!res.ok || data.ok === false) throw new Error(data.error || "No se pudieron cubrir las reservas.");
+      if (data.inventory) setRows(data.inventory);
+      if (data.backorders) setBackorders(data.backorders);
+      flash(
+        data.covered
+          ? `Reservas cubiertas: ${data.covered} en ${(data.orderNumbers ?? []).join(", ")}.`
+          : "No quedaban unidades libres para cubrir.",
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "No se pudieron cubrir las reservas.";
+      setError(message);
+      // También en el aviso flotante: en el celular, el error de arriba puede quedar fuera de vista.
+      flash(message);
+    } finally {
+      setSaving(null);
+      setCoverAsk(null);
+    }
   }
 
   async function saveLeft(sku: string, note: ScarcityNote | null) {
@@ -209,6 +249,10 @@ export function InventoryView() {
       </header>
 
       {error ? <p className="text-[13px] text-[var(--admin-danger)]">{error}</p> : null}
+
+      {backorders?.rows.length ? (
+        <BackorderCard summary={backorders} canCover={canCover} saving={saving} onCover={cover} />
+      ) : null}
 
       <section>
         <SectionTitle title="Precios" hint="Lo que paga el cliente por unidad, antes de envío y descuentos." />
@@ -461,11 +505,126 @@ export function InventoryView() {
         })()}
       </section>
 
+      {coverAsk ? (
+        <CoverDialog
+          coverage={coverAsk}
+          busy={saving === `cover:${coverAsk.sku}`}
+          onYes={() => void cover(coverAsk.sku)}
+          onNo={() => setCoverAsk(null)}
+        />
+      ) : null}
+
       {toast ? (
         <p className="pointer-events-none fixed bottom-[calc(var(--admin-dock)+1rem)] left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#1d1d1f] px-4 py-2 text-[12px] text-white shadow-lg lg:bottom-6">
           {toast}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** Ventas con una talla puesta sin stock, agrupadas por referencia. */
+function BackorderCard({
+  summary,
+  canCover,
+  saving,
+  onCover,
+}: {
+  summary: BackorderSummary;
+  canCover: boolean;
+  saving: string | null;
+  onCover: (sku: string) => Promise<void>;
+}) {
+  return (
+    <section className="admin-sheet">
+      <div className="px-4 pt-4 sm:px-5">
+        <p className="text-[15px] font-medium">Tallas reservadas</p>
+        <p className="mt-0.5 text-[12px] text-[var(--admin-muted)]">
+          Ventas con una talla puesta sin stock. Todavía no han descontado inventario.
+        </p>
+      </div>
+      <ul className="mt-3 divide-y divide-black/[0.06]">
+        {summary.bySku.map((group) => (
+          <li key={group.sku} className="px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[14px] font-medium">
+                {group.label}
+                <span className="ml-2 text-[12px] font-normal text-[var(--admin-muted)]">
+                  {group.reservedUnits} reservadas · {group.free} libres
+                </span>
+              </p>
+              {canCover && group.coverableUnits > 0 ? (
+                <button
+                  type="button"
+                  disabled={Boolean(saving)}
+                  onClick={() => void onCover(group.sku)}
+                  className="admin-cta h-10 w-auto px-4 text-[12px] disabled:opacity-40"
+                >
+                  {saving === `cover:${group.sku}` ? "Cubriendo…" : `Cubrir ${group.coverableUnits}`}
+                </button>
+              ) : null}
+            </div>
+            <ul className="mt-1">
+              {summary.rows
+                .filter((row) => row.sku === group.sku)
+                .map((row) => (
+                  <li key={`${row.orderId}-${row.itemIndex}`}>
+                    <Link
+                      href={`/superadmin/ventas?pedido=${encodeURIComponent(row.orderId)}`}
+                      className="flex min-h-11 items-center justify-between gap-3 text-[13px]"
+                    >
+                      <span className="min-w-0">
+                        <span className="font-medium underline">{row.orderNumber}</span>
+                        <span className="text-[var(--admin-muted)]"> · {row.customer}</span>
+                      </span>
+                      <span className="shrink-0 text-[var(--admin-muted)]">
+                        Talla {row.size} × {row.qty}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CoverDialog({
+  coverage,
+  busy,
+  onYes,
+  onNo,
+}: {
+  coverage: BackorderCoverage;
+  busy: boolean;
+  onYes: () => void;
+  onNo: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-end bg-black/40 sm:place-items-center sm:p-6">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[#1d1d1f] sm:rounded-3xl sm:pb-5"
+      >
+        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--admin-muted)]">{coverage.label}</p>
+        <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.03em]">
+          ¿Usar {coverage.coverableUnits} para cubrir las reservas de {coverage.coverableOrderNumbers.join(", ")}?
+        </h2>
+        <button type="button" disabled={busy} onClick={onYes} className="admin-cta mt-5 h-11 w-full disabled:opacity-40">
+          {busy ? "Cubriendo…" : "Sí"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onNo}
+          className="mt-2 h-11 w-full text-[13px] text-[var(--admin-muted)] disabled:opacity-40"
+        >
+          No
+        </button>
+      </div>
     </div>
   );
 }

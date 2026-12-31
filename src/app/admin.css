@@ -3091,6 +3091,11 @@ a.crm-ad-card.is-compact:hover {
 }
 
 /* Transportadora del paquete por despachar. */
+.order-logistics-tag.is-backorder {
+  background: #fffbeb;
+  color: #78350f;
+}
+
 .order-logistics-tag.is-carrier {
   gap: 0.3rem;
   background: #ece8fb;

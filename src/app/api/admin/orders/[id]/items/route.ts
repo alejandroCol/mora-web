@@ -1,4 +1,5 @@
 import type { OrderEditRequest } from "@/commerce/orderEdit";
+import { canManageBackorders } from "@/commerce/backorder";
 import { isPrivilegedRole } from "@/commerce/roles";
 import { jsonError, requirePermission } from "@/server/adminAuth";
 import { editOrderItems } from "@/server/orderEdit";
@@ -24,7 +25,12 @@ export async function POST(request: Request, ctx: Ctx) {
     }
     const { id } = await ctx.params;
     const body = (await request.json().catch(() => ({}))) as OrderEditRequest;
+    const allowBackorder = body.allowBackorder === true;
+    if (allowBackorder && !canManageBackorders(staff.role)) {
+      return Response.json({ ok: false, error: "Solo el founder puede reservar una talla sin stock." }, { status: 403 });
+    }
     const order = await editOrderItems({
+      allowBackorder,
       orderId: id,
       actor: { uid: staff.uid, name: staff.name || staff.email },
       body: {

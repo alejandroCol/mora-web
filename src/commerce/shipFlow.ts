@@ -1,3 +1,4 @@
+import { withoutBackorder } from "./backorder";
 import { isAccessoryLine } from "./lines";
 import { ORDER_STATUS_LABEL } from "./labels";
 import {
@@ -303,11 +304,12 @@ export function planShipFlow(
     if (!sku) fail("Hay una talla inválida.");
     if (changed) {
       addNet(net, sku, qty);
-      addNet(net, item.sku, -qty);
+      // Lo reservado nunca salió del inventario: no vuelve.
+      if (!item.backorder) addNet(net, item.sku, -qty);
     }
     const key = cartLineKey(item.modelId as ModelId, item.finishId as FinishId, next, "self");
     items[index] = {
-      ...item,
+      ...(changed ? withoutBackorder(item) : item),
       size: next,
       sku,
       sizing: "self",

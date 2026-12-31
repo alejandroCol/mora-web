@@ -754,10 +754,11 @@ export function VentasBoard() {
       const data = (await res.json()) as { ok: boolean; error?: string; quote?: GuideQuote };
       if (!data.ok || !data.quote) throw new Error(data.error);
       setPicker({ order, quote: data.quote, freight, units });
-      return true;
+      return "";
     } catch (error) {
-      setHekaError(error instanceof Error && error.message ? error.message : "No se pudo cotizar el envío.");
-      return false;
+      const message = error instanceof Error && error.message ? error.message : "No se pudo cotizar el envío.";
+      setHekaError(message);
+      return message;
     } finally {
       setBusy("");
     }
@@ -1035,7 +1036,9 @@ export function VentasBoard() {
         (local ? "Sale con un domiciliario de Mora." : "Se cotiza el envío. La guía se cobra al elegir la transportadora."),
       local ? "Sí, crear rótulo" : "Sí, seguir",
       async () => {
-        await pickCarrier(order);
+        // Si no hay cotización, el motivo se ve en esta ventana y no al fondo de la pantalla.
+        const failure = await pickCarrier(order);
+        if (failure) throw new Error(failure);
       },
     );
   }
@@ -1728,8 +1731,8 @@ export function VentasBoard() {
             setHekaError("");
           }}
           onConfirm={(units) =>
-            void pickCarrier(packageAsk, undefined, units).then((ok) => {
-              if (ok) setPackageAsk(null);
+            void pickCarrier(packageAsk, undefined, units).then((failure) => {
+              if (!failure) setPackageAsk(null);
             })
           }
         />

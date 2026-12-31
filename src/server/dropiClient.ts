@@ -149,7 +149,8 @@ export async function quoteDropi(input: {
   if (!data.isSuccess || !Array.isArray(data.objects)) {
     throw new Error(envelopeMessage(data, "Dropi no pudo cotizar el envío."));
   }
-  return (data.objects as QuoteRow[])
+  const rows = data.objects as QuoteRow[];
+  const options = rows
     .filter(
       (row) =>
         row.transportadora_id &&
@@ -170,6 +171,16 @@ export async function quoteDropi(input: {
       };
     })
     .sort((a, b) => a.totalPriceCop - b.totalPriceCop);
+  // Sin precios, lo que respondió cada transportadora dice por qué.
+  const reasons = rows.flatMap((row) =>
+    typeof row.error === "string" && row.error.trim()
+      ? [`${row.transportadora ?? "Transportadora"}: ${row.error.trim()}`]
+      : [],
+  );
+  if (!options.length && reasons.length) {
+    throw new Error(`Dropi no dio precio para esa ciudad. ${reasons.join(" · ").slice(0, 280)}`);
+  }
+  return options;
 }
 
 type DropiDepartment = { id: number; name: string; department_code?: string | null };

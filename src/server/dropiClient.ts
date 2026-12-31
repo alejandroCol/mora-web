@@ -178,7 +178,10 @@ export async function quoteDropi(input: {
       : [],
   );
   if (!options.length && reasons.length) {
-    throw new Error(`Dropi no dio precio para esa ciudad. ${reasons.join(" · ").slice(0, 280)}`);
+    // `noPrice`: Dropi respondió sin precio; la guía de la venta puede cotizar en Heka.
+    throw Object.assign(new Error(`Dropi no dio precio para esa ciudad. ${reasons.join(" · ").slice(0, 280)}`), {
+      noPrice: true,
+    });
   }
   return options;
 }

@@ -1,4 +1,5 @@
 import { addonDeclaredCop, ridesWithParent } from "@/commerce/addonSale";
+import { flagUncertain } from "@/commerce/guideFallback";
 import { codigoDaneEnviaCiudad } from "@/lib/colombiaGeo";
 import type { MoraOrder, ShipmentKind } from "@/commerce/types";
 import { orderNeedsSize } from "@/commerce/sizing";
@@ -209,7 +210,7 @@ export async function dispatchOrderWithHeka(
           ? { note_destination: order.shipping.referencia.trim() }
           : {}),
       },
-    });
+    }).catch((error: unknown) => flagUncertain(error, "heka", kind));
     guideId = guide.id;
     guideNumber = guide.number;
     status = guide.status || "generated";

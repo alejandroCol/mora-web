@@ -52,6 +52,7 @@ import type {
   OrderStatus,
   OnlinePaymentMethod,
   PaymentStatus,
+  ShipmentKind,
   ShippingSnapshot,
 } from "@/commerce/types";
 import { isInstagramConversationId } from "@/crm/channel";
@@ -2048,6 +2049,27 @@ export async function attachCreatedGuide(input: GuideInput, orphan: { status: Or
     console.error("[guía sin adjuntar]", input.orderId, orphan.ref, error);
     throw new Error(`${orphan.ref} ${UNATTACHED_GUIDE_MARK}. Revísala antes de crear otra.`);
   }
+}
+
+/** Deja anotado que la guía de ese tramo pudo quedar creada sin que lo sepamos. */
+export async function markGuideUncertain(
+  orderId: string,
+  by: string,
+  status: OrderStatus,
+  { kind, provider }: { kind: ShipmentKind; provider: "dropi" | "heka" },
+) {
+  const now = Date.now();
+  const name = provider === "dropi" ? "Dropi" : "Heka";
+  await orderRef(adminDb(), orderId).update({
+    updatedAt: now,
+    [`meta.guideUncertain.${kind}`]: { provider, at: now },
+    timeline: FieldValue.arrayUnion({
+      status,
+      at: now,
+      by,
+      note: `Guía ${kind === "sizer" ? "del medidor" : "de los anillos"} sin confirmar en ${name}: revísala antes de crear otra.`,
+    }),
+  });
 }
 
 const GUIDE_LOCK_MS = 10 * 60_000;

@@ -55,6 +55,21 @@ Morita (con permiso de ventas) busca con `buscar_venta` en todo el historial y m
 
 Las ventas con destino Cali o Jamundí (Valle) se despachan con rótulo de Mora y domiciliario, sin transportadora (la regla está en `src/commerce/localDelivery.ts`). El número del rótulo es el del pedido más `-CALI` o `-JAMUNDI`; el del medidor, `-MEDIDOR`. El rótulo ya no se imprime solo al abrirlo: se usa el botón «Imprimir rótulo».
 
+## Super admin: respaldo de guías por Heka
+
+Si a una guía le toca Dropi y este responde sin precio para la ciudad (medidor o anillos), el panel cotiza en Heka, muestra el motivo de Dropi y crea la guía por Heka, que se cobra en Heka (`src/commerce/guideFallback.ts`, `POST /api/admin/orders/[id]/heka`: la cotización trae `fallbackReason` y al crear se envía `provider: "heka"`). Otros errores de Dropi no activan el respaldo. No aplica a la guía extra ni al flete que se cotiza al crear una venta manual.
+
+No hay respaldo si:
+
+- el envío ya tiene guía u orden creada;
+- hay una guía de ese envío sin confirmar, o una suelta (se creó y no quedó adjunta a la venta): revísala en la transportadora; si está, escribe su número en el pedido, y si no, créala allá y escribe el número;
+- Heka está en modo demo (hay que pasarlo a producción en Ventas) o no está configurado;
+- el envío es por cobrar.
+
+**Guía sin confirmar:** si Dropi o Heka no confirman si crearon la guía, la ventana se cierra con «La guía pudo quedar creada», y queda en el historial y en `meta.guideUncertain` (por tramo). La marca no se borra sola, así que ese tramo sigue sin respaldo. Cuando Dropi sí da precio (o la guía va normalmente por Heka), el panel solo avisa y deja crear: revisa antes, porque se puede cobrar dos veces.
+
+No requiere variables de entorno ni índices nuevos. Pruebas: `node --test src/commerce/guideFallback.test.ts`.
+
 ## Super admin: editar destino
 
 «Editar destino» cambia departamento, ciudad, dirección y referencia de una venta que no esté cancelada ni entregada (`src/commerce/addressChange.ts`, `POST /api/admin/orders/[id]/address`). Una venta añadida que va con el envío de otra se edita desde la original, que le pasa el destino. No recalcula totales ni cambia el estado.

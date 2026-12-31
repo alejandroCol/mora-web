@@ -426,6 +426,8 @@ export type MoraOrder = {
   refund?: OrderRefund;
   attribution?: AttributionSnapshot;
   meta?: {
+    /** La transportadora no confirmó si creó la guía del tramo: con esto no se ofrece otra por Heka. */
+    guideUncertain?: Partial<Record<ShipmentKind, { provider: "dropi" | "heka"; at: number }>>;
     purchaseEventId?: string;
     cartSessionId?: string;
     /** Código que se mostró en el checkout: de descuento o de carrito recuperado. */

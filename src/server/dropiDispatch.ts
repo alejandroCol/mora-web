@@ -1,4 +1,5 @@
 import { addonDeclaredCop } from "@/commerce/addonSale";
+import { flagUncertain } from "@/commerce/guideFallback";
 import { isAccessoryLine } from "@/commerce/lines";
 import { trackedKind } from "@/commerce/shipments";
 import { orderHasSizer } from "@/commerce/sizing";
@@ -91,7 +92,9 @@ export async function quoteOrderWithDropi(
     declaredValue: await declaredValue(order, kind),
     withCollection: opts.freight === "customer",
   });
-  if (!options.length) throw new Error("Dropi no tiene cobertura para esa ciudad.");
+  if (!options.length) {
+    throw Object.assign(new Error("Dropi no tiene cobertura para esa ciudad."), { noPrice: true });
+  }
   const wanted = (order.shipping.carrier || "").toLowerCase();
   const suggested = options.find((option) => option.carrier === wanted) ?? options[0];
   // Envío por cobrar: sobre el flete, el cliente paga el producto de Dropi y un margen mínimo.
@@ -185,7 +188,7 @@ export async function dispatchOrderWithDropi(
       shop_order_id: shopOrderId(order, kind),
       distributionCompany: { id: Number(chosen.service) },
       products: [{ id: product.id, price: unitPrice, quantity: pieces, variation_id: null }],
-    });
+    }).catch((error: unknown) => flagUncertain(error, "dropi", kind));
     dropiOrderId = created.id;
     carrierLabel = chosen.carrierLabel;
     await attachCreatedGuide({

@@ -24,6 +24,7 @@ import {
   unattachedGuides,
 } from "@/commerce/addressChange";
 import { courtesyKind, courtesyLabel } from "@/commerce/courtesy";
+import { UNCERTAIN_GUIDE_MARK } from "@/commerce/guideFallback";
 import { giftReceiptRingName, giftReceiptRings, type GiftReceiptRing } from "@/commerce/giftReceipt";
 import { isAccessoryLine } from "@/commerce/lines";
 import { cancelNeedsRefund } from "@/commerce/orderMachine";
@@ -277,6 +278,10 @@ type GuideQuote = {
   origin: string;
   sandbox: boolean;
   provider?: "heka" | "dropi" | "mora";
+  /** Dropi no dio precio (su motivo): las opciones son de Heka. */
+  fallbackReason?: string;
+  /** Dónde puede haber ya una guía de este envío sin confirmar. */
+  unconfirmed?: string;
   /** Envío por cobrar con Dropi: lo que el cliente paga además del flete. */
   collectExtraCop?: number;
 };
@@ -808,7 +813,13 @@ export function VentasBoard() {
   async function createGuide(
     order: MoraOrder,
     kind: "sizer" | "rings",
-    choice: { carrier: string; pickup: boolean; freight?: Freight; units?: PackageSelection[] },
+    choice: {
+      carrier: string;
+      pickup: boolean;
+      freight?: Freight;
+      units?: PackageSelection[];
+      provider?: "heka";
+    },
   ) {
     const before = legGuideId(order, kind);
     pickerLeft.current = false;
@@ -855,7 +866,8 @@ export function VentasBoard() {
         setHekaError(message);
         // Guía suelta o paquete que no se pudo juntar: se cierra la ventana para revisar antes de repetir.
         const separated = message.includes("quedó separado");
-        if (message.includes(UNATTACHED_GUIDE_MARK) || separated) setPicker(null);
+        const unsure = message.includes(UNATTACHED_GUIDE_MARK) || message.includes(UNCERTAIN_GUIDE_MARK);
+        if (unsure || separated) setPicker(null);
         // Con paquetes aparte, un error puede haber dejado el hermano creado.
         await load();
         if (separated) {
@@ -1760,6 +1772,7 @@ export function VentasBoard() {
               ...choice,
               freight: picker.freight,
               units: picker.units,
+              ...(picker.quote.fallbackReason ? { provider: "heka" as const } : {}),
             })
           }
         />
@@ -2099,6 +2112,16 @@ function CarrierPicker({
           {quote.sandbox ? " · ambiente demo, no cobra" : ""}
           {dropi ? " · con Dropi, se descuenta de tu cartera" : ""}
         </p>
+        {quote.fallbackReason ? (
+          <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+            {quote.fallbackReason.replace(/\.?$/, ".")} Estas opciones son de Heka y se cobran en Heka.
+          </p>
+        ) : null}
+        {quote.unconfirmed ? (
+          <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900">
+            Ojo: puede que ya haya una guía de este envío en {quote.unconfirmed}. Revísala antes: crear otra puede cobrarse dos veces.
+          </p>
+        ) : null}
         {quote.kind === "rings" && guideHasBackorder(order, units) ? <BackorderNotice /> : null}
 
         <SplitSummary order={order} units={units} />
